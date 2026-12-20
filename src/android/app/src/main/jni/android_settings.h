@@ -30,10 +30,8 @@ namespace AndroidSettings {
     struct Values {
         Settings::Linkage linkage;
 
-        // Path settings
         std::vector<GameDir> game_dirs;
 
-        // Android
         Settings::Setting<bool> picture_in_picture{linkage, false, "picture_in_picture",
                                                    Settings::Category::Android};
         Settings::Setting<s32> screen_layout{linkage,
@@ -69,7 +67,6 @@ namespace AndroidSettings {
         Settings::Setting<bool> invert_confirm_back_controller_buttons{
             linkage, false, "invert_confirm_back_controller_buttons", Settings::Category::Android};
 
-        // Input/performance overlay settings
         std::vector<OverlayControlData> overlay_control_data;
         Settings::Setting<s32> overlay_scale{linkage, 50, "control_scale",
                                              Settings::Category::Overlay};
@@ -165,7 +162,6 @@ namespace AndroidSettings {
         Settings::Setting<s32> lock_drawer{linkage, false, "lock_drawer",
                                            Settings::Category::Overlay};
 
-        /// DEVICE/SOC OVERLAY
 
         Settings::Setting<bool> show_soc_overlay{linkage, true, "show_soc_overlay",
                                                  Settings::Category::Overlay,
@@ -208,7 +204,6 @@ namespace AndroidSettings {
                                                     Settings::Specialization::Default, true, true,
                                                     &show_soc_overlay};
 
-        // MISC
         Settings::Setting<bool> dont_show_driver_shader_warning{linkage, false,
                                                                 "dont_show_driver_shader_warning",
                                                                 Settings::Category::Android, Settings::Specialization::Default, true, true};
@@ -220,4 +215,4 @@ namespace AndroidSettings {
 
     extern Values values;
 
-} // namespace AndroidSettings
+}

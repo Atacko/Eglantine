@@ -55,10 +55,6 @@ int SpirvShaderRecompilerImpl(int argc, char *argv[]) {
     host_info.ApplyDescriptorLimitPolicy();
     auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host_info);
 
-    // IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Block>& block_pool,
-    //                              Environment& env, Flow::CFG& cfg, const HostTranslateInfo& host_info)
-    // std::vector<u32> EmitSPIRV(const Profile& profile, const RuntimeInfo& runtime_info,
-    //                            IR::Program& program, Bindings& bindings, bool optimize)
     Shader::Profile profile{};
     Shader::RuntimeInfo runtime_info;
     auto const spirv_pgm = Shader::Backend::SPIRV::EmitSPIRV(profile, program, true);

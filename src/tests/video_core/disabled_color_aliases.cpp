@@ -86,4 +86,4 @@ TEST_CASE("Draw framebuffer selection does not change the clear target", "[video
     REQUIRE(swapped.color_buffer_ids[2] == guest.color_buffer_ids[1]);
     REQUIRE(guest.WithColorSlots(0xfb) == draw);
 }
-} // namespace
+}

@@ -40,4 +40,4 @@ Result INativeHandleHolder::GetNativeHandle(OutCopyHandle<Kernel::KReadableEvent
     R_SUCCEED();
 }
 
-} // namespace Service::OLSC
+}

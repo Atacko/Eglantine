@@ -65,4 +65,4 @@ public:
     } prelude_info;
 };
 
-}  // namespace Dynarmic::Backend::LoongArch64
+}

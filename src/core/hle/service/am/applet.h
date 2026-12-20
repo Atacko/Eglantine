@@ -35,21 +35,16 @@ struct Applet {
     explicit Applet(Core::System& system, std::unique_ptr<Process> process_, bool is_application);
     ~Applet();
 
-    // Lock
     std::mutex lock{};
 
-    // Event creation helper
     KernelHelpers::ServiceContext context;
 
-    // Lifecycle manager
     LifecycleManager lifecycle_manager;
 
-    // Process
     std::unique_ptr<Process> process;
     std::optional<ProcessHolder> process_holder;
     bool is_process_running{};
 
-    // Creation state
     AppletId applet_id{};
     AppletResourceUserId aruid{};
     AppletProcessLaunchReason launch_reason{};
@@ -59,16 +54,12 @@ struct Applet {
     s32 previous_program_index{-1};
     ScreenshotPermission previous_screenshot_permission{ScreenshotPermission::Enable};
 
-    // TODO: some fields above can be AppletIdentityInfo
     AppletIdentityInfo screen_shot_identity;
 
-    // hid state
     HidRegistration hid_registration;
 
-    // vi state
     DisplayLayerManager display_layer_manager{};
 
-    // Applet common functions
     Result terminate_result{};
     s32 display_logical_width{};
     s32 display_logical_height{};
@@ -84,15 +75,13 @@ struct Applet {
     bool handling_capture_button_long_pressed_message_enabled_for_applet{};
     u32 application_core_usage_mode{};
 
-    // Application functions
     bool game_play_recording_supported{};
     bool media_playback_state{};
-    bool cpu_overclock_requested{}; ///< Switch 2 IPerformanceFunctions
+    bool cpu_overclock_requested{};
     GamePlayRecordingState game_play_recording_state{GamePlayRecordingState::Disabled};
     bool jit_service_launched{};
     bool application_crash_report_enabled{};
 
-    // Common state
     bool sleep_lock_enabled{};
     bool vr_mode_enabled{};
     bool vr_mode_enabled_3d{};
@@ -100,15 +89,12 @@ struct Applet {
     APM::CpuBoostMode boost_mode{};
     bool request_exit_to_library_applet_at_execute_next_program_enabled{};
 
-    // Channels
     std::vector<std::vector<u8>> user_channel_launch_parameter{};
     std::vector<std::vector<u8>> preselected_user_launch_parameter{};
     std::vector<std::vector<u8>> friend_invitation_storage_channel{};
 
-    // Context Stack
     std::stack<SharedPointer<IStorage>> context_stack{};
 
-    // Caller applet
     std::weak_ptr<Applet> caller_applet{};
     std::shared_ptr<AppletDataBroker> caller_applet_broker{};
     std::list<std::shared_ptr<Applet>> child_applets{};
@@ -118,7 +104,6 @@ struct Applet {
     bool unwind_after_reserved{};
     bool is_winding{};
 
-    // Self state
     bool exit_locked{};
     s32 fatal_section_count{};
     Capture::AlbumImageOrientation album_image_orientation{};
@@ -136,7 +121,6 @@ struct Applet {
     bool overlay_watching_short_home_button{false};
     bool overlay_handling_touch_input{false};
 
-    // Events
     Event overlay_event;
     Event gpu_error_detected_event;
     Event friend_invitation_storage_channel_event;
@@ -150,13 +134,11 @@ struct Applet {
     Event sleep_lock_event;
     Event state_changed_event;
 
-    // Frontend state
     std::shared_ptr<Frontend::FrontendApplet> frontend{};
 
-    // Process state management
     void UpdateSuspensionStateLocked(bool force_message);
     void SetInteractibleLocked(bool pad_interactible, bool touch_interactible);
     void OnProcessTerminatedLocked();
 };
 
-} // namespace Service::AM
+}

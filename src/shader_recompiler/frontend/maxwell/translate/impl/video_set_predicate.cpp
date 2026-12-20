@@ -42,7 +42,7 @@ CompareOp VsetpToShaderCompareOp(VsetpCompareOp op) {
         throw NotImplementedException("Invalid compare op {}", op);
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::VSETP(u64 insn) {
     union {
@@ -77,7 +77,6 @@ void TranslatorVisitor::VSETP(u64 insn) {
     const IR::U32 op_a{ExtractVideoOperandValue(ir, src_a, a_width, a_selector, src_a_signed)};
     const IR::U32 op_b{ExtractVideoOperandValue(ir, src_b, b_width, b_selector, src_b_signed)};
 
-    // Compare operation's sign is only dependent on operand b's sign
     const bool compare_signed{src_b_signed};
     const CompareOp compare_op{VsetpToShaderCompareOp(vsetp.compare_op)};
     const IR::U1 comparison{IntegerCompare(ir, op_a, op_b, compare_op, compare_signed)};
@@ -88,4 +87,4 @@ void TranslatorVisitor::VSETP(u64 insn) {
     ir.SetPred(vsetp.dest_pred_b, result_b);
 }
 
-} // namespace Shader::Maxwell
+}

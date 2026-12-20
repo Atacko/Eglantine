@@ -36,35 +36,31 @@ public:
         return state == State::Joining || state == State::Joined || state == State::Moderator;
     }
 
-    ENetHost* client = nullptr; ///< ENet network interface.
-    ENetPeer* server = nullptr; ///< The server peer the client is connected to
+    ENetHost* client = nullptr;
+    ENetPeer* server = nullptr;
 
-    /// Information about the clients connected to the same room as us.
     MemberList member_information;
-    /// Information about the room we're connected to.
     RoomInformation room_information;
 
-    /// The current game name, id and version
     GameInfo current_game_info;
 
-    std::atomic<State> state{State::Idle}; ///< Current state of the RoomMember.
+    std::atomic<State> state{State::Idle};
 
-    std::string nickname; ///< The nickname of this member.
+    std::string nickname;
 
-    std::string username;              ///< The username of this member.
-    mutable std::mutex username_mutex; ///< Mutex for locking username.
+    std::string username;
+    mutable std::mutex username_mutex;
 
-    IPv4Address fake_ip; ///< The fake ip of this member.
+    IPv4Address fake_ip;
 
-    std::mutex network_mutex; ///< Mutex that controls access to the `client` variable.
-    /// Thread that receives and dispatches network packets
+    std::mutex network_mutex;
     std::optional<std::jthread> loop_thread;
-    std::mutex send_list_mutex;  ///< Mutex that controls access to the `send_list` variable.
-    std::vector<Packet> send_list; ///< A list that stores all packets to send the async
+    std::mutex send_list_mutex;
+    std::vector<Packet> send_list;
 
     template <typename T>
     using CallbackSet = std::set<CallbackHandle<T>>;
-    std::mutex callback_mutex; ///< The mutex used for handling callbacks
+    std::mutex callback_mutex;
 
     class Callbacks {
     public:
@@ -81,74 +77,29 @@ public:
         CallbackSet<Error> callback_set_error;
         CallbackSet<Room::BanList> callback_set_ban_list;
     };
-    Callbacks callbacks; ///< All CallbackSets to all events
+    Callbacks callbacks;
 
     void StartLoop();
 
-    /**
-     * Sends data to the room. It will be send on channel 0 with flag RELIABLE
-     * @param packet The data to send
-     */
     void Send(Packet&& packet);
 
-    /**
-     * Sends a request to the server, asking for permission to join a room with the specified
-     * nickname and preferred fake ip.
-     * @params nickname The desired nickname.
-     * @params preferred_fake_ip The preferred IP address to use in the room, the NoPreferredIP
-     * tells
-     * @params password The password for the room
-     * the server to assign one for us.
-     */
     void SendJoinRequest(const std::string& nickname_,
                          const IPv4Address& preferred_fake_ip = NoPreferredIP,
                          const std::string& password = "", const std::string& token = "");
 
-    /**
-     * Extracts a MAC Address from a received ENet packet.
-     * @param event The ENet event that was received.
-     */
     void HandleJoinPacket(const ENetEvent* event);
-    /**
-     * Extracts RoomInformation and MemberInformation from a received ENet packet.
-     * @param event The ENet event that was received.
-     */
     void HandleRoomInformationPacket(const ENetEvent* event);
 
-    /**
-     * Extracts a ProxyPacket from a received ENet packet.
-     * @param event The ENet event that was received.
-     */
     void HandleProxyPackets(const ENetEvent* event);
 
-    /**
-     * Extracts an LdnPacket from a received ENet packet.
-     * @param event The ENet event that was received.
-     */
     void HandleLdnPackets(const ENetEvent* event);
 
-    /**
-     * Extracts a chat entry from a received ENet packet and adds it to the chat queue.
-     * @param event The ENet event that was received.
-     */
     void HandleChatPacket(const ENetEvent* event);
 
-    /**
-     * Extracts a system message entry from a received ENet packet and adds it to the system message
-     * queue.
-     * @param event The ENet event that was received.
-     */
     void HandleStatusMessagePacket(const ENetEvent* event);
 
-    /**
-     * Extracts a ban list request response from a received ENet packet.
-     * @param event The ENet event that was received.
-     */
     void HandleModBanListResponsePacket(const ENetEvent* event);
 
-    /**
-     * Disconnects the RoomMember from the Room
-     */
     void Disconnect();
 
     template <typename T>
@@ -158,10 +109,8 @@ public:
     CallbackHandle<T> Bind(std::function<void(const T&)> callback);
 };
 
-// RoomMemberImpl
 void RoomMember::RoomMemberImpl::StartLoop() {
     loop_thread.emplace([&](std::stop_token stoken) {
-        // Receive packets while the connection is open
         while (IsConnected()) {
             std::lock_guard lock(network_mutex);
             ENetEvent event;
@@ -186,11 +135,9 @@ void RoomMember::RoomMemberImpl::StartLoop() {
                         break;
                     case IdJoinSuccess:
                     case IdJoinSuccessAsMod:
-                        // The join request was successful, we are now in the room.
-                        // If we joined successfully, there must be at least one client in the room: us.
                         ASSERT_MSG(member_information.size() > 0,
                                 "We have not yet received member information.");
-                        HandleJoinPacket(&event); // Get the MAC Address for the client
+                        HandleJoinPacket(&event);
                         if (event.packet->data[0] == IdJoinSuccessAsMod) {
                             SetState(State::Moderator);
                         } else {
@@ -250,8 +197,6 @@ void RoomMember::RoomMemberImpl::StartLoop() {
                 case ENET_EVENT_TYPE_NONE:
                     break;
                 case ENET_EVENT_TYPE_CONNECT:
-                    // The ENET_EVENT_TYPE_CONNECT event can not possibly happen here because we're
-                    // already connected
                     ASSERT_MSG(false, "Received unexpected connect event while already connected");
                     break;
                 }
@@ -295,8 +240,7 @@ void RoomMember::RoomMemberImpl::HandleRoomInformationPacket(const ENetEvent* ev
     Packet packet;
     packet.Append(event->packet->data, event->packet->dataLength);
 
-    // Ignore the first byte, which is the message id.
-    packet.IgnoreBytes(sizeof(u8)); // Ignore the message type
+    packet.IgnoreBytes(sizeof(u8));
 
     RoomInformation info{};
     packet.Read(info.name);
@@ -340,10 +284,8 @@ void RoomMember::RoomMemberImpl::HandleJoinPacket(const ENetEvent* event) {
     Packet packet;
     packet.Append(event->packet->data, event->packet->dataLength);
 
-    // Ignore the first byte, which is the message id.
-    packet.IgnoreBytes(sizeof(u8)); // Ignore the message type
+    packet.IgnoreBytes(sizeof(u8));
 
-    // Parse the MAC Address from the packet
     packet.Read(fake_ip);
 }
 
@@ -352,10 +294,8 @@ void RoomMember::RoomMemberImpl::HandleProxyPackets(const ENetEvent* event) {
     Packet packet;
     packet.Append(event->packet->data, event->packet->dataLength);
 
-    // Ignore the first byte, which is the message id.
-    packet.IgnoreBytes(sizeof(u8)); // Ignore the message type
+    packet.IgnoreBytes(sizeof(u8));
 
-    // Parse the ProxyPacket from the packet
     u8 local_family;
     packet.Read(local_family);
     proxy_packet.local_endpoint.family = static_cast<Domain>(local_family);
@@ -383,8 +323,7 @@ void RoomMember::RoomMemberImpl::HandleLdnPackets(const ENetEvent* event) {
     Packet packet;
     packet.Append(event->packet->data, event->packet->dataLength);
 
-    // Ignore the first byte, which is the message id.
-    packet.IgnoreBytes(sizeof(u8)); // Ignore the message type
+    packet.IgnoreBytes(sizeof(u8));
 
     u8 packet_type;
     packet.Read(packet_type);
@@ -403,7 +342,6 @@ void RoomMember::RoomMemberImpl::HandleChatPacket(const ENetEvent* event) {
     Packet packet;
     packet.Append(event->packet->data, event->packet->dataLength);
 
-    // Ignore the first byte, which is the message id.
     packet.IgnoreBytes(sizeof(u8));
 
     ChatEntry chat_entry{};
@@ -417,7 +355,6 @@ void RoomMember::RoomMemberImpl::HandleStatusMessagePacket(const ENetEvent* even
     Packet packet;
     packet.Append(event->packet->data, event->packet->dataLength);
 
-    // Ignore the first byte, which is the message id.
     packet.IgnoreBytes(sizeof(u8));
 
     StatusMessageEntry status_message_entry{};
@@ -433,7 +370,6 @@ void RoomMember::RoomMemberImpl::HandleModBanListResponsePacket(const ENetEvent*
     Packet packet;
     packet.Append(event->packet->data, event->packet->dataLength);
 
-    // Ignore the first byte, which is the message id.
     packet.IgnoreBytes(sizeof(u8));
 
     Room::BanList ban_list = {};
@@ -456,7 +392,7 @@ void RoomMember::RoomMemberImpl::Disconnect() {
     while (enet_host_service(client, &event, ConnectionTimeoutMs) > 0) {
         switch (event.type) {
         case ENET_EVENT_TYPE_RECEIVE:
-            enet_packet_destroy(event.packet); // Ignore all incoming data
+            enet_packet_destroy(event.packet);
             break;
         case ENET_EVENT_TYPE_DISCONNECT:
             server = nullptr;
@@ -466,7 +402,6 @@ void RoomMember::RoomMemberImpl::Disconnect() {
             break;
         }
     }
-    // didn't disconnect gracefully force disconnect
     enet_peer_reset(server);
     server = nullptr;
 }
@@ -535,7 +470,6 @@ RoomMember::CallbackHandle<T> RoomMember::RoomMemberImpl::Bind(
     return handle;
 }
 
-// RoomMember
 RoomMember::RoomMember() : room_member_impl{std::make_unique<RoomMemberImpl>()} {}
 
 RoomMember::~RoomMember() {
@@ -574,11 +508,9 @@ RoomInformation RoomMember::GetRoomInformation() const {
 void RoomMember::Join(const std::string& nick, const char* server_addr, u16 server_port,
                       u16 client_port, const IPv4Address& preferred_fake_ip,
                       const std::string& password, const std::string& token) {
-    // If the member is connected, kill the connection first
     if (room_member_impl->loop_thread && room_member_impl->loop_thread->joinable()) {
         Leave();
     }
-    // If the thread isn't running but the ptr still exists, reset it
     else if (room_member_impl->loop_thread) {
         room_member_impl->loop_thread.reset();
     }
@@ -757,4 +689,4 @@ template void RoomMember::Unbind(CallbackHandle<ChatEntry>);
 template void RoomMember::Unbind(CallbackHandle<StatusMessageEntry>);
 template void RoomMember::Unbind(CallbackHandle<Room::BanList>);
 
-} // namespace Network
+}

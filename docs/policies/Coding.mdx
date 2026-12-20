@@ -6,6 +6,47 @@ These are **not** stylistic guidelines, they're, for the most part, suggestions 
 
 Keep your code simple, efficient, and readable.
 
+## Comments
+
+Do not add code comments. Explain the code through names, types, and structure.
+Only SPDX/license headers, formatter or linter directives, first-line shebangs,
+attributions with a source link (`Adapted from <url>`) and generated-file
+banners in templates are allowed; string literals are
+never scanned. See
+[ADR 0001](../adr/0001-code-comments-are-banned) for the lint and ratchet rules.
+
+Important decisions go into an [ADR](../adr/README); add the record to the ADR
+index. Known shortcuts and missing implementations go into issues, not comments
+or TODOs.
+
+Delete existing comments in focused batches:
+
+1. Read the comments in the selected files and classify each one.
+2. Delete tautology and stale comments.
+3. Move decision records to `docs/adr/`.
+4. Delete excuse comments and file or update a focused issue for the hack.
+
+After deleting comments, tighten the ratchet and verify it:
+
+```sh
+python3 -I tools/comment-lint.py --update
+python3 -I tools/comment-lint.py --check
+```
+
+The baseline in `tools/comment-lint-baseline.json` may only shrink. New files
+start at zero comments, and a file may not exceed its recorded count.
+
+Enable the tracked pre-commit hook once per clone:
+
+```sh
+git config core.hooksPath hooks
+```
+
+CI runs the same check on pull requests and pushes through
+`.github/workflows/comment-lint.yml` even when the local hook is not enabled.
+The `.claude/skills/delete-comment/SKILL.md` skill documents the full audit
+workflow for agents.
+
 ## C++ guidelines
 
 Everyone has their own way of viewing good/bad C++ practices, my general outline:
@@ -25,7 +66,8 @@ A failed VP9 header build returns an explicit error. Empty packets still
 reach the video decoder.
 The separate `common_exception_boundary` target keeps exception support for
 HTTP and JSON library integration, system time zone discovery, best effort
-log ring writes, and uncaught exception diagnostics.
+log ring writes, `std::range_error` from UTF-16 conversions, and uncaught
+exception diagnostics.
 
 ### Containers and memory
 

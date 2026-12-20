@@ -87,7 +87,6 @@ private:
     std::array<char, 8> pin_code{};
     Capability capability{};
     u64 program_id{};
-    // TODO: this is raw
     PlayTimerSettings raw_play_timer_settings{};
 
     KernelHelpers::ServiceContext service_context;
@@ -96,4 +95,4 @@ private:
     Event request_suspension_event;
 };
 
-} // namespace Service::PCTL
+}

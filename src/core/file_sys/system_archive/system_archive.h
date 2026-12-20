@@ -10,4 +10,4 @@ namespace FileSys::SystemArchive {
 
 VirtualFile SynthesizeSystemArchive(u64 title_id);
 
-} // namespace FileSys::SystemArchive
+}

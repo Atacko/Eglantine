@@ -118,8 +118,6 @@ struct FPInfo<u64> {
     }
 };
 
-/// value = (sign ? -1 : +1) * 2^exponent * value
-/// @note We do not handle denormals. Denormals will static_assert.
 template<typename FPT, bool sign, int exponent, FPT value>
 constexpr FPT FPValue() {
     if constexpr (value == 0) {
@@ -138,4 +136,4 @@ constexpr FPT FPValue() {
     return FPT(FPInfo<FPT>::Zero(sign) | mantissa | (biased_exponent << FPInfo<FPT>::explicit_mantissa_width));
 }
 
-}  // namespace Dynarmic::FP
+}

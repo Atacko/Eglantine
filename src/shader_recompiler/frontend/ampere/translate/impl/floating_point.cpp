@@ -5,6 +5,7 @@
 #include <bit>
 #include <cstdlib>
 
+#include "common/settings.h"
 #include "shader_recompiler/frontend/ampere/control_flow.h"
 #include "shader_recompiler/frontend/ampere/translate/impl/impl.h"
 #include "shader_recompiler/frontend/maxwell/translate/impl/common_funcs.h"
@@ -18,7 +19,7 @@ namespace {
         const char* value = std::getenv("EDEN_NX2_STRICT_FP_CONTRACT");
         return value != nullptr && value[0] == '1';
     }();
-    return enabled;
+    return enabled || Settings::GetDebugKnobAt(15);
 }
 
 [[nodiscard]] IR::FpControl MakeFpControl(u32 rnd_bits, bool ftz, bool strict_fp_contraction) {
@@ -46,7 +47,7 @@ namespace {
     };
 }
 
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::FFMA(const Instruction& insn) {
     const u32 dest = insn.Bits(16, 8);
@@ -101,6 +102,24 @@ void TranslatorVisitor::FADD(const Instruction& insn) {
     F(dest, result);
 }
 
+void TranslatorVisitor::DADD(const Instruction& insn) {
+    const IR::FpControl control = MakeFpControl(0U, false, strict_fp_contraction);
+    D(insn.Bits(16, 8),
+      IR::F64{ir.FPAdd(AluSourceF64(insn, 0U), AluSourceF64(insn, 2U), control)});
+}
+
+void TranslatorVisitor::DMUL(const Instruction& insn) {
+    const IR::FpControl control = MakeFpControl(0U, false, strict_fp_contraction);
+    D(insn.Bits(16, 8),
+      IR::F64{ir.FPMul(AluSourceF64(insn, 0U), AluSourceF64(insn, 1U), control)});
+}
+
+void TranslatorVisitor::DFMA(const Instruction& insn) {
+    const IR::FpControl control = MakeFpControl(0U, false, strict_fp_contraction);
+    D(insn.Bits(16, 8), IR::F64{ir.FPFma(AluSourceF64(insn, 0U), AluSourceF64(insn, 1U),
+                                         AluSourceF64(insn, 2U), control)});
+}
+
 void TranslatorVisitor::FMNMX(const Instruction& insn) {
     const u32 dest = insn.Bits(16, 8);
     const IR::F32 a = AluSourceF32(insn, 0U);
@@ -145,7 +164,6 @@ void TranslatorVisitor::MUFU(const Instruction& insn) {
     }();
 
     if (op == 0U || op == 1U) {
-        // SM70+ MUFU.COS/SIN accept angles in turns (1/2pi * radians).
         src = ir.FPMul(src, ir.Imm32(std::bit_cast<f32>(0x40c90fdbU)));
     }
 
@@ -270,4 +288,4 @@ void TranslatorVisitor::FSETP(const Instruction& insn) {
     SetP(insn.Bits(84, 3), res_b);
 }
 
-} // namespace Shader::Ampere
+}

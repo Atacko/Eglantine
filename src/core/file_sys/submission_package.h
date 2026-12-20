@@ -33,18 +33,15 @@ public:
 
     Loader::ResultStatus GetStatus() const;
     Loader::ResultStatus GetProgramStatus() const;
-    // Should only be used when one title id can be assured.
     u64 GetProgramTitleID() const;
     u64 GetExtractedTitleID() const;
     std::vector<u64> GetProgramTitleIDs() const;
 
     bool IsExtractedType() const;
 
-    // Common (Can be safely called on both types)
     VirtualFile GetRomFS() const;
     VirtualDir GetExeFS() const;
 
-    // Type 0 Only (Collection of NCAs + Certificate + Ticket + Meta XML)
     std::vector<std::shared_ptr<NCA>> GetNCAsCollapsed() const;
     std::multimap<u64, std::shared_ptr<NCA>> GetNCAsByTitleID() const;
     std::map<u64, std::map<std::pair<TitleType, ContentRecordType>, std::shared_ptr<NCA>>> GetNCAs()
@@ -77,7 +74,6 @@ private:
     std::map<u64, Loader::ResultStatus> program_status;
 
     std::shared_ptr<PartitionFilesystem> pfs;
-    // Map title id -> {map type -> NCA}
     std::map<u64, std::map<std::pair<TitleType, ContentRecordType>, std::shared_ptr<NCA>>> ncas;
     std::set<u64> program_ids;
     std::vector<VirtualFile> ticket_files;
@@ -87,4 +83,4 @@ private:
     VirtualFile romfs;
     VirtualDir exefs;
 };
-} // namespace FileSys
+}

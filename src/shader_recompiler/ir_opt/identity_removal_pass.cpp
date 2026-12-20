@@ -21,7 +21,7 @@ void IdentityRemovalPass(IR::Program& program) {
             for (size_t i = 0; i < num_args; ++i) {
                 IR::Value arg = it->Arg(i);
                 if (arg.IsIdentity()) {
-                    do { // Pointer chasing (3-derefs)
+                    do {
                         arg = arg.Inst()->Arg(0);
                     } while (arg.IsIdentity());
                     it->SetArg(i, arg);
@@ -40,4 +40,4 @@ void IdentityRemovalPass(IR::Program& program) {
         inst->Invalidate();
 }
 
-} // namespace Shader::Optimization
+}

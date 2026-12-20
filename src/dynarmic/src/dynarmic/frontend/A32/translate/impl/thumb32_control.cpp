@@ -20,17 +20,17 @@ bool TranslatorVisitor::thumb32_CLREX() {
     return true;
 }
 
-bool TranslatorVisitor::thumb32_DMB(Imm<4> /*option*/) {
+bool TranslatorVisitor::thumb32_DMB(Imm<4> ) {
     ir.DataMemoryBarrier();
     return true;
 }
 
-bool TranslatorVisitor::thumb32_DSB(Imm<4> /*option*/) {
+bool TranslatorVisitor::thumb32_DSB(Imm<4> ) {
     ir.DataSynchronizationBarrier();
     return true;
 }
 
-bool TranslatorVisitor::thumb32_ISB(Imm<4> /*option*/) {
+bool TranslatorVisitor::thumb32_ISB(Imm<4> ) {
     ir.InstructionSynchronizationBarrier();
     ir.UpdateUpperLocationDescriptor();
     ir.BranchWritePC(ir.Imm32(ir.current_location.PC() + 4));
@@ -113,7 +113,6 @@ bool TranslatorVisitor::thumb32_MRS_reg(bool read_spsr, Reg d) {
         return UnpredictableInstruction();
     }
 
-    // TODO: Revisit when implementing more than user mode.
 
     if (read_spsr) {
         return UndefinedInstruction();
@@ -123,4 +122,4 @@ bool TranslatorVisitor::thumb32_MRS_reg(bool read_spsr, Reg d) {
     return true;
 }
 
-}  // namespace Dynarmic::A32
+}

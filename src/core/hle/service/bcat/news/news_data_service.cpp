@@ -22,7 +22,7 @@ std::string_view ToStringView(std::span<const char> buf) {
     return nul == std::string_view::npos ? sv : sv.substr(0, nul);
 }
 
-} // namespace
+}
 
 INewsDataService::INewsDataService(Core::System& system_)
     : ServiceFramework{system_, "INewsDataService"} {
@@ -122,4 +122,4 @@ Result INewsDataService::GetSize(Out<s64> out_size) {
     R_SUCCEED();
 }
 
-} // namespace Service::News
+}

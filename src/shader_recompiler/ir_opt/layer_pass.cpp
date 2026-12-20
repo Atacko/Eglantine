@@ -65,4 +65,4 @@ void LayerPass(IR::Program& program, const HostTranslateInfo& host_info) {
     }
 }
 
-} // namespace Shader::Optimization
+}

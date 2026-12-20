@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <initializer_list>
 #include <thread>
 #include <vector>
 
@@ -15,6 +16,7 @@
 
 #include "video_core/nvn/guest_layouts.h"
 #include "video_core/nvn/recorder.h"
+#include "video_core/nvn/recorder_impl.h"
 
 using namespace VideoCommon::Nvn;
 
@@ -22,9 +24,9 @@ namespace {
 
 constexpr u64 BASE = 0x1000'0000;
 constexpr u64 MEMORY_SIZE = 0x300000;
-constexpr u64 STORAGE = BASE + 0x100000; // pool storage (and so the pool's GPU address)
+constexpr u64 STORAGE = BASE + 0x100000;
 constexpr u64 STORAGE_SIZE = 0x100000;
-constexpr u64 SCRATCH = BASE + 0x80000; // argument data the "game" passes by pointer
+constexpr u64 SCRATCH = BASE + 0x80000;
 
 constexpr u64 Obj(u32 n) {
     return BASE + 0x100ULL * n;
@@ -48,6 +50,9 @@ public:
         std::memcpy(&bytes[va - BASE], src, size);
         return true;
     }
+    bool TryReadNormalPage(u64 va, void* dst, size_t size) override {
+        return size <= 4096 - (va & 4095) && Read(va, dst, size);
+    }
     u8* Pointer(u64 va) override {
         return va < BASE || va >= BASE + bytes.size() ? nullptr : &bytes[va - BASE];
     }
@@ -66,7 +71,6 @@ public:
     std::vector<u8> bytes;
 };
 
-/// One Sink::NotifyEventCpu call.
 struct EventCpuNote {
     u64 address;
     EventCpuChange change;
@@ -112,7 +116,6 @@ public:
         holders = std::move(report);
     }
 
-    /// The GPU finished everything up to `seq`: callbacks arrive once per seq, in order.
     void Complete(u64 seq) {
         for (u64 next = completed + 1; next <= seq; ++next) {
             callback(next);
@@ -153,7 +156,6 @@ const RecordHeader* FindRecord(const std::vector<u64>& list, Op op, size_t nth =
     return nullptr;
 }
 
-/// The payload of the nth `op` record, which the list must hold.
 template <typename T>
 const T* RequiredPayload(const std::vector<u64>& list, Op op, size_t nth = 0) {
     const RecordHeader* header = FindRecord(list, op, nth);
@@ -183,7 +185,6 @@ struct Fixture {
         REQUIRE(recorder.CommandBufferInitialize(CMD));
     }
 
-    /// Records a list into the command memory at `offset` of the pool and returns its handle.
     u64 Record(u64 offset, const std::function<void()>& commands, u64 size = 0x1000) {
         recorder.AddCommandMemory(CMD, POOL, static_cast<s64>(offset), size);
         recorder.BeginRecording(CMD);
@@ -196,7 +197,7 @@ struct Fixture {
     Recorder recorder{memory, sink};
 };
 
-} // namespace
+}
 
 TEST_CASE("MKW command-list batching preserves large repeated submissions", "[nvn][mkw]") {
     std::vector<u64> expected;
@@ -217,7 +218,6 @@ TEST_CASE("MKW command-list batching preserves large repeated submissions", "[nv
             REQUIRE(f.sink.submissions[0].lists.size() == 1);
             const std::vector<u64>& words = f.sink.submissions[0].lists[0];
             if (expected.empty()) {
-                // The reference list holds every draw, in order.
                 u32 draws = 0;
                 RecordReader reader{words.data(), words.size()};
                 while (const RecordHeader* header = reader.Next()) {
@@ -264,14 +264,12 @@ TEST_CASE("nvn recorder: tagged objects, serials and re-initialization", "[nvn]"
     CHECK(tag.serial == first.serial);
     CHECK(first.serial != 0);
 
-    // Games copy objects by value: the tag travels and resolves to the same host object.
     const u64 copy_va = Obj(11);
     f.memory.Put(copy_va, tag);
     const std::optional<TextureDesc> copy = f.recorder.GetTexture(copy_va);
     REQUIRE(copy.has_value());
     CHECK(copy->serial == first.serial);
 
-    // Initializing the same address again gives a new serial; the old object is untouched.
     REQUIRE(f.recorder.TextureInitialize(texture_va, MakeTextureDesc(128, 32), Fixture::POOL, 0));
     REQUIRE(f.sink.textures.size() == 2);
     CHECK(f.sink.textures[1].serial != first.serial);
@@ -279,7 +277,6 @@ TEST_CASE("nvn recorder: tagged objects, serials and re-initialization", "[nvn]"
     CHECK(f.recorder.GetTexture(copy_va)->serial == first.serial);
     CHECK(f.recorder.Stats().reinitialized_objects == 1);
 
-    // Buffers: tag plus the guest-written offset/size at +0x18/+0x20, read at every use.
     const u64 buffer_va = Obj(12);
     REQUIRE(f.recorder.BufferInitialize(buffer_va, Fixture::POOL, 0x100, 0x40));
     CHECK(f.recorder.GetBuffer(buffer_va)->address == STORAGE + 0x100);
@@ -288,6 +285,74 @@ TEST_CASE("nvn recorder: tagged objects, serials and re-initialization", "[nvn]"
     const BufferInfo info = *f.recorder.GetBuffer(buffer_va);
     CHECK(info.address == STORAGE + 0x200);
     CHECK(info.size == 0x80);
+}
+
+TEST_CASE("nvn recorder: only idle descriptor snapshots are recycled", "[nvn][recorder]") {
+    IdSnapshot retained;
+    {
+        DescriptorTable table;
+        const u32 base = table.Allocate(1024);
+        u64 previous{};
+        REQUIRE(table.Set(base, 1000, 11, previous));
+        retained = table.Snapshot();
+        REQUIRE(table.Set(base, 1000, 22, previous));
+        auto second = table.Snapshot();
+        REQUIRE(second.size() == 1001);
+        const u64* const idle = second.Values().data();
+        CHECK(second[1000] == 22);
+        CHECK(retained[1000] == 11);
+        REQUIRE(table.Set(base, 1000, 33, previous));
+        auto third = table.Snapshot();
+        CHECK(third.Values().data() != idle);
+        CHECK(second[1000] == 22);
+        CHECK(third[1000] == 33);
+
+        std::thread release{[copy = std::move(second)]() mutable { copy = {}; }};
+        release.join();
+        REQUIRE(table.Set(base, 1000, 0, previous));
+        REQUIRE(table.Set(base, 3, 44, previous));
+        const auto small = table.Snapshot();
+        REQUIRE(small.size() == 4);
+        CHECK(small.Values().data() == idle);
+        CHECK(small[3] == 44);
+        CHECK(third[1000] == 33);
+        CHECK(table.Release(base) == std::vector<u64>{44});
+        CHECK(table.Snapshot().size() == 0);
+    }
+    REQUIRE(retained.size() == 1001);
+    CHECK(retained[1000] == 11);
+}
+
+TEST_CASE("nvn recorder: an older descriptor snapshot catches up across blocks", "[nvn][recorder]") {
+    DescriptorTable table;
+    const u32 base = table.Allocate(1024);
+    const u32 tail = table.Allocate(1024);
+    u64 previous{};
+    REQUIRE(table.Set(base, 1, 11, previous));
+    REQUIRE(table.Set(base, 512, 12, previous));
+    REQUIRE(table.Set(tail, 300, 22, previous));
+    REQUIRE(table.Set(tail, 900, 66, previous));
+    auto first = table.Snapshot();
+    const u64* const idle = first.Values().data();
+    REQUIRE(table.ReplaceSerial(11, 33) == 1);
+    const auto second = table.Snapshot();
+    REQUIRE(table.ClearIf([](u64 entry) { return entry == 12; }) == std::vector<u64>{12});
+    const auto third = table.Snapshot();
+    REQUIRE(table.Release(tail) == std::vector<u64>{22, 66});
+    const auto small = table.Snapshot();
+    REQUIRE(small.size() == 2);
+    REQUIRE(table.Allocate(1024) == tail);
+    first = {};
+    REQUIRE(table.Set(tail, 600, 44, previous));
+    const auto latest = table.Snapshot();
+    REQUIRE(latest.size() == tail + 601);
+    CHECK(latest.Values().data() == idle);
+    CHECK(latest[1] == 33);
+    CHECK(latest[512] == 0);
+    CHECK(latest[tail + 300] == 0);
+    CHECK(latest[tail + 600] == 44);
+    CHECK(second[512] == 12);
+    CHECK(third[tail + 300] == 22);
 }
 
 TEST_CASE("nvn recorder: descriptor pool bases and snapshots", "[nvn]") {
@@ -319,15 +384,13 @@ TEST_CASE("nvn recorder: descriptor pool bases and snapshots", "[nvn]") {
     REQUIRE(submission.sampler_pool_snapshot.size() == 3);
     CHECK(submission.sampler_pool_snapshot[2] == f.sink.samplers[0].serial);
 
-    // A later registration does not change the snapshot that was already submitted.
     f.recorder.RegisterTexture(Obj(20), 5, Obj(11), 0);
     CHECK(f.sink.submissions[0].texture_pool_snapshot[5] == f.sink.textures[0].serial);
 
-    // A view registration creates a view object that refers to the texture.
     std::array<u8, 16> view{};
     view[0] = GUEST_VIEW_SET_LEVELS;
-    view[2] = 1; // base_level
-    view[3] = 2; // nlevels
+    view[2] = 1;
+    view[3] = 2;
     f.memory.Put(SCRATCH, view);
     f.recorder.RegisterTexture(Obj(20), 6, Obj(10), SCRATCH);
     REQUIRE(f.sink.textures.size() == 3);
@@ -335,15 +398,12 @@ TEST_CASE("nvn recorder: descriptor pool bases and snapshots", "[nvn]") {
     CHECK(f.sink.textures[2].view.set_levels == 1);
     CHECK(f.sink.textures[2].view.base_level == 1);
     CHECK(f.sink.textures[2].serial != f.sink.textures[0].serial);
-    // The same view again reuses the object.
     f.recorder.RegisterTexture(Obj(20), 7, Obj(10), SCRATCH);
     CHECK(f.sink.textures.size() == 3);
 
-    // Submissions with no registration in between share one table; a registration makes a new one.
     const u64 second = f.Record(0, [] {});
     const u64 third = f.Record(0, [] {});
     REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{second}) != 0);
-    // Re-registering the same objects must retain the immutable table, including a view.
     f.recorder.RegisterTexture(Obj(20), 5, Obj(11), 0);
     f.recorder.RegisterTexture(Obj(20), 6, Obj(10), SCRATCH);
     f.recorder.RegisterSampler(Obj(30), 2, Obj(31));
@@ -356,8 +416,6 @@ TEST_CASE("nvn recorder: descriptor pool bases and snapshots", "[nvn]") {
     CHECK(f.sink.submissions[0].texture_pool_snapshot.Values().data() !=
           f.sink.submissions[2].texture_pool_snapshot.Values().data());
 
-    // Reinitializing a registered texture replaces its pool serials in future snapshots, including
-    // view registrations, but does not rewrite snapshots already submitted.
     f.recorder.RegisterTexture(Obj(20), 5, Obj(10), 0);
     REQUIRE(f.recorder.TextureInitialize(Obj(10), MakeTextureDesc(128, 32), Fixture::POOL, 0));
     REQUIRE(f.sink.textures.size() == 5);
@@ -376,7 +434,6 @@ TEST_CASE("nvn recorder: descriptor pool bases and snapshots", "[nvn]") {
     CHECK(f.sink.submissions[0].texture_pool_snapshot[5] == f.sink.textures[0].serial);
     CHECK(f.sink.submissions[0].texture_pool_snapshot[6] == 0);
 
-    // Finalizing a pool frees its range for the next one.
     f.recorder.TexturePoolFinalize(Obj(20));
     REQUIRE(f.recorder.TexturePoolInitialize(Obj(22), Fixture::POOL, 0x50000, 50));
     CHECK(f.recorder.GetTexturePool(Obj(22))->base == 0);
@@ -386,7 +443,6 @@ TEST_CASE("nvn recorder: full recording sequence", "[nvn]") {
     Fixture f;
     REQUIRE(f.recorder.TextureInitialize(Obj(10), MakeTextureDesc(), Fixture::POOL, 0));
 
-    // A program with one NVN2 fragment stage (control section at SCRATCH, code behind it).
     std::array<u8, 0x100> control{};
     const u32 magic = NVN2_CONTROL_MAGIC;
     const u32 version = NVN2_CONTROL_VERSION;
@@ -407,7 +463,7 @@ TEST_CASE("nvn recorder: full recording sequence", "[nvn]") {
     CHECK(f.sink.programs[0].code[1] == std::vector<u8>(code.begin(), code.end()));
     CHECK(f.sink.programs[0].control[1].size() == 0x100);
 
-    f.memory.Put<u64>(SCRATCH + 0x1000, Obj(10)); // pointer array for SetRenderTargets
+    f.memory.Put<u64>(SCRATCH + 0x1000, Obj(10));
     const std::array<float, 4> color{0.25f, 0.5f, 0.75f, 1.0f};
     f.memory.Put(SCRATCH + 0x1100, color);
 
@@ -438,7 +494,6 @@ TEST_CASE("nvn recorder: full recording sequence", "[nvn]") {
     const std::vector<u64>& list = submission.lists[0];
     CHECK(Ops(list) == std::vector<Op>{Op::SetRenderTargets, Op::ClearColor, Op::BindProgram,
                                        Op::Draw});
-    // The list ends with an End record.
     CHECK(reinterpret_cast<const RecordHeader*>(&list.back())->op == static_cast<u16>(Op::End));
 
     const auto* targets = RequiredPayload<SetRenderTargetsPayload>(list, Op::SetRenderTargets);
@@ -459,7 +514,6 @@ TEST_CASE("nvn recorder: full recording sequence", "[nvn]") {
     CHECK(draw->max_draws == 1);
     CHECK(submission.retained_serials.size() == 2);
 
-    // Fence a sync behind the queue's work: signaled only once the GPU finished it.
     REQUIRE(f.recorder.SyncInitialize(Obj(12)));
     CHECK_FALSE(f.recorder.GetSyncState(Obj(12))->fenced);
     const u64 fence_seq = f.recorder.QueueFenceSync(Fixture::QUEUE, Obj(12), 0, 0);
@@ -516,7 +570,6 @@ TEST_CASE("nvn recorder: data is copied at record time", "[nvn]") {
     f.recorder.PushConstants(Fixture::CMD, false, 0, 4, 4, SCRATCH + 0x500);
     const u64 handle = f.recorder.EndRecording(Fixture::CMD);
 
-    // The game reuses all of its argument memory.
     const std::array<u8, 256> garbage{};
     f.memory.Put(SCRATCH, garbage);
     f.memory.Put(SCRATCH + 0x100, garbage);
@@ -590,7 +643,6 @@ TEST_CASE("nvn recorder: queue order and nested call expansion", "[nvn]") {
     CHECK(f.sink.submissions[0].queue != f.sink.submissions[1].queue);
     REQUIRE(f.sink.submissions[0].lists.size() == 2);
 
-    // h2 = draw(20), call h1 (expanded inline: draw(1)), draw(21); no CallList survives.
     const std::vector<u64>& expanded = f.sink.submissions[0].lists[1];
     CHECK(Ops(expanded) == std::vector<Op>{Op::Draw, Op::Draw, Op::Draw});
     CHECK(RecordPayload<DrawPayload>(FindRecord(expanded, Op::Draw, 0))->count == 20);
@@ -598,7 +650,6 @@ TEST_CASE("nvn recorder: queue order and nested call expansion", "[nvn]") {
     CHECK(RecordPayload<DrawPayload>(FindRecord(expanded, Op::Draw, 2))->count == 21);
     CHECK(FindRecord(expanded, Op::CallList) == nullptr);
 
-    // A call chain deeper than the cap is cut and counted.
     u64 previous = h1;
     for (u32 i = 0; i < 20; ++i) {
         const u64 callee = previous;
@@ -610,10 +661,35 @@ TEST_CASE("nvn recorder: queue order and nested call expansion", "[nvn]") {
     CHECK(f.recorder.QueueSubmitCommands(queue_a, std::array{previous}) == 4);
     CHECK(f.recorder.Stats().call_depth_exceeded > 0);
 
-    // A handle that was never recorded is skipped and counted.
     CHECK(f.recorder.QueueSubmitCommands(queue_a, std::array<u64, 1>{0x12345678}) ==
           f.recorder.QueueLastSeq(queue_a));
     CHECK(f.recorder.Stats().unknown_call_handle > 0);
+}
+
+TEST_CASE("nvn recorder: nested plain lists honor replacements and preserve submitted data",
+          "[nvn][recorder]") {
+    Fixture f;
+    f.recorder.SetCommandListBatching(GENERATE(false, true));
+    const auto replace = [&](u32 n) {
+        return f.Record(0, [&] { f.recorder.DrawArrays(Fixture::CMD, 4, 0, n, 1, 0); });
+    };
+    const u64 leaf = replace(5);
+    const u64 parent = f.Record(0x1000, [&] {
+        f.recorder.CallCommands(Fixture::CMD, std::array{leaf, leaf});
+    });
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{parent}) == 1);
+    REQUIRE(replace(15) == leaf);
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{parent}) == 2);
+    REQUIRE(f.sink.submissions.size() == 2);
+    for (size_t i = 0; i < 2; ++i) {
+        const auto& records = f.sink.submissions[i].lists.at(0);
+        REQUIRE(Ops(records) == std::vector<Op>{Op::Draw, Op::Draw});
+        for (size_t j = 0; j < 2; ++j) {
+            const auto* header = FindRecord(records, Op::Draw, j);
+            REQUIRE(header);
+            CHECK(RecordPayload<DrawPayload>(header)->count == (i == 0 ? 5 : 15));
+        }
+    }
 }
 
 TEST_CASE("nvn recorder: re-recording the same memory keeps old submissions intact", "[nvn]") {
@@ -631,11 +707,10 @@ TEST_CASE("nvn recorder: re-recording the same memory keeps old submissions inta
     CHECK(Ops(f.sink.submissions[0].lists[0]) == std::vector<Op>{Op::Draw});
     CHECK(Ops(f.sink.submissions[1].lists[0]) == std::vector<Op>{Op::Draw, Op::Draw});
 
-    // A recording that starts inside an older list's bytes kills the older list.
     const u64 inside = f.Record(0x10, [&] { f.recorder.DrawArrays(Fixture::CMD, 4, 0, 5, 1, 0); });
     CHECK(inside == STORAGE + 0x10);
     const u64 submitted = f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{first});
-    CHECK(submitted == f.recorder.QueueLastSeq(Fixture::QUEUE)); // `first` is gone: nothing new
+    CHECK(submitted == f.recorder.QueueLastSeq(Fixture::QUEUE));
     CHECK(f.sink.submissions.size() == 2);
 }
 
@@ -648,9 +723,8 @@ TEST_CASE("nvn recorder: finalized objects live on while records reference them"
     const u64 handle = f.Record(0, [&] {
         f.recorder.SetRenderTargets(Fixture::CMD, 1, SCRATCH, 0, 0, 0);
     });
-    // Finalized after recording, before submit: the record still resolves to the texture.
     f.recorder.TextureFinalize(Obj(10));
-    CHECK_FALSE(f.recorder.GetTexture(Obj(10)).has_value()); // the tag is gone
+    CHECK_FALSE(f.recorder.GetTexture(Obj(10)).has_value());
     REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) == 1);
     const Submission& submission = f.sink.submissions.at(0);
     const auto* targets = RecordPayload<SetRenderTargetsPayload>(
@@ -659,21 +733,16 @@ TEST_CASE("nvn recorder: finalized objects live on while records reference them"
     CHECK(std::find(submission.retained_serials.begin(), submission.retained_serials.end(),
                     serial) != submission.retained_serials.end());
 
-    // Not destroyed while the list that references it exists, even after the GPU finished.
     f.sink.Complete(1);
     f.recorder.FlushDestroys();
     CHECK(f.sink.destroyed.empty());
 
-    // Overwriting the list (re-recording the same memory) releases the reference.
     f.Record(0, [] {});
     f.recorder.FlushDestroys();
     REQUIRE(f.sink.destroyed.size() == 1);
     CHECK(f.sink.destroyed[0] == serial);
 }
 
-// The SDK's AddCommandMemory (OoT sdk+0x64c0d0) does not check the block against the pool size.
-// Ocarina of Time's 1 MiB command ring hands out 0x200-byte blocks past the end near its wrap
-// (offset 0xffe30): the commands that fit are recorded in the pool, nothing is refused.
 TEST_CASE("nvn recorder: command memory past the pool end is taken as given", "[nvn]") {
     Fixture f;
     const u64 before = f.recorder.Stats().bad_argument;
@@ -692,7 +761,6 @@ TEST_CASE("nvn recorder: command memory callbacks are never invoked", "[nvn]") {
     Fixture f;
     f.recorder.SetMemoryCallback(Fixture::CMD, 0xDEADBEEF);
     f.recorder.SetMemoryCallbackData(Fixture::CMD, 0x1234);
-    // A 64-byte segment holds two records; recording continues in a synthetic segment.
     f.recorder.AddCommandMemory(Fixture::CMD, Fixture::POOL, 0x1000, 64);
     CHECK(f.recorder.GetCommandMemoryFree(Fixture::CMD) == 64);
     f.recorder.BeginRecording(Fixture::CMD);
@@ -708,13 +776,12 @@ TEST_CASE("nvn recorder: command memory callbacks are never invoked", "[nvn]") {
     const RecorderStats stats = f.recorder.Stats();
     CHECK(stats.callbacks_skipped >= 1);
     CHECK(stats.synthetic_segments >= 1);
-    CHECK(f.recorder.GetCommandMemoryFree(Fixture::CMD) > 0); // what is left of the synthetic one
+    CHECK(f.recorder.GetCommandMemoryFree(Fixture::CMD) > 0);
 
     REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) == 1);
     const std::vector<u64>& list = f.sink.submissions.at(0).lists.at(0);
     CHECK(Ops(list).size() == 20);
 
-    // No command memory at all: also synthetic.
     f.recorder.CommandBufferInitialize(Obj(5));
     f.recorder.BeginRecording(Obj(5));
     f.recorder.ClearDepthStencil(Obj(5), 1.0f, 1, 0, 0);
@@ -725,7 +792,6 @@ TEST_CASE("nvn recorder: command memory callbacks are never invoked", "[nvn]") {
 
 namespace {
 
-/// Records a list on a command buffer without command memory: it lands at a synthetic address.
 u64 RecordSynthetic(Fixture& f, u64 cmd_va, const std::function<void()>& commands) {
     f.recorder.BeginRecording(cmd_va);
     commands();
@@ -737,7 +803,7 @@ bool Destroyed(const Fixture& f, u64 serial) {
            f.sink.destroyed.end();
 }
 
-} // namespace
+}
 
 TEST_CASE("nvn recorder: synthetic lists are kept without a cap and dropped beyond it", "[nvn]") {
     Fixture f;
@@ -754,7 +820,6 @@ TEST_CASE("nvn recorder: synthetic lists are kept without a cap and dropped beyo
     CHECK(stats.synthetic_lists == 1);
     CHECK(stats.synthetic_list_bytes > 0);
 
-    // The game finalizes the texture: only the synthetic list keeps it.
     f.recorder.TextureFinalize(Obj(10));
     f.sink.Complete(f.recorder.LastSeq());
     f.recorder.FlushDestroys();
@@ -765,12 +830,10 @@ TEST_CASE("nvn recorder: synthetic lists are kept without a cap and dropped beyo
     REQUIRE(f.sink.holders.serials.size() == 1);
     CHECK(f.sink.holders.serials[0] == std::pair{serial, TextureHolder::SyntheticList});
 
-    // A cap that lists used in the last presents are exempt from drops nothing yet.
     f.recorder.SetSyntheticListCap(1, DEFAULT_SYNTHETIC_LIST_IDLE_PRESENTS);
     CHECK(f.recorder.Stats().synthetic_lists == 1);
     REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) != 0);
 
-    // Idle long enough (no idle requirement here): dropped, its reference released.
     f.recorder.SetSyntheticListCap(1, 0);
     stats = f.recorder.Stats();
     CHECK(stats.synthetic_lists == 0);
@@ -799,7 +862,6 @@ TEST_CASE("nvn recorder: the synthetic list cap keeps lists another list calls",
     REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{parent}) != 0);
     CHECK(Ops(f.sink.submissions.back().lists.at(0)) == std::vector<Op>{Op::ClearDepthStencil});
 
-    // The game records over its list: nothing calls the child any more, the next insert drops it.
     f.Record(0, [&] { f.recorder.ClearDepthStencil(Fixture::CMD, 1.0f, 1, 0, 0); });
     CHECK(f.recorder.Stats().synthetic_lists == 0);
     CHECK(f.recorder.Stats().synthetic_cap_evictions == 1);
@@ -807,11 +869,9 @@ TEST_CASE("nvn recorder: the synthetic list cap keeps lists another list calls",
 
 TEST_CASE("nvn recorder: the holder report names re-initialised and list-held textures", "[nvn]") {
     Fixture f;
-    // Initialized twice without a finalize: the first object is never destroyed.
     REQUIRE(f.recorder.TextureInitialize(Obj(10), MakeTextureDesc(), Fixture::POOL, 0x8000));
     REQUIRE(f.recorder.TextureInitialize(Obj(10), MakeTextureDesc(), Fixture::POOL, 0x8000));
     const u64 orphan = f.sink.textures.at(0).serial;
-    // Finalized while a list in the game's command memory references it.
     REQUIRE(f.recorder.TextureInitialize(Obj(11), MakeTextureDesc(), Fixture::POOL, 0x10000));
     const u64 listed = f.sink.textures.at(2).serial;
     f.memory.Put<u64>(SCRATCH, Obj(11));
@@ -827,7 +887,6 @@ TEST_CASE("nvn recorder: the holder report names re-initialised and list-held te
     std::sort(expected.begin(), expected.end());
     CHECK(f.sink.holders.serials == expected);
 
-    // Finalized through a copy of the old object: an ordinary retirement, no longer re-initialised.
     f.memory.Put(Obj(12), GuestTag{GUEST_TAG_MAGIC, static_cast<u32>(ObjectKind::Texture), orphan});
     f.recorder.TextureFinalize(Obj(12));
     f.sink.Complete(f.recorder.LastSeq());
@@ -845,7 +904,7 @@ TEST_CASE("nvn recorder: deferred handles are read at submit", "[nvn]") {
     f.memory.Put(SCRATCH, before);
 
     const u64 handle = f.Record(0, [&] {
-        f.recorder.SetTexturePool(Fixture::CMD, Obj(21)); // base 256
+        f.recorder.SetTexturePool(Fixture::CMD, Obj(21));
         f.recorder.BindHandles(Fixture::CMD, Op::BindTextures, 0, 0, 2, SCRATCH, true);
         f.recorder.BindHandles(Fixture::CMD, Op::BindImages, 0, 0, 2, SCRATCH, false);
     });
@@ -855,15 +914,12 @@ TEST_CASE("nvn recorder: deferred handles are read at submit", "[nvn]") {
     REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) == 1);
     const std::vector<u64>& list = f.sink.submissions.at(0).lists.at(0);
 
-    // Deferred: the values at submit time, ids moved to the pool's base (texture 4 + 256,
-    // sampler 3 + 0, as no sampler pool was bound).
     const RecordHeader* deferred = FindRecord(list, Op::BindTextures);
     REQUIRE(deferred != nullptr);
     CHECK((deferred->flags & RECORD_FLAG_DEFERRED) == 0);
     const auto* binds = RecordPayload<BindHandlesPayload>(deferred);
     CHECK(TrailingArray<u64>(binds)[0] == (4 + 256) + (u64{3} << 20));
     CHECK(TrailingArray<u64>(binds)[1] == 9 + 256);
-    // Immediate: the values at record time.
     const auto* images = RecordPayload<BindHandlesPayload>(FindRecord(list, Op::BindImages));
     CHECK(TrailingArray<u64>(images)[0] == 2 + 256 + (u64{0x1} << 20));
     CHECK(TrailingArray<u64>(images)[1] == 7 + 256);
@@ -882,16 +938,15 @@ TEST_CASE("nvn recorder: completion applies event and report writes in order", "
 
     const u64 handle = f.Record(0, [&] {
         f.recorder.ReportValue(Fixture::CMD, 0xCAFE, report_address);
-        f.recorder.SignalEvent(Fixture::CMD, Obj(10), 0, 0, 0, 7);  // write 7
+        f.recorder.SignalEvent(Fixture::CMD, Obj(10), 0, 0, 0, 7);
         f.recorder.ReportCounter(Fixture::CMD, 1, counter_address);
-        f.recorder.SignalEvent(Fixture::CMD, Obj(10), 1, 0, 0, 5);  // add 5 -> 12 only in order
+        f.recorder.SignalEvent(Fixture::CMD, Obj(10), 1, 0, 0, 5);
     });
     REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) == 1);
     const std::vector<u64>& list = f.sink.submissions.at(0).lists.at(0);
     CHECK(Ops(list) == std::vector<Op>{Op::ReportValue, Op::SignalEvent, Op::ReportCounter,
                                        Op::SignalEvent});
 
-    // Nothing is visible to the guest before the GPU completed the submission.
     CHECK(f.memory.Get<u32>(STORAGE + event_offset) == 1);
     CHECK(f.memory.Get<u32>(report_address) == 0);
     CHECK(f.recorder.EventGetValue(Obj(10)).value() == 1U);
@@ -899,8 +954,6 @@ TEST_CASE("nvn recorder: completion applies event and report writes in order", "
     CHECK_FALSE(f.recorder.WaitForSeq(1, std::chrono::nanoseconds{0}));
 
     f.sink.Complete(1);
-    // Report values and counters are GPU data: the sink writes them on the GPU timeline, the
-    // recorder applies nothing (a second write could put an older value back).
     CHECK(f.memory.Get<u32>(report_address) == 0);
     CHECK(f.memory.Get<u64>(counter_address) == 0xDEAD);
     CHECK(f.recorder.EventGetValue(Obj(10)).value() == 12U);
@@ -908,13 +961,11 @@ TEST_CASE("nvn recorder: completion applies event and report writes in order", "
     CHECK(f.recorder.WaitForSeq(1, std::chrono::nanoseconds{0}));
     CHECK(f.recorder.Stats().completion_actions == 2);
 
-    // Immediate CPU-side signals.
     f.recorder.EventSignal(Obj(10), 0, 3);
     CHECK(f.recorder.EventGetValue(Obj(10)).value() == 3U);
     f.recorder.EventSignal(Obj(10), 1, 4);
     CHECK(f.recorder.EventGetValue(Obj(10)).value() == 7U);
 
-    // The sink hears about the event and its CPU writes in call order, with the raw values.
     constexpr u64 event_address = STORAGE + event_offset;
     REQUIRE(f.sink.event_cpu.size() == 3);
     CHECK(f.sink.event_cpu[0].address == event_address);
@@ -927,6 +978,21 @@ TEST_CASE("nvn recorder: completion applies event and report writes in order", "
     CHECK(f.sink.event_cpu[2].value == 4);
 }
 
+TEST_CASE("nvn recorder: each present carries the window origin it was queued under", "[nvn]") {
+    Fixture f;
+    REQUIRE(f.recorder.TextureInitialize(Obj(10), MakeTextureDesc(), Fixture::POOL, 0));
+    REQUIRE(f.recorder.TextureInitialize(Obj(11), MakeTextureDesc(), Fixture::POOL, 0x10000));
+    REQUIRE(f.recorder.WindowInitialize(Obj(12), std::array<u64, 2>{Obj(10), Obj(11)}, 2));
+
+    CHECK(f.recorder.QueuePresentTexture(Fixture::QUEUE, Obj(12), 0) != 0);
+    f.recorder.SetDeviceModes(1, 0);
+    CHECK(f.recorder.QueuePresentTexture(Fixture::QUEUE, Obj(12), 1) != 0);
+    f.recorder.SetDeviceModes(0, 0);
+    REQUIRE(f.sink.presents.size() == 2);
+    CHECK(f.sink.presents[0].window_origin == 0);
+    CHECK(f.sink.presents[1].window_origin == 1);
+}
+
 TEST_CASE("nvn recorder: presents are ordered with submits", "[nvn]") {
     Fixture f;
     REQUIRE(f.recorder.TextureInitialize(Obj(10), MakeTextureDesc(), Fixture::POOL, 0));
@@ -936,7 +1002,7 @@ TEST_CASE("nvn recorder: presents are ordered with submits", "[nvn]") {
     const u64 handle = f.Record(0, [&] { f.recorder.DrawArrays(Fixture::CMD, 4, 0, 3, 1, 0); });
     CHECK(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) == 1);
     CHECK(f.recorder.QueuePresentTexture(Fixture::QUEUE, Obj(12), 1) == 2);
-    CHECK(f.recorder.QueuePresentTexture(Fixture::QUEUE, Obj(12), 5) == 0); // no such slot
+    CHECK(f.recorder.QueuePresentTexture(Fixture::QUEUE, Obj(12), 5) == 0);
     REQUIRE(f.sink.presents.size() == 1);
     CHECK(f.sink.presents[0].seq == 2);
     CHECK(f.sink.presents[0].window_slot == 1);
@@ -946,7 +1012,6 @@ TEST_CASE("nvn recorder: presents are ordered with submits", "[nvn]") {
     CHECK(f.recorder.WindowSlotSeq(Obj(12), 0) == 0);
     CHECK(f.recorder.QueueLastSeq(Fixture::QUEUE) == 2);
 
-    // Completion callbacks cover presents too.
     f.sink.Complete(2);
     CHECK(f.recorder.QueueFinish(Fixture::QUEUE, std::chrono::nanoseconds{0}));
 }
@@ -955,27 +1020,21 @@ TEST_CASE("nvn recorder: unknown and stale objects are counted, not fatal", "[nv
     Fixture f;
     const RecorderStats before = f.recorder.Stats();
 
-    // Nothing tagged there.
     f.recorder.TextureFinalize(Obj(50));
     CHECK_FALSE(f.recorder.GetTexture(Obj(50)).has_value());
     CHECK_FALSE(f.recorder.QueueSubmitCommands(Obj(50), std::array<u64, 1>{1}));
     f.recorder.BeginRecording(Obj(50));
     f.recorder.DrawArrays(Obj(50), 4, 0, 3, 1, 0);
     CHECK(f.recorder.EndRecording(Obj(50)) == 0);
-    // Unmapped guest address.
     CHECK_FALSE(f.recorder.GetTexture(0x10).has_value());
     CHECK_FALSE(f.recorder.GetTexture(0).has_value());
-    // Commands outside a recording.
     f.recorder.DrawArrays(Fixture::CMD, 4, 0, 3, 1, 0);
-    // A texture object whose tag was overwritten by the game.
     REQUIRE(f.recorder.TextureInitialize(Obj(10), MakeTextureDesc(), Fixture::POOL, 0));
     f.memory.Put<u64>(Obj(10), 0x1111);
     CHECK_FALSE(f.recorder.GetTexture(Obj(10)).has_value());
-    // A tag with a serial that does not exist (finalized and gone).
     GuestTag stale{GUEST_TAG_MAGIC, static_cast<u32>(ObjectKind::Texture), 0x0700'0000'7FFF'0001};
     f.memory.Put(Obj(11), stale);
     CHECK_FALSE(f.recorder.GetTexture(Obj(11)).has_value());
-    // Out of range register / bad pool.
     REQUIRE(f.recorder.TexturePoolInitialize(Obj(20), Fixture::POOL, 0, 8));
     f.recorder.RegisterTexture(Obj(20), 9, Obj(10), 0);
     CHECK_FALSE(f.recorder.TexturePoolInitialize(Obj(21), Obj(50), 0, 8));
@@ -991,7 +1050,6 @@ TEST_CASE("nvn recorder: unknown and stale objects are counted, not fatal", "[nv
 
 namespace {
 
-/// Gives the program at `program_va` one NVN2 fragment stage whose code is `fill` bytes.
 bool SetTestProgram(Fixture& f, u64 program_va, u8 fill) {
     std::array<u8, 0x100> control{};
     const u32 magic = NVN2_CONTROL_MAGIC;
@@ -1011,7 +1069,7 @@ bool SetTestProgram(Fixture& f, u64 program_va, u8 fill) {
     return f.recorder.ProgramSetShaders(program_va, stages);
 }
 
-} // namespace
+}
 
 TEST_CASE("nvn recorder: ClearTexture keeps its channel mask through submit", "[nvn]") {
     Fixture f;
@@ -1048,7 +1106,6 @@ TEST_CASE("nvn recorder: objects used by an open recording are not destroyed", "
     f.recorder.BeginRecording(Fixture::CMD);
     f.recorder.SetRenderTargets(Fixture::CMD, 1, SCRATCH + 0x1000, 0, 0, 0);
     f.recorder.BindProgram(Fixture::CMD, Obj(11), 0x2);
-    // The game finalizes the texture and re-sets the program's shaders before EndRecording.
     f.recorder.TextureFinalize(Obj(10));
     REQUIRE(SetTestProgram(f, Obj(11), 2));
     f.recorder.FlushDestroys();
@@ -1065,9 +1122,9 @@ TEST_CASE("nvn recorder: objects used by an open recording are not destroyed", "
                     program_serial) != submission.retained_serials.end());
     f.sink.Complete(1);
     f.recorder.FlushDestroys();
-    CHECK(f.sink.destroyed.empty()); // the recorded list still references both
+    CHECK(f.sink.destroyed.empty());
 
-    f.Record(0, [] {}); // overwriting the list releases them
+    f.Record(0, [] {});
     f.recorder.FlushDestroys();
     REQUIRE(f.sink.destroyed.size() == 2);
     CHECK(std::find(f.sink.destroyed.begin(), f.sink.destroyed.end(), texture_serial) !=
@@ -1087,7 +1144,7 @@ TEST_CASE("nvn recorder: an abandoned recording releases its references", "[nvn]
     f.recorder.TextureFinalize(Obj(10));
     f.recorder.FlushDestroys();
     CHECK(f.sink.destroyed.empty());
-    f.recorder.BeginRecording(Fixture::CMD); // the first recording never ended
+    f.recorder.BeginRecording(Fixture::CMD);
     f.recorder.FlushDestroys();
     REQUIRE(f.sink.destroyed.size() == 1);
     CHECK(f.sink.destroyed[0] == texture_serial);
@@ -1101,7 +1158,6 @@ TEST_CASE("nvn recorder: infinite wait timeout and threads", "[nvn]") {
         std::this_thread::sleep_for(std::chrono::milliseconds{50});
         f.sink.Complete(1);
     }};
-    // ~0ULL cast to a signed duration is -1 ns: it must mean "forever", not "already expired".
     CHECK(f.recorder.WaitForSeq(1, std::chrono::nanoseconds{-1}));
     gpu.join();
     CHECK(f.recorder.CompletedSeq() == 1);
@@ -1115,10 +1171,10 @@ TEST_CASE("nvn recorder: BufferBytesFrom tracks overlapping spans across initial
     REQUIRE(f.recorder.MemoryPoolInitialize(Obj(10), POOL2_VA, 0x10000, 0));
     REQUIRE(f.recorder.MemoryPoolInitialize(Obj(11), BIG_POOL_VA, 0x1'2000'0000ULL, 0x1));
 
-    REQUIRE(f.recorder.BufferInitialize(Obj(20), Obj(10), 0x1000, 0x800));  // [0x1000, 0x1800)
-    REQUIRE(f.recorder.BufferInitialize(Obj(21), Obj(10), 0x1200, 0x1200)); // [0x1200, 0x2400)
-    REQUIRE(f.recorder.BufferInitialize(Obj(22), Obj(10), 0x1400, 0x200));  // [0x1400, 0x1600)
-    REQUIRE(f.recorder.BufferInitialize(Obj(23), Obj(10), 0x4000, 0));      // empty span ignored
+    REQUIRE(f.recorder.BufferInitialize(Obj(20), Obj(10), 0x1000, 0x800));
+    REQUIRE(f.recorder.BufferInitialize(Obj(21), Obj(10), 0x1200, 0x1200));
+    REQUIRE(f.recorder.BufferInitialize(Obj(22), Obj(10), 0x1400, 0x200));
+    REQUIRE(f.recorder.BufferInitialize(Obj(23), Obj(10), 0x4000, 0));
     REQUIRE(f.recorder.BufferInitialize(Obj(24), Obj(11), 0, 0x1'2000'0000ULL));
 
     const auto draw_count_at = [&](u64 index_address) {
@@ -1132,18 +1188,56 @@ TEST_CASE("nvn recorder: BufferBytesFrom tracks overlapping spans across initial
     };
 
     CHECK(draw_count_at(POOL2_VA + 0x0F00) == 0);
-    CHECK(draw_count_at(POOL2_VA + 0x1100) == 0x700);  // inside Obj(20)
-    CHECK(draw_count_at(POOL2_VA + 0x1200) == 0x1200); // max_end from Obj(21)
-    CHECK(draw_count_at(POOL2_VA + 0x1500) == 0x0F00); // Obj(21) outlasts both Obj(20) and Obj(22)
+    CHECK(draw_count_at(POOL2_VA + 0x1100) == 0x700);
+    CHECK(draw_count_at(POOL2_VA + 0x1200) == 0x1200);
+    CHECK(draw_count_at(POOL2_VA + 0x1500) == 0x0F00);
     CHECK(draw_count_at(POOL2_VA + 0x2400) == 0);
-    CHECK(draw_count_at(POOL2_VA + 0x4000) == 0);      // empty buffer ignored
-    CHECK(draw_count_at(BIG_POOL_VA + 0x1000) == 0xFFFF'FFFFu); // saturates to u32::max
+    CHECK(draw_count_at(POOL2_VA + 0x4000) == 0);
+    CHECK(draw_count_at(BIG_POOL_VA + 0x1000) == 0xFFFF'FFFFu);
 
     f.recorder.BufferFinalize(Obj(21));
-    CHECK(draw_count_at(POOL2_VA + 0x1500) == 0x300);  // falls back to Obj(20) ending at 0x1800
+    CHECK(draw_count_at(POOL2_VA + 0x1500) == 0x300);
     CHECK(draw_count_at(POOL2_VA + 0x1900) == 0);
     f.recorder.BufferFinalize(Obj(20));
-    CHECK(draw_count_at(POOL2_VA + 0x1500) == 0x100);  // falls back to Obj(22) ending at 0x1600
+    CHECK(draw_count_at(POOL2_VA + 0x1500) == 0x100);
+}
+
+TEST_CASE("nvn recorder: buffer spans crossing chunks and crowded chunks finalize",
+          "[nvn]") {
+    Fixture f;
+    constexpr u64 CROSS_POOL_VA = 0x4000'0000'0000ULL + 0xFF000ULL;
+    REQUIRE(f.recorder.MemoryPoolInitialize(Obj(10), CROSS_POOL_VA, 0x20000, 0));
+    REQUIRE(f.recorder.BufferInitialize(Obj(20), Obj(10), 0x800, 0x1000));
+    REQUIRE(f.recorder.BufferInitialize(Obj(21), Obj(10), 0x1000, 0x400));
+    for (u32 i = 0; i < 48; ++i) {
+        REQUIRE(f.recorder.BufferInitialize(Obj(40 + i), Obj(10), 0x12000 + i * 0x400, 0x800));
+    }
+    const auto draw_count_at = [&](u64 index_address) {
+        const u64 h = f.Record(0, [&] {
+            f.recorder.DrawElementsIndirect(Fixture::CMD, 4, 2, index_address,
+                                            CROSS_POOL_VA + 0x18000);
+        });
+        REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{h}) != 0);
+        const auto* hdr = FindRecord(f.sink.submissions.back().lists.at(0), Op::DrawIndexed, 0);
+        REQUIRE(hdr != nullptr);
+        return RecordPayload<DrawIndexedPayload>(hdr)->count;
+    };
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x800) == 0x1000);
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x1000) == 0x800);
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x1400) == 0x400);
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x12000) == 0x800);
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x12000 + 40 * 0x400) == 0x800);
+    f.recorder.BufferFinalize(Obj(20));
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x800) == 0);
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x1000) == 0x400);
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x1400) == 0);
+    for (u32 i = 0; i < 48; ++i) {
+        f.recorder.BufferFinalize(Obj(40 + i));
+    }
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x12000) == 0);
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x12000 + 40 * 0x400) == 0);
+    f.recorder.BufferFinalize(Obj(21));
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x1000) == 0);
 }
 
 TEST_CASE("nvn recorder: finalized textures and samplers stay alive while registered in descriptor pools",
@@ -1155,8 +1249,8 @@ TEST_CASE("nvn recorder: finalized textures and samplers stay alive while regist
 
     std::array<u8, 16> view{};
     view[0] = GUEST_VIEW_SET_LEVELS;
-    view[2] = 0; // base_level
-    view[3] = 1; // nlevels
+    view[2] = 0;
+    view[3] = 1;
     f.memory.Put(SCRATCH, view);
 
     f.recorder.RegisterTexture(Obj(20), 1, Obj(10), 0);
@@ -1176,7 +1270,6 @@ TEST_CASE("nvn recorder: finalized textures and samplers stay alive while regist
     const u64 sampler_serial = f.sink.samplers[0].serial;
     REQUIRE(f.sink.textures[2].view_of == view_base_serial);
 
-    // Finalizing the CPU structs clears guest tags, but registered pool slots stay valid.
     f.recorder.TextureFinalize(Obj(10));
     f.recorder.TextureFinalize(Obj(11));
     f.recorder.SamplerFinalize(Obj(31));
@@ -1191,7 +1284,6 @@ TEST_CASE("nvn recorder: finalized textures and samplers stay alive while regist
     CHECK(counts.retiring == 0);
     CHECK(f.sink.holders.serials.empty());
 
-    // A submission recorded after finalize still observes the registered base, view, and sampler.
     const u64 after_finalize = f.Record(0, [] {});
     const u64 seq = f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{after_finalize});
     REQUIRE(seq == 1);
@@ -1202,7 +1294,6 @@ TEST_CASE("nvn recorder: finalized textures and samplers stay alive while regist
     REQUIRE(f.sink.submissions[0].sampler_pool_snapshot.size() > 1);
     CHECK(f.sink.submissions[0].sampler_pool_snapshot[1] == sampler_serial);
 
-    // Unregistering slot 1 while `seq` is in flight waits for `seq` to finish before destroying.
     f.recorder.RegisterTexture(Obj(20), 1, 0, 0);
     f.recorder.FlushDestroys();
     CHECK(f.sink.destroyed.empty());
@@ -1211,7 +1302,6 @@ TEST_CASE("nvn recorder: finalized textures and samplers stay alive while regist
     f.recorder.FlushDestroys();
     CHECK(f.sink.destroyed == std::vector<u64>{base_serial});
 
-    // Finalizing the descriptor pools releases the remaining finalized view, its base, and sampler.
     f.recorder.TexturePoolFinalize(Obj(20));
     f.recorder.SamplerPoolFinalize(Obj(30));
     f.recorder.FlushDestroys();
@@ -1219,7 +1309,6 @@ TEST_CASE("nvn recorder: finalized textures and samplers stay alive while regist
     CHECK(Destroyed(f, view_base_serial));
     CHECK(Destroyed(f, sampler_serial));
 
-    // Finalizing the backing memory pool tears down registered finalized textures so VRAM cannot leak.
     constexpr u64 POOL2_STORAGE = STORAGE + STORAGE_SIZE;
     REQUIRE(f.recorder.MemoryPoolInitialize(Obj(40), POOL2_STORAGE, 0x10000, 0));
     const u64 pool2_serial = f.sink.pools.back().serial;
@@ -1318,15 +1407,216 @@ TEST_CASE("nvn recorder: pool-pinned finalized textures do not block unpinned re
     f.recorder.TextureFinalize(Obj(10));
     f.recorder.TextureFinalize(Obj(11));
 
-    // The unpinned finalized texture retires once completed while the pool-pinned one stays alive.
     f.sink.Complete(f.recorder.LastSeq());
     f.recorder.FlushDestroys();
     CHECK(Destroyed(f, unpinned_serial));
     CHECK_FALSE(Destroyed(f, pinned_serial));
 
-    // Unregistering and completing destroys the pinned texture cleanly.
     f.recorder.RegisterTexture(Obj(20), 1, 0, 0);
     f.sink.Complete(f.recorder.LastSeq());
     f.recorder.FlushDestroys();
     CHECK(Destroyed(f, pinned_serial));
+}
+
+TEST_CASE("NVN recorded word pool matches capacity and bounds idle storage",
+          "[nvn][recorder][nvn-word-recycle]") {
+    constexpr size_t MIN_WORDS = (64 * 1024) / sizeof(u64);
+    constexpr size_t MAX_WORDS = (12 * 1024 * 1024) / sizeof(u64);
+    constexpr size_t REMAINING_WORDS = (4 * 1024 * 1024) / sizeof(u64);
+    RecordedWordPool pool;
+    CHECK_FALSE(RecordedWordPool::Fits(MIN_WORDS - 1));
+    CHECK(RecordedWordPool::Fits(MIN_WORDS));
+    CHECK(RecordedWordPool::Fits(MAX_WORDS));
+    CHECK_FALSE(RecordedWordPool::Fits(MAX_WORDS + 1));
+
+    std::vector<u64> large;
+    large.reserve(MAX_WORDS);
+    large.push_back(42);
+    const u64* const address = large.data();
+    pool.TryPut(large);
+    CHECK(large.capacity() == 0);
+    CHECK(pool.TryTake(MIN_WORDS, MAX_WORDS - 1).capacity() == 0);
+
+    std::vector<u64> remaining;
+    remaining.reserve(REMAINING_WORDS);
+    pool.TryPut(remaining);
+    CHECK(remaining.capacity() == 0);
+
+    std::vector<u64> small;
+    small.reserve(MIN_WORDS);
+    pool.TryPut(small);
+    CHECK(small.capacity() == MIN_WORDS);
+    CHECK(pool.TryTake(MIN_WORDS, MIN_WORDS).capacity() == 0);
+
+    large = pool.TryTake(REMAINING_WORDS + 1, MAX_WORDS);
+    CHECK(large.empty());
+    large.push_back(7);
+    CHECK(large.data() == address);
+    CHECK(large.capacity() == MAX_WORDS);
+    pool.TryPut(small);
+    CHECK(small.capacity() == 0);
+    CHECK(pool.TryTake(MIN_WORDS, MAX_WORDS).capacity() == MIN_WORDS);
+    CHECK(pool.TryTake(MIN_WORDS, MAX_WORDS).capacity() == REMAINING_WORDS);
+}
+
+TEST_CASE("NVN expanded command storage stays with the submitted work",
+          "[nvn][recorder][nvn-word-recycle]") {
+    auto pool = std::make_shared<RecordedWordPool>();
+    constexpr size_t words = (128 * 1024) / sizeof(u64);
+    Submission submission{};
+    submission.word_pool = pool;
+    submission.lists.emplace_back(words, 42);
+    const u64* const address = submission.lists.front().data();
+    {
+        Submission in_flight = std::move(submission);
+        REQUIRE(pool->TryTake(words, words).capacity() == 0);
+        CHECK(in_flight.lists.front().back() == 42);
+    }
+    auto recycled = pool->TryTake(words, words);
+    REQUIRE(recycled.empty());
+    recycled.push_back(7);
+    CHECK(recycled.data() == address);
+
+    Submission late{};
+    late.word_pool = pool;
+    late.lists.push_back(std::move(recycled));
+    pool.reset();
+    CHECK(late.word_pool.expired());
+    CHECK(late.lists.front().front() == 7);
+}
+
+TEST_CASE("NVN direct integer bindings match ordinary recording", "[nvn][recorder][nvn-scalar]") {
+    constexpr u64 cmd = Fixture::CMD;
+    constexpr u64 address = 0x5a'1234'0000;
+    constexpr u64 handle = 0x1'2345'6789;
+    constexpr u64 size = 0x12345;
+    std::vector<u64> expected;
+    for (bool fast : {false, true}) {
+        Fixture f;
+        auto& r = f.recorder;
+        REQUIRE(r.ProgramInitialize(Obj(11)));
+        REQUIRE(SetTestProgram(f, Obj(11), 0x35));
+        const u64 called = f.Record(0, [&] { r.DrawArrays(cmd, 4, 12, 3, 1, 0); });
+        f.memory.Put(SCRATCH, called);
+        constexpr u64 state = SCRATCH + 64;
+        f.memory.Put(state, std::array<u8, 10>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10});
+        f.recorder.AddCommandMemory(cmd, Fixture::POOL, 0x2000, 4096);
+        r.BeginRecording(cmd);
+        for (size_t i = 0; i < 32; ++i) {
+            r.DrawArrays(cmd, 4, 0, 3, 1, 0);
+        }
+        const u64 list = f.Record(0x4000, [&] {
+            if (fast) {
+                CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindProgram, cmd, {Obj(11), 2}));
+            }
+            r.BindProgram(cmd, Obj(11), 2);
+            if (!fast) {
+                r.BindProgram(cmd, Obj(11), 1);
+                r.BindProgram(cmd, 0, 3);
+                r.BindProgram(cmd, Obj(11), 0);
+                r.BindHandle(cmd, Op::BindTextures, 1, 4, handle);
+                r.BindUniformBuffer(cmd, 3, 8, address, 0x12400);
+                r.BindStorageBuffer(cmd, 2, 9, address, size);
+                r.BindVertexBuffer(cmd, 15, address, size);
+                r.CallCommands(cmd, 1, SCRATCH);
+                for (u32 i = 0; i < std::size(STATE_OBJECT_SIZES); ++i) {
+                    r.BindState(cmd, static_cast<StateKind>(i), state);
+                }
+                return;
+            }
+            const auto before = r.GetCommandMemoryUsed(cmd);
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindTexture, cmd, {8, 0, handle}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindUniformBuffer, cmd, {3, ~u64{0}}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindVertexBuffer, cmd, {16, address, size}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::CallCommands, cmd, {1, SCRATCH + 4092}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::CallCommands, cmd, {2, SCRATCH}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindState, cmd, {state, 6}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindState, cmd, {SCRATCH + 4092, 0}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindProgram, cmd, {cmd, 1}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindProgram, cmd, {SCRATCH + 4092, 1}));
+            REQUIRE(r.GetCommandMemoryUsed(cmd) == before);
+            REQUIRE(r.TryRecordScalar(ScalarCommand::BindProgram, cmd, {Obj(11), 1}));
+            REQUIRE(r.TryRecordScalar(ScalarCommand::BindProgram, cmd, {0, 3}));
+            REQUIRE(r.TryRecordScalar(ScalarCommand::BindProgram, cmd, {Obj(11), 0}));
+            REQUIRE(r.TryRecordScalar(ScalarCommand::BindTexture, cmd, {0x1'0000'0001, 4, handle}));
+            REQUIRE(r.TryRecordScalar(ScalarCommand::BindUniformBuffer, cmd, {3, 8, address, size}));
+            REQUIRE(r.TryRecordScalar(ScalarCommand::BindStorageBuffer, cmd, {2, 9, address, size}));
+            REQUIRE(r.TryRecordScalar(ScalarCommand::BindVertexBuffer, cmd, {15, address, size}));
+            REQUIRE(r.TryRecordScalar(ScalarCommand::CallCommands, cmd, {1, SCRATCH}));
+            for (u32 i = 0; i < std::size(STATE_OBJECT_SIZES); ++i) {
+                REQUIRE(r.TryRecordScalar(ScalarCommand::BindState, cmd, {state, i}));
+            }
+        });
+        const u64 seq = r.QueueSubmitCommands(Fixture::QUEUE, std::array{list});
+        REQUIRE(seq != 0);
+        REQUIRE(f.sink.submissions.size() == 1);
+        const auto& words = f.sink.submissions.front().lists.front();
+        if (!fast) {
+            expected = words;
+        } else {
+            CHECK(words == expected);
+        }
+        f.sink.Complete(seq);
+    }
+}
+
+TEST_CASE("NVN adjacent binds retain guest command sizes, slot order and deferred reads",
+          "[nvn][recorder][nvn-bind-arrays]") {
+    Fixture f;
+    auto& r = f.recorder;
+    constexpr u64 cmd = Fixture::CMD;
+    r.AddCommandMemory(cmd, Fixture::POOL, 0x2000, 4096);
+    r.BeginRecording(cmd);
+    for (u32 i = 0; i < 32; ++i) {
+        r.DrawArrays(cmd, 4, 0, 3, 1, 0);
+    }
+    f.memory.Put<u64>(SCRATCH, 10);
+    const u64 handle = f.Record(0x4000, [&] {
+        const u64 before = r.GetCommandMemoryUsed(cmd);
+        r.BindHandle(cmd, Op::BindTextures, 1, 2, 11);
+        r.BindHandle(cmd, Op::BindTextures, 1, 3, 12);
+        r.BindHandle(cmd, Op::BindTextures, 1, 5, 13);
+        r.BindHandle(cmd, Op::BindTextures, 0, 6, 14);
+        r.BindHandles(cmd, Op::BindTextures, 0, 7, 1, SCRATCH, true);
+        r.BindHandle(cmd, Op::BindTextures, 0, 8, 15);
+        r.BindUniformBuffer(cmd, 1, 4, 0x1000, 256);
+        r.BindUniformBuffer(cmd, 1, 5, 0x2000, 512);
+        r.BindStorageBuffer(cmd, 1, 6, 0x3000, 8);
+        constexpr size_t handle_size = sizeof(RecordHeader) + sizeof(BindHandlesPayload) + 8;
+        constexpr size_t buffer_size =
+            sizeof(RecordHeader) + sizeof(BindBuffersPayload) + sizeof(BufferRange);
+        CHECK(r.GetCommandMemoryUsed(cmd) == before + 6 * handle_size + 3 * buffer_size);
+    });
+    f.memory.Put<u64>(SCRATCH, 16);
+    const u64 seq = r.QueueSubmitCommands(Fixture::QUEUE, std::array{handle});
+    REQUIRE(seq != 0);
+    const auto& list = f.sink.submissions.at(0).lists.at(0);
+    RecordReader reader{list.data(), list.size()};
+    const auto textures = [&](u32 stage, u32 first, std::initializer_list<u64> values) {
+        const auto* h = reader.Next();
+        REQUIRE(h);
+        REQUIRE(RecordOp(h) == Op::BindTextures);
+        const auto* p = RecordPayload<BindHandlesPayload>(h);
+        CHECK(p->stage == stage);
+        CHECK(p->first == first);
+        REQUIRE(p->count == values.size());
+        CHECK(std::equal(values.begin(), values.end(), TrailingArray<u64>(p)));
+    };
+    textures(1, 2, {11, 12});
+    textures(1, 5, {13});
+    textures(0, 6, {14});
+    textures(0, 7, {16});
+    textures(0, 8, {15});
+    const auto* uniform = reader.Next();
+    REQUIRE(uniform);
+    REQUIRE(RecordOp(uniform) == Op::BindUniformBuffers);
+    const auto* p = RecordPayload<BindBuffersPayload>(uniform);
+    REQUIRE(p->count == 2);
+    CHECK(TrailingArray<BufferRange>(p)[0].address == 0x1000);
+    CHECK(TrailingArray<BufferRange>(p)[1].size == 512);
+    const auto* storage = reader.Next();
+    REQUIRE(storage);
+    CHECK(RecordOp(storage) == Op::BindStorageBuffers);
+    CHECK(reader.Next() == nullptr);
+    f.sink.Complete(seq);
 }

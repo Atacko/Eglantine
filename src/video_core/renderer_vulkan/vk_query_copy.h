@@ -16,8 +16,6 @@
 
 namespace Vulkan {
 
-// A query batch may write the same guest address repeatedly. vkCmdCopyBuffer forbids
-// overlapping destinations in one command; retain the bytes from the last query write.
 inline std::vector<VkBufferCopy> NonOverlappingQueryCopies(std::span<const VkBufferCopy> copies) {
     static constexpr bool ordered_fast_path = true;
     if (ordered_fast_path) {
@@ -72,4 +70,4 @@ inline std::vector<VkBufferCopy> NonOverlappingQueryCopies(std::span<const VkBuf
     return result;
 }
 
-} // namespace Vulkan
+}

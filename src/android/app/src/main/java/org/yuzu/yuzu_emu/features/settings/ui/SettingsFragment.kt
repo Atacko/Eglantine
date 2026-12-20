@@ -422,7 +422,6 @@ private fun getPlayerIndex(): Int =
                 }
             }
             .setNegativeButton(R.string.cancel) { _, _ ->
-                // just dismiss
             }
             .show()
     }

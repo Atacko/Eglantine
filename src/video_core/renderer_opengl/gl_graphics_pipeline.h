@@ -170,7 +170,7 @@ private:
     bool is_built{false};
 };
 
-} // namespace OpenGL
+}
 
 namespace std {
 template <>
@@ -179,4 +179,4 @@ struct hash<OpenGL::GraphicsPipelineKey> {
         return k.Hash();
     }
 };
-} // namespace std
+}

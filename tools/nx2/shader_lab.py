@@ -136,7 +136,6 @@ class Lab:
                                    CATALOG.load_title(self.catalog_dir, title))
             merged["title"] = title
             return merged
-        # The emulator didn't say which game (older build): show every game's entries.
         names = CATALOG.titles(CATALOG.REPO_DIR, self.catalog_dir)
         merged = CATALOG.merge(*[CATALOG.load_title(folder, name) for name in names
                                  for folder in (CATALOG.REPO_DIR, self.catalog_dir)])
@@ -255,8 +254,6 @@ class Lab:
     def latest_frame(self):
         """The most recently written frame capture as PNG bytes (needs ImageMagick), or None."""
         newest = None
-        # The screenshots of "Capture frame" (capture-<n>.tga, in the diag folder) and, if the
-        # emulator also ran with EDEN_NX2_FRAME_CAPTURE, its periodic frames.
         for folder in (self.dir, self.frames_dir):
             if not folder:
                 continue
@@ -272,7 +269,6 @@ class Lab:
         if newest is None:
             return None
         stamp, source = newest
-        # Frame names repeat from run to run, so the cache key includes when the file was written.
         key = hashlib.sha1(f"{source}:{stamp.st_mtime_ns}:{stamp.st_size}".encode()).hexdigest()[:12]
         target = self.path(os.path.join("preview", key + ".png"))
         os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -290,8 +286,6 @@ class Lab:
         with open(target, "rb") as file:
             return file.read()
 
-    # What each "clear" button deletes: only files this workflow creates, never subfolders the user
-    # made, and never the toggles (ablate.txt, inspect.txt) or labels in the diag folder.
     CLEARABLE = {
         "diag": (r"^(draw-list-\d+\.tsv|capture-\d+\.tga|diag-state\.json(\.tmp)?|lab\.log|draw-list)$", ("dis", "preview")),
         "dumps": (r"^[0-9a-f]{16}-(gfx|cs)-[0-9a-f]+\.bin$|^rejected-[0-9a-f]+\.bin$", ()),
@@ -366,13 +360,13 @@ def process_alive(pid):
     if os.name == "nt":
         import ctypes
         kernel32 = ctypes.windll.kernel32
-        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        handle = kernel32.OpenProcess(0x1000, False, pid)
         if not handle:
             return False
         code = ctypes.c_ulong()
         ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
         kernel32.CloseHandle(handle)
-        return bool(ok) and code.value == 259  # STILL_ACTIVE
+        return bool(ok) and code.value == 259
     try:
         os.kill(pid, 0)
     except OSError:

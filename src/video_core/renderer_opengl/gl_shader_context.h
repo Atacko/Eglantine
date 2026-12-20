@@ -30,4 +30,4 @@ struct Context {
     ShaderPools pools;
 };
 
-} // namespace OpenGL::ShaderContext
+}

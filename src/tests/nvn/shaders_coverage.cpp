@@ -2,25 +2,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 
-// Offline coverage of the NVN2 shader mapping against a game's real shaders. Hidden tests:
-//   tests "[coverage]"           the supervisor (needs EDEN_NVN_SHADER_DATA, Windows)
-//   tests "[coverage-worker]"    one crash-isolated worker, started by the supervisor
-//
-// EDEN_NVN_SHADER_DATA is a comma list of game data roots (e.g. base and updates\458752). The
-// supervisor extracts and deduplicates every shader once, writes them to a store under
-// C:\eg\results\nvn\work (never into the repository), and runs workers that lower, translate,
-// emit and validate each one. Translation can abort the process (ASSERT/UNREACHABLE), so a worker
-// writes a begin marker before each shader; when a worker dies, the supervisor records the
-// in-flight shader as `crash` and restarts the worker past it. A worker making no progress for
-// 120 s is terminated and the shader recorded as `timeout`.
-//
-// Knobs: EDEN_NVN_COVERAGE_JOBS (workers, default 6), EDEN_NVN_COVERAGE_LIMIT (evenly spaced
-// sample size), EDEN_NVN_SPIRV_VAL (spirv-val path, "none" disables), EDEN_NVN_KEEP_SPV,
-// EDEN_NVN_RAW_GLOBAL=1 (translate and emit with the NVN raw global memory path),
-// EDEN_NVN_COVERAGE_DEFAULT_HOST=1 (the host info of the default, non-HLE path for a Switch 2 title),
-// EDEN_NVN_COVERAGE_COOP=1 (a host with cooperative matrix support: HMMA programs are lowered and emitted),
-// EDEN_NVN_COVERAGE_WORKDIR / EDEN_NVN_COVERAGE_PREBUILT=1 (run on a store.bin/store.idx already in a
-// work dir on another drive; EDEN_NVN_SHADER_DATA then only labels the report).
 
 #include <algorithm>
 #include <array>
@@ -76,42 +57,31 @@ namespace fs = std::filesystem;
 using namespace VideoCommon::Nvn;
 
 const fs::path ResultsRoot = "C:/eg/results/nvn";
-// EDEN_NVN_COVERAGE_WORKDIR moves the store, results and logs (default: results root/work), e.g. to a
-// drive with room for a 1 GB store; EDEN_NVN_COVERAGE_PREBUILT=1 then uses the store.bin/store.idx
-// already in it (the offline scan's stores of games the extractor cannot read, e.g. Kirby Air Riders)
-// instead of extracting `EDEN_NVN_SHADER_DATA`.
 const fs::path WorkDir = [] {
     const char* const dir = std::getenv("EDEN_NVN_COVERAGE_WORKDIR");
     return dir != nullptr && *dir != '\0' ? fs::path{dir} : ResultsRoot / "work";
 }();
-constexpr char DefaultSpirvVal[] = "C:/eg/VulkanSDK/1.4.341.1/Bin/spirv-val.exe";
-constexpr int WatchdogSeconds = 120;
-
 std::string Env(const char* name) {
     const char* value = std::getenv(name);
     return value != nullptr ? value : "";
 }
 
-/// EDEN_NVN_COVERAGE_DEFAULT_HOST=1: translate with the host info the default (non-HLE) path uses for
-/// a Switch 2 title: raw global memory, unbiased tracking and the table in a storage buffer.
 bool DefaultPathHostRequested() {
     const std::string value = Env("EDEN_NVN_COVERAGE_DEFAULT_HOST");
     return !value.empty() && value != "0";
 }
 
-/// EDEN_NVN_COVERAGE_COOP=1: lower and emit as a host with cooperative matrix support does (the
-/// native HMMA.16816.F16 programs of the tensor upscalers), else they count as rejected.
 bool CooperativeMatrixRequested() {
     const std::string value = Env("EDEN_NVN_COVERAGE_COOP");
     return !value.empty() && value != "0";
 }
 
-/// EDEN_NVN_RAW_GLOBAL=1 (or the default-path host info) translates with the raw global memory path.
 bool RawGlobalRequested() {
     const std::string raw = Env("EDEN_NVN_RAW_GLOBAL");
     return (!raw.empty() && raw != "0") || DefaultPathHostRequested();
 }
 
+#ifdef _WIN32
 std::vector<std::string> Split(const std::string& text, char separator) {
     std::vector<std::string> parts;
     size_t begin = 0;
@@ -125,6 +95,7 @@ std::vector<std::string> Split(const std::string& text, char separator) {
     }
     return parts;
 }
+#endif
 
 std::string Sanitize(std::string text, size_t limit = 300) {
     for (char& c : text) {
@@ -138,12 +109,12 @@ std::string Sanitize(std::string text, size_t limit = 300) {
     return text;
 }
 
-/// Output file of the report; EDEN_NVN_REPORT_SUFFIX keeps experiment runs apart from the
-/// default `shader-coverage.md`.
+#ifdef _WIN32
 fs::path ReportPath(const std::string& stem, const std::string& extension) {
     return ResultsRoot / (stem + Env("EDEN_NVN_REPORT_SUFFIX") + extension);
 }
-/// Replaces hexadecimal and decimal runs by '#', so reasons differing only in numbers group.
+#endif
+
 std::string Normalize(const std::string& text) {
     std::string out;
     size_t i = 0;
@@ -181,9 +152,8 @@ std::string Hex(std::span<const u8> bytes) {
     return out;
 }
 
-// -- shader store -------------------------------------------------------------------------------
 
-constexpr u32 StoreMagic = 0x3153564e; // "NVS1"
+constexpr u32 StoreMagic = 0x3153564e;
 
 struct StoredShader {
     std::string key;
@@ -194,7 +164,7 @@ struct StoredShader {
     std::vector<u8> code;
 };
 
-/// False when either file could not be written in full.
+#ifdef _WIN32
 bool WriteStore(const std::vector<Containers::ExtractedShader>& shaders, const fs::path& store,
                 const fs::path& index) {
     std::ofstream out(store, std::ios::binary);
@@ -231,6 +201,7 @@ bool WriteStore(const std::vector<Containers::ExtractedShader>& shaders, const f
     idx.close();
     return static_cast<bool>(idx);
 }
+#endif
 
 bool ReadStored(std::ifstream& store, u64 offset, StoredShader& shader) {
     store.clear();
@@ -254,9 +225,7 @@ bool ReadStored(std::ifstream& store, u64 offset, StoredShader& shader) {
     return static_cast<bool>(store);
 }
 
-// -- result rows --------------------------------------------------------------------------------
 
-/// How far a shader got: the report's "translated / emitted / valid" funnel.
 enum Reached : u32 { ReachedNothing = 0, ReachedLowered, ReachedTranslated, ReachedEmitted, ReachedValid };
 
 struct Row {
@@ -266,9 +235,9 @@ struct Row {
     std::string kind;
     std::string stage;
     u32 reached{ReachedNothing};
-    std::string klass;  // failure class ("" = ok): control, capture, lower, translate, emit, ...
-    std::string reason; // normalized
-    std::string detail; // raw message
+    std::string klass;
+    std::string reason;
+    std::string detail;
     u32 error_offset{};
     std::string error_words;
     u32 instructions{};
@@ -284,8 +253,6 @@ struct Row {
     }
 };
 
-constexpr size_t RowFields = 19;
-
 std::string Serialize(const Row& row) {
     return fmt::format("R\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                        row.index, row.key, Sanitize(row.source, 400), row.kind, row.stage,
@@ -295,7 +262,9 @@ std::string Serialize(const Row& row) {
                        row.flags, row.millis);
 }
 
+#ifdef _WIN32
 bool Deserialize(const std::string& line, Row& row) {
+    constexpr size_t RowFields = 19;
     const auto f = Split(line, '\t');
     if (f.size() != RowFields || f[0] != "R") {
         return false;
@@ -323,16 +292,14 @@ bool Deserialize(const std::string& line, Row& row) {
     row.millis = static_cast<u32>(number(f[18]));
     return true;
 }
+#endif
 
-// -- processes ----------------------------------------------------------------------------------
 
 #ifdef _WIN32
 std::wstring Widen(const std::string& text) {
     return std::wstring(text.begin(), text.end());
 }
 
-/// Runs a command line with stdout+stderr redirected to `output`. Returns the exit code, or -1
-/// if the process could not be started or did not finish within `timeout_ms`.
 int RunToFile(const std::string& command_line, const fs::path& output, DWORD timeout_ms) {
     SECURITY_ATTRIBUTES attributes{sizeof(attributes), nullptr, TRUE};
     HANDLE file = CreateFileW(output.wstring().c_str(), GENERIC_WRITE, FILE_SHARE_READ, &attributes,
@@ -360,7 +327,7 @@ int RunToFile(const std::string& command_line, const fs::path& output, DWORD tim
         GetExitCodeProcess(process.hProcess, &code);
         result = static_cast<int>(code);
     } else {
-        TerminateProcess(process.hProcess, 1); // our own child
+        TerminateProcess(process.hProcess, 1);
         WaitForSingleObject(process.hProcess, 5000);
     }
     CloseHandle(process.hThread);
@@ -380,21 +347,16 @@ std::string FirstLine(const fs::path& path) {
     return line;
 }
 
-// -- worker -------------------------------------------------------------------------------------
 
 struct WorkerConfig {
     std::string spirv_val;
     bool keep_spv{};
 };
 
-// Where the worker is, for the message it leaves behind when the process aborts.
 const char* g_phase = "idle";
 u64 g_index = 0;
 
 #ifdef _WIN32
-// The top frames of the aborting thread, named from the PDB next to the executable (dbghelp is
-// loaded at run time, nothing is linked): a fatal assert only logs through the asynchronous logger,
-// which the abort has already stopped, so the stack is the only trace of where it fired.
 void PrintBacktrace() {
     using SymSetOptionsFn = DWORD(WINAPI*)(DWORD);
     using SymInitializeFn = BOOL(WINAPI*)(HANDLE, PCSTR, BOOL);
@@ -410,7 +372,7 @@ void PrintBacktrace() {
         return;
     }
     const HANDLE process = GetCurrentProcess();
-    set_options(0x00000002 /*SYMOPT_UNDNAME*/ | 0x00000004 /*SYMOPT_DEFERRED_LOADS*/);
+    set_options(0x00000002  | 0x00000004 );
     if (!initialize(process, nullptr, TRUE)) {
         return;
     }
@@ -433,14 +395,11 @@ void PrintBacktrace() {
         }
     }
 }
-#endif
 
 void OnAbortSignal(int) {
     std::fprintf(stderr, "[worker] abort() in phase '%s' (shader %llu)\n", g_phase,
                  static_cast<unsigned long long>(g_index));
-#ifdef _WIN32
     PrintBacktrace();
-#endif
 }
 
 void OnTerminate() {
@@ -458,6 +417,8 @@ void OnTerminate() {
                  g_phase, static_cast<unsigned long long>(g_index));
     std::abort();
 }
+#endif
+
 void SetStage(Row& row, std::optional<ShaderStage> stage) {
     row.stage = stage ? std::string{StageName(*stage)} : "?";
 }
@@ -528,20 +489,16 @@ Row ProcessShader(u64 index, const StoredShader& shader, const WorkerConfig& con
     Shader::HostTranslateInfo host_info = MakeReferenceHostInfo();
     Shader::Profile profile = MakeReferenceProfile();
     if (CooperativeMatrixRequested()) {
-        // A host with VK_NV_cooperative_matrix (the m16n8k16 half shape), 32-lane subgroups and the
-        // shared memory of a desktop GPU, as vk_pipeline_cache.cpp / nvn_pipeline_state.cpp build it.
         profile.supported_spirv = 0x00010500;
         profile.supported_subgroup_stages = 1U << static_cast<u32>(Shader::Stage::Compute);
         profile.max_subgroup_size = 32;
     }
     if (RawGlobalRequested()) {
-        // The NVN replay's raw global memory path (needs descriptor aliasing, as on the device).
         host_info.nvn_raw_global_memory = true;
         profile.support_raw_global_memory = true;
         profile.support_descriptor_aliasing = true;
     }
     if (DefaultPathHostRequested()) {
-        // What the default path's PipelineCache::TranslateHostInfo sets for a Switch 2 title.
         host_info.nvn_raw_global_unbiased_tracking = true;
         host_info.nvn_raw_global_table_ssbo = true;
     }
@@ -572,7 +529,6 @@ Row ProcessShader(u64 index, const StoredShader& shader, const WorkerConfig& con
         row.flags += "handle-key-overflow ";
     }
 
-    // The descriptor layout is its own outcome: unsupported bindings do not fail the shader.
     const StageInfo stage_info{*stage, program.info,
                                is_compute ? &lowered->control.compute : nullptr};
     g_phase = "layout";
@@ -583,8 +539,6 @@ Row ProcessShader(u64 index, const StoredShader& shader, const WorkerConfig& con
         std::set<std::string> issues;
         for (const auto& binding : layout.bindings) {
             if (!binding.supported) {
-                // The unresolved handle word is part of the reason (c<bank>[offset]): the report
-                // names the bank and offset a layout does not know.
                 issues.insert(binding.issue);
             }
         }
@@ -645,7 +599,7 @@ Row ProcessShader(u64 index, const StoredShader& shader, const WorkerConfig& con
     row.spv_words = static_cast<u32>(spirv.size());
 
     if (config.spirv_val.empty()) {
-        row.reached = ReachedValid; // validation unavailable: counted as emitted-and-unchecked
+        row.reached = ReachedValid;
         row.flags += "unvalidated ";
         return finish();
     }
@@ -657,7 +611,6 @@ Row ProcessShader(u64 index, const StoredShader& shader, const WorkerConfig& con
                   static_cast<std::streamsize>(spirv.size() * sizeof(u32)));
     }
     g_phase = "spirv-val";
-    // The raw global memory profile reads the driver bank through 32-bit element arrays.
     const char* const layout_flag =
         RawGlobalRequested() ? "--uniform-buffer-standard-layout" : "";
     const int code = RunToFile(fmt::format("\"{}\" --target-env vulkan1.3 {} \"{}\"",
@@ -688,7 +641,7 @@ std::set<u64> ReadHandledIndices(const fs::path& result_file) {
     return handled;
 }
 
-} // namespace
+}
 
 TEST_CASE("NVN shader coverage worker", "[.coverage-worker]") {
     const std::string worker_text = Env("EDEN_NVN_WORKER");
@@ -697,17 +650,15 @@ TEST_CASE("NVN shader coverage worker", "[.coverage-worker]") {
         SKIP("started by the coverage supervisor only");
     }
 #ifdef _WIN32
-    // A fatal assert aborts: keep it from opening dialogs, the supervisor reads the exit code.
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
-    // The logger writes a file under the eden log directory: keep it out of the user's.
     Common::FS::SetEdenPath(Common::FS::EdenPath::LogDir, WorkDir / "eden-log");
     fs::create_directories(WorkDir / "eden-log");
     Common::Log::Initialize();
     Common::Log::SetGlobalFilter(Common::Log::Filter{Common::Log::Level::Error});
     Common::Log::SetColorConsoleBackendEnabled(true);
     Common::Log::Start();
-    std::setvbuf(stdout, nullptr, _IONBF, 0); // abort() does not flush stdio: keep the message
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::signal(SIGABRT, OnAbortSignal);
     std::set_terminate(OnTerminate);
 #endif
@@ -754,11 +705,13 @@ TEST_CASE("NVN shader coverage worker", "[.coverage-worker]") {
     results.flush();
 }
 
-// -- supervisor ---------------------------------------------------------------------------------
 
 namespace {
 
 #ifdef _WIN32
+constexpr char DefaultSpirvVal[] = "C:/eg/VulkanSDK/1.4.341.1/Bin/spirv-val.exe";
+constexpr int WatchdogSeconds = 120;
+
 struct WorkerProcess {
     u64 id{};
     HANDLE process{};
@@ -782,7 +735,6 @@ bool Spawn(WorkerProcess& worker, u64 workers, const std::string& spirv_val) {
     SetEnvironmentVariableA("EDEN_NVN_WORKER", std::to_string(worker.id).c_str());
     SetEnvironmentVariableA("EDEN_NVN_WORKERS", std::to_string(workers).c_str());
     SetEnvironmentVariableA("EDEN_NVN_SPIRV_VAL_RESOLVED", spirv_val.c_str());
-    // The worker's stdout/stderr (its log, including a fatal assert's message) go to a file.
     SECURITY_ATTRIBUTES attributes{sizeof(attributes), nullptr, TRUE};
     const fs::path log_path = WorkDir / fmt::format("worker-{}.log", worker.id);
     HANDLE log = CreateFileW(log_path.wstring().c_str(), FILE_APPEND_DATA,
@@ -810,7 +762,6 @@ bool Spawn(WorkerProcess& worker, u64 workers, const std::string& spirv_val) {
     return true;
 }
 
-/// Last begin marker without a result or a crash line, if any.
 std::optional<u64> InFlight(const fs::path& result_file) {
     std::ifstream in(result_file);
     std::string line;
@@ -828,7 +779,6 @@ std::optional<u64> InFlight(const fs::path& result_file) {
     return in_flight;
 }
 
-/// The most telling recent line of a worker's log (a fatal assert if there is one).
 std::string LastLogLine(const fs::path& log) {
     std::ifstream in(log, std::ios::binary | std::ios::ate);
     if (!in) {
@@ -840,7 +790,7 @@ std::string LastLogLine(const fs::path& log) {
     in.seekg(size - window);
     in.read(text.data(), window);
     std::string clean;
-    for (size_t i = 0; i < text.size(); ++i) { // drop ANSI colour sequences
+    for (size_t i = 0; i < text.size(); ++i) {
         if (text[i] == '\x1b') {
             while (i < text.size() && text[i] != 'm') {
                 ++i;
@@ -873,7 +823,6 @@ bool HasFinished(const fs::path& result_file) {
     }
     return finished;
 }
-#endif
 
 struct Totals {
     u64 total{};
@@ -903,12 +852,10 @@ std::string Percent(u64 part, u64 whole) {
     return whole == 0 ? "n/a" : fmt::format("{:.1f}%", 100.0 * static_cast<double>(part) / static_cast<double>(whole));
 }
 
-/// Summary of the compute control sections of the translated compute shaders (their raw rows are
-/// in shader-compute-controls.tsv). Fields: see the header of that file.
 std::string ComputeFindings(const fs::path& compute_tsv) {
     std::ifstream in(compute_tsv);
     std::string line;
-    std::getline(in, line); // header
+    std::getline(in, line);
     u64 shaders = 0;
     u64 matches = 0;
     u64 local = 0;
@@ -930,7 +877,7 @@ std::string ComputeFindings(const fs::path& compute_tsv) {
         ++layouts[fmt::format("uniform@{} storage@{} texture@{} image@{} end@{}", f[7], f[8],
                               f[9], f[10], f[11])];
         u32 shared = 0;
-        for (size_t i = 0; i < 4; ++i) { // control +0x64, little endian
+        for (size_t i = 0; i < 4; ++i) {
             shared |= static_cast<u32>(std::strtoul(f[19].substr((0x64 + i) * 2, 2).c_str(), nullptr, 16))
                       << (8 * i);
         }
@@ -962,7 +909,6 @@ void WriteReport(const std::vector<Row>& rows, const Containers::ScanOutput& sca
                  const std::vector<std::string>& roots, const std::string& spirv_val,
                  size_t extracted, size_t sampled) {
     fs::create_directories(ResultsRoot);
-    // Per-shader TSV.
     {
         std::ofstream tsv(ReportPath("shader-coverage", ".tsv"));
         tsv << "index\tkey\tsource\tkind\tstage\treached\tclass\treason\tdetail\terror_offset\t"
@@ -1152,10 +1098,10 @@ void WriteReport(const std::vector<Row>& rows, const Containers::ScanOutput& sca
        << "`; compute control sections: `"
        << ReportPath("shader-compute-controls", ".tsv").filename().string() << "`.\n";
 }
+#endif
 
-} // namespace
+}
 
-// Not tagged [nvn]: `tests "[nvn]"` must never run the coverage tool (or clear its work dir).
 TEST_CASE("NVN shader coverage", "[.coverage]") {
 #ifndef _WIN32
     SKIP("the coverage supervisor needs Windows process APIs");
@@ -1181,9 +1127,7 @@ TEST_CASE("NVN shader coverage", "[.coverage]") {
     }
     REQUIRE(!roots.empty());
 
-    // Output lives under the results tree only (the default work dir, or an F: results dir).
     const std::string work_dir = fs::weakly_canonical(WorkDir).generic_string();
-    // The root itself or a directory below it, not a sibling such as nvn-backup.
     REQUIRE((work_dir == "C:/eg/results/nvn" || work_dir.rfind("C:/eg/results/nvn/", 0) == 0 ||
              work_dir.rfind("F:/eg/results/", 0) == 0));
     fs::create_directories(WorkDir);
@@ -1197,7 +1141,6 @@ TEST_CASE("NVN shader coverage", "[.coverage]") {
         }
     }
 
-    // 1. Extract and deduplicate every shader once (or take the prebuilt store as it is).
     Containers::ScanOutput scan;
     size_t extracted = 0;
     size_t sampled = 0;
@@ -1240,7 +1183,6 @@ TEST_CASE("NVN shader coverage", "[.coverage]") {
         }
     }
 
-    // 2. Supervise the workers.
     u64 jobs = 6;
     if (const std::string text = Env("EDEN_NVN_COVERAGE_JOBS"); !text.empty()) {
         jobs = std::max<u64>(1, std::strtoull(text.c_str(), nullptr, 10));
@@ -1284,11 +1226,10 @@ TEST_CASE("NVN shader coverage", "[.coverage]") {
             if (wait == WAIT_TIMEOUT &&
                 now - worker.last_progress > std::chrono::seconds(WatchdogSeconds) &&
                 InFlight(path).has_value()) {
-                TerminateProcess(worker.process, 1); // our own worker
+                TerminateProcess(worker.process, 1);
                 if (WaitForSingleObject(worker.process, 10000) != WAIT_OBJECT_0) {
-                    continue; // not gone yet: decide once it has exited
+                    continue;
                 }
-                // The worker may have committed the shader before the termination took effect.
                 if (const auto pending = InFlight(path)) {
                     append(worker.id, *pending, "timeout",
                            fmt::format("no progress for {} s", WatchdogSeconds));
@@ -1339,7 +1280,6 @@ TEST_CASE("NVN shader coverage", "[.coverage]") {
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
 
-    // 3. Collect and report.
     std::vector<Row> rows;
     for (const auto& worker : workers) {
         std::ifstream in(result_path(worker.id));
@@ -1362,7 +1302,6 @@ TEST_CASE("NVN shader coverage", "[.coverage]") {
             }
         }
     }
-    // Crash/timeout rows know only an index: recover their identity from the store.
     {
         std::ifstream index_file(WorkDir / "store.idx", std::ios::binary | std::ios::ate);
         std::vector<u64> offsets(static_cast<size_t>(index_file.tellg()) / sizeof(u64));
@@ -1397,7 +1336,6 @@ TEST_CASE("NVN shader coverage", "[.coverage]") {
                    "uses_workgroup_id\tcontrol_hex\n";
         for (const auto& worker : workers) {
             std::ifstream in(WorkDir / fmt::format("compute-{}.tsv", worker.id));
-            // An empty or missing shard would leave `compute` failed for the rest.
             if (in && in.peek() != std::ifstream::traits_type::eof()) {
                 compute << in.rdbuf();
             }

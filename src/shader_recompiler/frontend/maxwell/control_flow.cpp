@@ -138,7 +138,7 @@ std::string NameOf(const Block& block) {
         return fmt::format("\"{}\"", block.begin);
     }
 }
-} // Anonymous namespace
+}
 
 void Stack::Push(Token token, Location target) {
     entries.push_back({
@@ -223,18 +223,14 @@ CFG::CFG(Environment& env_, ObjectPool<Block>& block_pool_, Location start_addre
 
 void CFG::AnalyzeLabel(FunctionId function_id, Label& label) {
     if (InspectVisitedBlocks(function_id, label)) {
-        // Label address has been visited
         return;
     }
-    // Try to find the next block
     Function* const function{&functions[function_id]};
     Location pc{label.address};
     const auto next_it{function->blocks.upper_bound(pc, Compare{})};
     const bool is_last{next_it == function->blocks.end()};
     Block* const next{is_last ? nullptr : &*next_it};
-    // Insert before the next block
     Block* const block{label.block};
-    // Analyze instructions until it reaches an already visited block or there's a branch
     bool is_branch{false};
     while (!next || pc < next->begin) {
         is_branch = AnalyzeInst(block, function_id, pc) == AnalysisState::Branch;
@@ -244,25 +240,19 @@ void CFG::AnalyzeLabel(FunctionId function_id, Label& label) {
         ++pc;
     }
     if (!is_branch) {
-        // If the block finished without a branch,
-        // it means that the next instruction is already visited, jump to it
         block->end = pc;
         block->cond = IR::Condition{true};
         block->branch_true = next;
         block->branch_false = nullptr;
     }
-    // Function's pointer might be invalid, resolve it again
-    // Insert the new block
     functions[function_id].blocks.insert(*block);
 }
 
 bool CFG::InspectVisitedBlocks(FunctionId function_id, const Label& label) {
     const Location pc{label.address};
     Function& function{functions[function_id]};
-    // Blocks never overlap, so only the last one starting at or before pc can contain it.
     auto it{function.blocks.upper_bound(pc, Compare{})};
     if (it == function.blocks.begin() || !std::prev(it)->Contains(pc)) {
-        // Address has not been visited
         return false;
     }
     --it;
@@ -345,8 +335,6 @@ CFG::AnalysisState CFG::AnalyzeInst(Block* block, FunctionId function_id, Locati
     case Opcode::JCAL: {
         const bool is_absolute{IsAbsoluteJump(opcode)};
         const Location cal_pc{is_absolute ? inst.branch.Absolute() : BranchOffset(pc, inst)};
-        // Technically CAL pushes into PRET, but that's implicit in the function call for us
-        // Insert the function into the list if it doesn't exist
         const auto it{std::ranges::find(functions, cal_pc, &Function::entrypoint)};
         const bool exists{it != functions.end()};
         const FunctionId call_id{exists ? static_cast<size_t>(std::distance(functions.begin(), it))
@@ -375,15 +363,12 @@ CFG::AnalysisState CFG::AnalyzeInst(Block* block, FunctionId function_id, Locati
 void CFG::AnalyzeCondInst(Block* block, FunctionId function_id, Location pc,
                           EndClass insn_end_class, IR::Condition cond) {
     if (block->begin != pc) {
-        // If the block doesn't start in the conditional instruction
-        // mark it as a label to visit it later
         block->end = pc;
         block->cond = IR::Condition{true};
         block->branch_true = AddLabel(block, block->stack, pc, function_id);
         block->branch_false = nullptr;
         return;
     }
-    // Create a virtual block and a conditional block
     Block* const conditional_block{block_pool.Create()};
     Block virtual_block{};
     virtual_block.begin = block->begin.Virtual();
@@ -393,26 +378,17 @@ void CFG::AnalyzeCondInst(Block* block, FunctionId function_id, Location pc,
     virtual_block.cond = cond;
     virtual_block.branch_true = conditional_block;
     virtual_block.branch_false = nullptr;
-    // Save the contents of the visited block in the conditional block
     *conditional_block = std::move(*block);
-    // Impersonate the visited block with a virtual block
     *block = std::move(virtual_block);
-    // Set the end properties of the conditional instruction
     conditional_block->end = pc + 1;
     conditional_block->end_class = insn_end_class;
-    // Add a label to the instruction after the conditional instruction
     Block* const endif_block{AddLabel(conditional_block, block->stack, pc + 1, function_id)};
-    // Branch to the next instruction from the virtual block
     block->branch_false = endif_block;
-    // And branch to it from the conditional instruction if it is a branch or a kill instruction
-    // Kill instructions are considered a branch because they demote to a helper invocation and
-    // execution may continue.
     if (insn_end_class == EndClass::Branch || insn_end_class == EndClass::Kill) {
         conditional_block->cond = IR::Condition{true};
         conditional_block->branch_true = endif_block;
         conditional_block->branch_false = nullptr;
     }
-    // Finally insert the condition block into the list of blocks
     functions[function_id].blocks.insert(*conditional_block);
 }
 
@@ -493,7 +469,6 @@ CFG::AnalysisState CFG::AnalyzeEXIT(Block* block, FunctionId function_id, Locati
     const IR::FlowTest flow_test{inst.branch.flow_test};
     const Predicate pred{inst.Pred()};
     if (pred == Predicate{false} || flow_test == IR::FlowTest::F) {
-        // EXIT will never be taken
         return AnalysisState::Continue;
     }
     if (exits_to_dispatcher && function_id != 0) {
@@ -538,16 +513,10 @@ CFG::AnalysisState CFG::AnalyzeEXIT(Block* block, FunctionId function_id, Locati
 Block* CFG::AddLabel(Block* block, Stack stack, Location pc, FunctionId function_id) {
     Function& function{functions[function_id]};
     if (block->begin == pc) {
-        // Jumps to itself
         return block;
     }
     if (const auto it{function.blocks.find(pc, Compare{})}; it != function.blocks.end()) {
-        // Block already exists and it has been visited
         if (function.blocks.begin() != it) {
-            // Check if the previous node is the virtual variant of the label
-            // This won't exist if a virtual node is not needed or it hasn't been visited
-            // If it hasn't been visited and a virtual node is needed, this will still behave as
-            // expected because the node impersonated with its virtual node.
             const auto prev{std::prev(it)};
             if (it->begin.Virtual() == prev->begin) {
                 return &*prev;
@@ -555,7 +524,6 @@ Block* CFG::AddLabel(Block* block, Stack stack, Location pc, FunctionId function
         }
         return &*it;
     }
-    // Make sure we don't insert the same layer twice
     const auto label_it{std::ranges::find(function.labels, pc, &Label::address)};
     if (label_it != function.labels.end()) {
         return label_it->block;
@@ -656,4 +624,4 @@ std::string CFG::Dot() const {
     return dot;
 }
 
-} // namespace Shader::Maxwell::Flow
+}

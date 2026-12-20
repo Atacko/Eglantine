@@ -27,4 +27,4 @@ private:
                         GroupInfo in_group_info);
 };
 
-} // namespace Service::LDN
+}

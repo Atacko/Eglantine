@@ -34,14 +34,12 @@
 
 namespace {
 
-/// Gap between a game card and the view's edges, and between neighbouring cards.
 constexpr int CardMarginX = 8;
 constexpr int CardMarginY = 3;
 constexpr int CardPadding = 10;
 constexpr qreal CardRadius = 6.0;
 constexpr int IconTextGap = 12;
 constexpr int LineGap = 3;
-/// Directory headers: glyph sizes and the space above each header.
 constexpr int SectionGlyph = 16;
 constexpr int SectionIcon = 20;
 constexpr int SectionTop = 12;
@@ -54,9 +52,6 @@ QColor Mix(const QColor& from, const QColor& to, qreal amount) {
                             from.alphaF() + (to.alphaF() - from.alphaF()) * amount);
 }
 
-/// Colours for the cards and headers, taken from the application palette (the user's theme).
-/// The view's own palette can't be used: its transparent style sheet background turns Window and
-/// Base into transparent black.
 struct Surface {
     QColor card;
     QColor hover;
@@ -74,8 +69,6 @@ Surface ThemeSurface() {
     const QColor text = palette.color(QPalette::Text);
     const QColor accent = palette.color(QPalette::Highlight);
 
-    // One step above the window, as the theme's buttons are; themes whose buttons match the
-    // window get a small lift towards the text colour instead.
     QColor card = Mix(window, palette.color(QPalette::Button), 0.8);
     if (std::abs(qGray(card.rgb()) - qGray(window.rgb())) < 8) {
         card = Mix(window, text, 0.07);
@@ -113,13 +106,10 @@ QPolygonF StarPolygon(const QPointF& center, qreal radius) {
     return polygon;
 }
 
-/// Width of the details segment at the right end of a card.
 int DetailsWidth(const QFontMetrics& metrics) {
     return metrics.averageCharWidth() * 18;
 }
 
-/// Play time, file type and size, as shown in a card's details segment. Respects the game list's
-/// column settings, which choose the lines here.
 QStringList DetailLines(const QModelIndex& index) {
     QStringList lines;
     if (UISettings::values.show_play_time) {
@@ -155,7 +145,6 @@ QStringList DetailLines(const QModelIndex& index) {
     return lines;
 }
 
-/// Draws @p lines from the top of @p rect, the first in the main text colour.
 void DrawLineBlock(QPainter* painter, const QRect& rect, QStringList lines, const QFont& font,
                    const Surface& surface, Qt::Alignment alignment) {
     if (lines.isEmpty() || rect.width() <= 0) {
@@ -179,25 +168,19 @@ void DrawLineBlock(QPainter* painter, const QRect& rect, QStringList lines, cons
     }
 }
 
-/// Horizontal padding of the path pill around its text.
 constexpr int PillPadX = 6;
 
-/// A title ID as the game details panel shows it: 16 upper-case hex digits.
 QString FormatProgramId(u64 program_id) {
     return QStringLiteral("%1").arg(program_id, 16, 16, QLatin1Char('0')).toUpper();
 }
 
-/// Where the title and metadata lines start inside a card's name segment.
-int NameTextLeft(const QRect& content) {
-    const int icon_size = static_cast<int>(UISettings::GameIconSize(Settings::GameListMode::TreeView));
-    return icon_size > 0 ? content.left() + icon_size + IconTextGap : content.left();
+int NameTextLeft(const QRect& card) {
+    return card.left() + card.height() + IconTextGap;
 }
 
-/// The title, developer and version/title ID lines of a card's name segment; the first is bold.
 QList<std::pair<QString, bool>> NameLines(const QModelIndex& index) {
     const u64 program_id = index.data(GameListItemPath::ProgramIdRole).toULongLong();
     const auto row_text = [&](int id, const QString& shown) -> QString {
-        // The row settings' title ID option, formatted like the details panel.
         if (id == 2) {
             return program_id != 0 ? FormatProgramId(program_id) : QString{};
         }
@@ -230,15 +213,13 @@ QList<std::pair<QString, bool>> NameLines(const QModelIndex& index) {
     return lines;
 }
 
-/// The path line's text rect in a name cell, right under the name lines. Empty when the path is
-/// hidden or doesn't fit. Shared by painting and the click target.
 QRect PathTextRect(const QRect& cell, const QModelIndex& index, const QFont& font,
                    QString* elided = nullptr) {
     if (!UISettings::values.show_path) {
         return {};
     }
     const QRect content = cell.adjusted(CardPadding, CardPadding, -CardPadding, -CardPadding);
-    const int left = NameTextLeft(content);
+    const int left = NameTextLeft(cell);
     const int width = content.right() - left - 2 * PillPadX;
     const QString path =
         QDir::toNativeSeparators(index.data(GameListItemPath::FullPathRole).toString());
@@ -262,7 +243,6 @@ QRect PathPillRect(const QRect& text_rect) {
     return text_rect.adjusted(-PillPadX, -2, PillPadX, 2);
 }
 
-/// Opens the system file manager at @p path with the file selected, where the platform allows.
 void RevealInFileManager(const QString& path) {
     const QFileInfo info(path);
 #if defined(Q_OS_WIN)
@@ -273,8 +253,6 @@ void RevealInFileManager(const QString& path) {
     QProcess::startDetached(QStringLiteral("open"), {QStringLiteral("-R"), info.absoluteFilePath()});
 #else
 #ifdef Q_OS_LINUX
-    // The freedesktop file manager interface selects the file; Dolphin, Nautilus, Nemo and
-    // Thunar implement it.
     QDBusMessage call = QDBusMessage::createMethodCall(
         QStringLiteral("org.freedesktop.FileManager1"), QStringLiteral("/org/freedesktop/FileManager1"),
         QStringLiteral("org.freedesktop.FileManager1"), QStringLiteral("ShowItems"));
@@ -288,9 +266,6 @@ void RevealInFileManager(const QString& path) {
 #endif
 }
 
-/// Paints the cells of a game row inside the card GameTree::drawRow has already filled: the
-/// name column as icon, top-aligned title and metadata lines with the path at the bottom, the
-/// play time column as the details segment, and any other visible column as plain text.
 class GameTreeDelegate final : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
@@ -347,19 +322,18 @@ public:
             for (const QString& line : index.data().toString().split(QLatin1Char('\n'))) {
                 width = std::max(width, metrics.horizontalAdvance(line.trimmed()));
             }
-            // The row's height comes from the name column.
             return {width + 2 * CardPadding, 0};
         }
 
         const int icon = static_cast<int>(UISettings::GameIconSize(Settings::GameListMode::TreeView));
         const int extra_lines = UISettings::values.show_path ? 3 : 2;
-        // The path line sits in a pill, a few pixels taller than the text.
         const int text = bold_metrics.height() + extra_lines * (LineGap + metrics.height()) +
                          (UISettings::values.show_path ? 4 : 0);
-        const int height = std::max(icon, text) + 2 * (CardPadding + CardMarginY);
+        const int card_height = std::max(icon, text) + 2 * CardPadding;
+        const int height = card_height + 2 * CardMarginY;
         const QString title = index.data().toString().section(QLatin1Char('\n'), 0, 0);
-        const int width = 2 * CardPadding + (icon > 0 ? icon + IconTextGap : 0) +
-                          bold_metrics.horizontalAdvance(title.trimmed());
+        const int width = card_height + IconTextGap +
+                          bold_metrics.horizontalAdvance(title.trimmed()) + CardPadding;
         return {width, height};
     }
 
@@ -370,27 +344,29 @@ private:
             option.rect.adjusted(CardPadding, CardPadding, -CardPadding, -CardPadding);
         const QFontMetrics metrics(option.font);
 
-        const int icon_size = static_cast<int>(UISettings::GameIconSize(Settings::GameListMode::TreeView));
+        const int icon_size = option.rect.height();
         if (icon_size > 0) {
-            const QRect icon_rect(content.left(), content.top() + (content.height() - icon_size) / 2,
-                                  icon_size, icon_size);
+            const QRectF icon_rect(option.rect.left(), option.rect.top(), icon_size, icon_size);
             const QPixmap icon = index.data(Qt::DecorationRole).value<QPixmap>();
             if (!icon.isNull()) {
                 QPainterPath clip;
-                const qreal radius = std::max(4.0, icon_size * 0.1);
-                clip.addRoundedRect(QRectF(icon_rect), radius, radius);
+                clip.addRoundedRect(icon_rect, CardRadius, CardRadius);
+                QPainterPath right_corners;
+                right_corners.addRect(QRectF(icon_rect.right() - CardRadius, icon_rect.top(),
+                                             CardRadius, icon_rect.height()));
+                clip = clip.united(right_corners);
                 painter->save();
                 painter->setClipPath(clip, Qt::IntersectClip);
                 painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
-                painter->drawPixmap(icon_rect, icon);
+                painter->drawPixmap(icon_rect.toRect(), icon);
                 painter->restore();
             }
 
             const u64 program_id = index.data(GameListItemPath::ProgramIdRole).toULongLong();
             if (UISettings::values.favorited_ids.contains(program_id)) {
                 const qreal radius = std::clamp(icon_size * 0.16, 6.0, 10.0);
-                const QPointF center(icon_rect.left() + radius * 0.6,
-                                     icon_rect.top() + radius * 0.6);
+                const QPointF center(icon_rect.left() + radius + 3,
+                                     icon_rect.top() + radius + 3);
                 painter->setPen(QPen(QColor(0, 0, 0, 110), 1.0, Qt::SolidLine, Qt::RoundCap,
                                      Qt::RoundJoin));
                 painter->setBrush(QColor(0xf5, 0xc5, 0x18));
@@ -398,13 +374,12 @@ private:
             }
         }
 
-        const int text_left = NameTextLeft(content);
+        const int text_left = NameTextLeft(option.rect);
         const int width = content.right() - text_left;
         if (width <= 0) {
             return;
         }
 
-        // The path, under the other lines; on hover it becomes a pill that reveals the file.
         QString path;
         const QRect path_rect = PathTextRect(option.rect, index, option.font, &path);
         if (!path_rect.isEmpty()) {
@@ -444,11 +419,9 @@ private:
     }
 };
 
-} // namespace
+}
 
 GameTree::GameTree(QWidget* parent) : QTreeView{parent} {
-    // Games are drawn as cards and directories as section headers, so the tree needs neither
-    // indentation nor branch arrows; a click on a header expands it.
     setItemDelegate(new GameTreeDelegate(this));
     setIndentation(0);
     setRootIsDecorated(false);
@@ -470,7 +443,6 @@ GameTree::GameTree(QWidget* parent) : QTreeView{parent} {
     connect(this, &QTreeView::collapsed, this, &GameTree::OnItemExpanded);
 
 
-    // Sorting lives in the game list's bar, so the column header isn't shown.
     setHeaderHidden(true);
 }
 
@@ -486,6 +458,14 @@ void GameTree::drawRow(QPainter* painter, const QStyleOptionViewItem& option,
     if (IsSectionRow(index)) {
         DrawSectionRow(painter, row, index.sibling(index.row(), 0));
         return;
+    }
+
+    painter->save();
+    const auto appearance = appearance_times.constFind(index.sibling(index.row(), 0));
+    if (appearance != appearance_times.cend()) {
+        const qreal progress = std::clamp(qreal(appearance_clock.elapsed() - *appearance) / 220.0,
+                                          0.0, 1.0);
+        painter->setOpacity(painter->opacity() * (1.0 - (1.0 - progress) * (1.0 - progress)));
     }
 
     const QRect card = row.adjusted(CardMarginX, CardMarginY, -CardMarginX, -CardMarginY);
@@ -508,8 +488,8 @@ void GameTree::drawRow(QPainter* painter, const QStyleOptionViewItem& option,
     if (selected) {
         const qreal bar = std::min(card.height() - 2.0 * CardPadding, 28.0);
         painter->setBrush(accent);
-        painter->drawRoundedRect(QRectF(card.left() + 3.0, card.center().y() - bar / 2, 3.0, bar),
-                                 1.5, 1.5);
+        painter->drawRoundedRect(
+            QRectF(card.left() - 6.0, card.center().y() - bar / 2, 3.0, bar), 1.5, 1.5);
     }
     painter->restore();
 
@@ -524,20 +504,19 @@ void GameTree::drawRow(QPainter* painter, const QStyleOptionViewItem& option,
         const QModelIndex cell_index = index.sibling(index.row(), logical);
         const QRect cell = CardCellRect(cell_index);
         opt.rect = cell;
-        // Tells the name cell that its path pill is hovered.
         const bool path_hovered = logical == GameListModel::COLUMN_NAME &&
                                   hovered_path.isValid() && hovered_path.row() == index.row() &&
                                   hovered_path.parent() == index.parent();
         opt.state.setFlag(QStyle::State_MouseOver, path_hovered);
         itemDelegateForIndex(cell_index)->paint(painter, opt, cell_index);
 
-        // Ryubing-style dividers between the card's segments.
         if (logical != last) {
             painter->setPen(QPen(surface.divider, 1.0));
             painter->drawLine(QPointF(cell.right() + 0.5, cell.top() + CardPadding),
                               QPointF(cell.right() + 0.5, cell.bottom() - CardPadding));
         }
     }
+    painter->restore();
 }
 
 int GameTree::LastVisibleColumn() const {
@@ -640,7 +619,6 @@ void GameTree::DrawSectionRow(QPainter* painter, const QRect& row, const QModelI
     painter->setClipRect(row);
 
     {
-        // Always backed, so the header stays readable on any home screen background.
         QColor fill = selected  ? (hasFocus() ? surface.selected : surface.selected_unfocused)
                       : hovered ? surface.hover
                                 : surface.card;
@@ -728,8 +706,6 @@ void GameTree::mousePressEvent(QMouseEvent* event) {
 }
 
 void GameTree::mouseDoubleClickEvent(QMouseEvent* event) {
-    // Each click on a header toggles it, so a double-click is two toggles rather than one.
-    // The second click on a path pill must not start the game.
     if (PathAt(event->position().toPoint()).isValid()) {
         event->accept();
         return;
@@ -746,6 +722,54 @@ void GameTree::mouseDoubleClickEvent(QMouseEvent* event) {
 
 void GameTree::SetModel(GameListModel* model) {
     QTreeView::setModel(model);
+    appearance_timer.setInterval(16);
+    connect(&appearance_timer, &QTimer::timeout, this, [this] {
+        const qint64 now = appearance_clock.elapsed();
+        for (auto it = appearance_times.begin(); it != appearance_times.end();) {
+            if (!it.key().isValid() || now - it.value() >= 220) {
+                it = appearance_times.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        viewport()->update();
+        if (appearance_times.isEmpty()) {
+            appearance_timer.stop();
+        }
+    });
+    const auto clear = [this] {
+        appearance_timer.stop();
+        appearance_times.clear();
+    };
+    connect(model, &QAbstractItemModel::modelAboutToBeReset, this, clear);
+    connect(model, &QAbstractItemModel::rowsAboutToBeRemoved, this, clear);
+    connect(model, &GameListModel::PopulatingStarted, this, [this, clear] {
+        clear();
+        populating = true;
+        appearance_clock.start();
+    });
+    connect(model, &GameListModel::PopulatingCompleted, this, [this] { populating = false; });
+    connect(model, &QAbstractItemModel::rowsInserted, this,
+            [this, model](const QModelIndex& parent, int first, int last) {
+                if (!populating || !isVisible() || !parent.isValid()) {
+                    return;
+                }
+                const QVariant dir_role = parent.data(GameListDir::GameDirRole);
+                const int dir_index = dir_role.toInt();
+                if (first == 0 && dir_role.isValid() && dir_index >= 0 &&
+                    dir_index < UISettings::values.game_dirs.size() &&
+                    UISettings::values.game_dirs[dir_index].expanded) {
+                    setExpanded(parent, true);
+                }
+                const qint64 now = appearance_clock.elapsed();
+                for (int row = first; row <= last; ++row) {
+                    appearance_times.insert(model->index(row, 0, parent), now);
+                }
+                if (!appearance_timer.isActive()) {
+                    appearance_timer.start();
+                }
+                viewport()->update();
+            });
     LoadInterfaceLayout();
     UpdateColumnVisibility(model);
 }
@@ -778,15 +802,12 @@ void GameTree::LoadInterfaceLayout() {
     if (!hdr->restoreState(UISettings::values.gamelist_header_state))
         hdr->resizeSection(GameListModel::COLUMN_NAME, 840);
 
-    // Applied after restoreState, which brings back the flags of older saved layouts.
     hdr->setStretchLastSection(false);
     hdr->setSectionResizeMode(QHeaderView::Interactive);
     hdr->setSectionsMovable(true);
     hdr->setFirstSectionMovable(true);
-    // The name column holds the card body, so it takes whatever width the other columns leave.
     hdr->setSectionResizeMode(GameListModel::COLUMN_NAME, QHeaderView::Stretch);
 
-    // The details segment (the play time column) closes each card, after the add-ons.
     hdr->moveSection(hdr->visualIndex(GameListModel::COLUMN_PLAY_TIME), hdr->count() - 1);
     const QFontMetrics metrics(font());
     const int details = DetailsWidth(metrics) + 2 * CardPadding;
@@ -801,8 +822,6 @@ void GameTree::LoadInterfaceLayout() {
 void GameTree::UpdateColumnVisibility(GameListModel* model) {
     Q_UNUSED(model)
     setColumnHidden(GameListModel::COLUMN_ADD_ONS, !UISettings::values.show_add_ons);
-    // The path is a line under the title. Play time, file type and size share the play time
-    // column, drawn as each card's details segment; their settings pick its lines.
     setColumnHidden(GameListModel::COLUMN_PATH, true);
     setColumnHidden(GameListModel::COLUMN_FILE_TYPE, true);
     setColumnHidden(GameListModel::COLUMN_SIZE, true);
@@ -887,7 +906,6 @@ void GameTree::ApplyFilter(const QString& edit_filter_text, GameListModel* model
                 setRowHidden(j, folder_index, true);
             }
         }
-        // A folder without a match would show as an empty section.
         setRowHidden(i, model->invisibleRootItem()->index(), folder_matches == 0);
         result_count += folder_matches;
     }

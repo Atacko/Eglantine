@@ -28,7 +28,6 @@ NvMap::Handle::Handle(u64 size_, Id id_)
 NvResult NvMap::Handle::Alloc(Flags pFlags, u32 pAlign, u8 pKind, u64 pAddress,
                               NvCore::SessionId pSessionId) {
     std::scoped_lock lock(mutex);
-    // Handles cannot be allocated twice
     if (allocated) {
         return NvResult::AccessDenied;
     }
@@ -38,7 +37,6 @@ NvResult NvMap::Handle::Alloc(Flags pFlags, u32 pAlign, u8 pKind, u64 pAddress,
     align = pAlign < YUZU_PAGESIZE ? YUZU_PAGESIZE : pAlign;
     session_id = pSessionId;
 
-    // This flag is only applicable for handles with an address passed
     if (pAddress) {
         flags.keep_uncached_after_free.Assign(0);
     } else {
@@ -56,13 +54,10 @@ NvResult NvMap::Handle::Alloc(Flags pFlags, u32 pAlign, u8 pKind, u64 pAddress,
 
 NvResult NvMap::Handle::Duplicate(bool internal_session) {
     std::scoped_lock lock(mutex);
-    // Unallocated handles cannot be duplicated as duplication requires memory accounting (in HOS)
     if (!allocated) [[unlikely]] {
         return NvResult::BadValue;
     }
 
-    // If we internally use FromId the duplication tracking of handles won't work accurately due to
-    // us not implementing per-process handle refs.
     if (internal_session) {
         internal_dupes++;
     } else {
@@ -81,13 +76,11 @@ void NvMap::AddHandle(std::shared_ptr<Handle> handle_description) {
 }
 
 void NvMap::UnmapHandle(Handle& handle_description) {
-    // Remove pending unmap queue entry if needed
     if (handle_description.unmap_queue_entry) {
         unmap_queue.erase(*handle_description.unmap_queue_entry);
         handle_description.unmap_queue_entry.reset();
     }
 
-    // Free and unmap the handle from Host1x GMMU
     if (handle_description.pin_virt_address) {
         host1x.gmmu_manager.Unmap(static_cast<GPUVAddr>(handle_description.pin_virt_address),
                             handle_description.aligned_size);
@@ -96,7 +89,6 @@ void NvMap::UnmapHandle(Handle& handle_description) {
         handle_description.pin_virt_address = 0;
     }
 
-    // Free and unmap the handle from the SMMU
     const size_t map_size = handle_description.aligned_size;
     if (!handle_description.in_heap) {
         auto& smmu = host1x.MemoryManager();
@@ -114,7 +106,6 @@ void NvMap::UnmapHandle(Handle& handle_description) {
 }
 
 bool NvMap::TryRemoveHandle(const Handle& handle_description) {
-    // No dupes left, we can remove from handle map
     if (handle_description.dupes == 0 && handle_description.internal_dupes == 0) {
         std::scoped_lock lock(handles_lock);
 
@@ -169,11 +160,7 @@ DAddr NvMap::PinHandle(NvMap::Handle::Id handle, bool low_area_pin) {
         }
     };
     if (!handle_description->pins) {
-        // If we're in the unmap queue we can just remove ourselves and return since we're already
-        // mapped
         {
-            // Lock now to prevent our queue entry from being removed for allocation in-between the
-            // following check and erase
             std::scoped_lock queueLock(unmap_queue_lock);
             if (handle_description->unmap_queue_entry) {
                 unmap_queue.erase(*handle_description->unmap_queue_entry);
@@ -191,7 +178,6 @@ DAddr NvMap::PinHandle(NvMap::Handle::Id handle, bool low_area_pin) {
         }
 
         using namespace std::placeholders;
-        // If not then allocate some space and map it
         DAddr address{};
         auto& smmu = host1x.MemoryManager();
         auto* session = core.GetSession(handle_description->session_id);
@@ -203,11 +189,8 @@ DAddr NvMap::PinHandle(NvMap::Handle::Id handle, bool low_area_pin) {
         } else {
             size_t aligned_up = Common::AlignUp(map_size, BIG_PAGE_SIZE);
             while ((address = smmu.Allocate(aligned_up)) == 0) {
-                // Free handles until the allocation succeeds
                 std::scoped_lock queueLock(unmap_queue_lock);
                 if (auto freeHandleDesc{unmap_queue.front()}) {
-                    // Handles in the unmap queue are guaranteed not to be pinned so don't bother
-                    // checking if they are before unmapping
                     std::scoped_lock freeLock(freeHandleDesc->mutex);
                     if (handle_description->d_address)
                         UnmapHandle(*freeHandleDesc);
@@ -245,7 +228,6 @@ void NvMap::UnpinHandle(Handle::Id handle) {
     } else if (!handle_description->pins) {
         std::scoped_lock queueLock(unmap_queue_lock);
 
-        // Add to the unmap queue allowing this handle's memory to be freed if needed
         unmap_queue.push_back(handle_description);
         handle_description->unmap_queue_entry = std::prev(unmap_queue.end());
     }
@@ -268,8 +250,6 @@ std::optional<NvMap::FreeInfo> NvMap::FreeHandle(Handle::Id handle, bool interna
     std::weak_ptr<Handle> hWeak{GetHandle(handle)};
     FreeInfo freeInfo;
 
-    // We use a weak ptr here so we can tell when the handle has been freed and report that back to
-    // guest
     if (auto handle_description = hWeak.lock()) {
         std::scoped_lock lock(handle_description->mutex);
 
@@ -280,7 +260,6 @@ std::optional<NvMap::FreeInfo> NvMap::FreeHandle(Handle::Id handle, bool interna
             if (--handle_description->dupes < 0) {
                 LOG_WARNING(Service_NVDRV, "User duplicate count imbalance detected!");
             } else if (handle_description->dupes == 0) {
-                // Force unmap the handle
                 if (handle_description->d_address) {
                     std::scoped_lock queueLock(unmap_queue_lock);
                     UnmapHandle(*handle_description);
@@ -290,8 +269,6 @@ std::optional<NvMap::FreeInfo> NvMap::FreeHandle(Handle::Id handle, bool interna
             }
         }
 
-        // Try to remove the shared ptr to the handle from the map, if nothing else is using the
-        // handle then it will now be freed when `handle_description` goes out of scope
         if (TryRemoveHandle(*handle_description)) {
             LOG_DEBUG(Service_NVDRV, "Removed nvmap handle: {}", handle);
         } else {
@@ -310,7 +287,6 @@ std::optional<NvMap::FreeInfo> NvMap::FreeHandle(Handle::Id handle, bool interna
         return std::nullopt;
     }
 
-    // If the handle hasn't been freed from memory, mark that
     if (!hWeak.expired()) {
         LOG_DEBUG(Service_NVDRV, "nvmap handle: {} wasn't freed as it is still in use", handle);
         freeInfo.can_unlock = false;
@@ -336,4 +312,4 @@ void NvMap::UnmapAllHandles(NvCore::SessionId session_id) {
     }
 }
 
-} // namespace Service::Nvidia::NvCore
+}

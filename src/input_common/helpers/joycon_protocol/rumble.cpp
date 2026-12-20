@@ -30,7 +30,6 @@ Common::Input::DriverResult RumbleProtocol::SendVibration(const VibrationValue& 
         return SendVibrationReport(DefaultVibrationBuffer);
     }
 
-    // Protect joycons from damage from strong vibrations
     const f32 clamp_amplitude =
         1.0f / (std::max)(1.0f, vibration.high_amplitude + vibration.low_amplitude);
 
@@ -45,7 +44,6 @@ Common::Input::DriverResult RumbleProtocol::SendVibration(const VibrationValue& 
     buffer[2] = static_cast<u8>(encoded_low_frequency | ((encoded_low_amplitude >> 8) & 0x80));
     buffer[3] = static_cast<u8>(encoded_low_amplitude & 0xFF);
 
-    // Duplicate rumble for now
     buffer[4] = buffer[0];
     buffer[5] = buffer[1];
     buffer[6] = buffer[2];
@@ -67,8 +65,6 @@ u8 RumbleProtocol::EncodeLowFrequency(f32 frequency) const {
 }
 
 u8 RumbleProtocol::EncodeHighAmplitude(f32 amplitude) const {
-    // More information about these values can be found here:
-    // https://github.com/dekuNukem/Nintendo_Switch_Reverse_Engineering/blob/master/rumble_data_table.md
 
     static constexpr std::array<std::pair<f32, int>, 101> high_frequency_amplitude{
         std::pair<f32, int>{0.0f, 0x0},
@@ -184,8 +180,6 @@ u8 RumbleProtocol::EncodeHighAmplitude(f32 amplitude) const {
 }
 
 u16 RumbleProtocol::EncodeLowAmplitude(f32 amplitude) const {
-    // More information about these values can be found here:
-    // https://github.com/dekuNukem/Nintendo_Switch_Reverse_Engineering/blob/master/rumble_data_table.md
 
     static constexpr std::array<std::pair<f32, int>, 101> high_frequency_amplitude{
         std::pair<f32, int>{0.0f, 0x0040},
@@ -300,4 +294,4 @@ u16 RumbleProtocol::EncodeLowAmplitude(f32 amplitude) const {
     return static_cast<u16>(high_frequency_amplitude[high_frequency_amplitude.size() - 1].second);
 }
 
-} // namespace InputCommon::Joycon
+}

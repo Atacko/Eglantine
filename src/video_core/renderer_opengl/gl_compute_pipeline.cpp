@@ -77,7 +77,6 @@ ComputePipeline::ComputePipeline(const Device& device, TextureCache& texture_cac
     if (force_context_flush) {
         std::scoped_lock lock{built_mutex};
         built_fence.Create();
-        // Flush this context to ensure compilation commands and fence are in the GPU pipe.
         glFlush();
         built_condvar.notify_one();
     } else {
@@ -111,7 +110,6 @@ void ComputePipeline::Configure() {
     const bool via_header_index{qmd.linked_tsc != 0};
     const auto read_handle{[&](const auto& desc, u32 index) {
         if (desc.handle_program != ~0U) {
-            // Read by the shader from a storage buffer: computed for this dispatch.
             return TexturePair(VideoCommon::EvaluateTextureHandle(
                                    info, desc.handle_program, *gpu_memory,
                                    [&](u32 cbuf) -> GPUVAddr {
@@ -121,7 +119,7 @@ void ComputePipeline::Configure() {
                                                   ? cbufs[cbuf].Address()
                                                   : GPUVAddr{};
                                    },
-                                   storage_buffer_alignment),
+                                   storage_buffer_alignment, index),
                                via_header_index);
         }
         ASSERT(((qmd.const_buffer_enable_mask >> desc.cbuf_index) & 1) != 0);
@@ -132,7 +130,7 @@ void ComputePipeline::Configure() {
                       std::is_same_v<decltype(desc), const Shader::TextureBufferDescriptor&>) {
             if (desc.has_secondary) {
                 ASSERT(((qmd.const_buffer_enable_mask >> desc.secondary_cbuf_index) & 1) != 0);
-                const u32 secondary_offset{desc.secondary_cbuf_offset + index_offset};
+                const u32 secondary_offset{desc.secondary_cbuf_offset};
                 const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].Address() +
                                              secondary_offset};
                 const u32 lhs_raw{gpu_memory->Read<u32>(addr) << desc.shift_left};
@@ -286,4 +284,4 @@ void ComputePipeline::WaitForBuild() {
     is_built = true;
 }
 
-} // namespace OpenGL
+}

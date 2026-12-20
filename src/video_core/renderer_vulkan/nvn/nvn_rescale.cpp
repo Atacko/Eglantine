@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Resolution scaling: the twin storages and the blits between the two images of a storage. The
-// rules are in nvn_rescale.h; the recording around them (when a twin is made current, what a write
-// does to the pair) is in nvn_exec.cpp (Recorder) and nvn_draw*.cpp (DrawContext).
 
 #include <algorithm>
 
@@ -16,7 +13,6 @@ namespace Vulkan::Nvn {
 std::shared_ptr<Storage> MakeScaledTwin(Storage& native, const Rescale::Factor& factor) {
     auto twin = std::make_shared<Storage>();
     twin->host = native.host;
-    // The guest description stays (formats, block info); the twin has no guest bytes of its own.
     twin->desc = native.desc;
     twin->layout = native.layout;
     twin->type = native.type;
@@ -33,7 +29,6 @@ std::shared_ptr<Storage> MakeScaledTwin(Storage& native, const Rescale::Factor& 
     twin->vram_bytes = native.vram_bytes / (std::max)(native.extent.width, 1u) /
                        (std::max)(native.extent.height, 1u) * twin->extent.width *
                        twin->extent.height;
-    // Nothing to upload, nothing to check against memory, never part of an overlap.
     twin->contents_valid = true;
     twin->origin = StorageOrigin::Gpu;
     twin->scale_owner = &native;
@@ -82,9 +77,6 @@ std::shared_ptr<Texture> Context::Impl::ScaledTextureOf(Texture& texture) {
     }
     auto twin = std::make_shared<Texture>();
     twin->serial = next_alias_serial--;
-    // The twin is a host-only object (the game never reaches it: its queries and copies name the
-    // guest's texture), so its description is its own: the scaled size, what host code that reads a
-    // texture's size (the upscale stages) needs.
     const Rescale::Factor factor = RescaleFactor();
     twin->desc = texture.desc;
     twin->desc.width = factor.Scale(texture.desc.width);
@@ -99,8 +91,6 @@ void Context::Impl::RecordScaleBlit(vk::CommandBuffer cmd, Storage& native, bool
     Storage& twin = *native.scaled;
     Storage& source = to_scaled ? native : twin;
     Storage& destination = to_scaled ? twin : native;
-    // Colour is filtered (as the emulated GPU's BlitScale); depth, stencil, integer formats and
-    // formats without linear filtering may only be blitted nearest.
     const bool filtered = native.aspect == VK_IMAGE_ASPECT_COLOR_BIT &&
                           !VideoCore::Surface::IsPixelFormatInteger(native.host.pixel_format) &&
                           device.IsFormatSupported(native.host.format,
@@ -186,4 +176,4 @@ bool Context::Impl::DownscaleNow(Storage& s) {
     return true;
 }
 
-} // namespace Vulkan::Nvn
+}

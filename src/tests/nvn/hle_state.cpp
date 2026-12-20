@@ -10,31 +10,23 @@
 #include "tests/nvn/hle_rig.h"
 #include "video_core/nvn/state_layouts.h"
 
-// State-object family. The expected words are literal constants computed independently of the
-// accessors: a script packs nxnative's `nvn_obj.h` bit-fields (blend_st, color_st, poly_st,
-// ds_st, va_st; least-significant bit first, in declaration order) and prints the word.
 namespace {
 
 using NvnHleTest::Rig;
 using namespace VideoCommon::Nvn;
 
-constexpr u64 U32_MINUS_1 = 0xFFFF'FFFFull; // -1 as a caller that does not sign-extend passes it
+constexpr u64 U32_MINUS_1 = 0xFFFF'FFFFull;
 
-// A slot filled with a recognizable pattern, to see what a body writes beyond its object.
 void Fill(Rig& rig, u64 va, u8 value) {
     std::array<u8, 0x40> bytes;
     bytes.fill(value);
     rig.memory.Put(va, bytes);
 }
 
-} // namespace
+}
 
-// ---------------------------------------------------------------------------------------------
-// Header only
-// ---------------------------------------------------------------------------------------------
 
 TEST_CASE("NVN state layouts: accessors against nxnative bit-field words", "[nvn][state]") {
-    // Defaults, as written by the nvn*StateSetDefaults bodies.
     static_assert(BlendState::Defaults() == 0x4'8104'0410ull);
     static_assert(ColorState::Defaults() == 0x8300u);
     static_assert(ChannelMaskState::Defaults() == 0xFFFF'FFFFu);
@@ -42,7 +34,6 @@ TEST_CASE("NVN state layouts: accessors against nxnative bit-field words", "[nvn
     static_assert(DepthStencilState::Defaults() == 0x8'8888'C40Aull);
     static_assert(VertexAttribState::Defaults() == 0u);
 
-    // Field positions: one field set at a time, against the single-bit word.
     static_assert(BlendState::WithTargetIndex(0, 7) == 0x7ull);
     static_assert(BlendState::WithSrcRgbFunc(0, 0x7F) == 0x7Full << 3);
     static_assert(BlendState::WithDstRgbFunc(0, 0x7F) == 0x7Full << 10);
@@ -81,7 +72,6 @@ TEST_CASE("NVN state layouts: accessors against nxnative bit-field words", "[nvn
     static_assert(VertexAttribState::WithOffset(0, 0x7FFFF) == 0x7FFFFu << 8);
     static_assert(VertexAttribState::WithStreamIndex(0, 0x1F) == 0x1Fu << 27);
 
-    // Round trip through a full word: no field disturbs its neighbours.
     constexpr u64 blend = 0x2911'880E'182Dull;
     static_assert(BlendState::TargetIndex(blend) == 5);
     static_assert(BlendState::SrcRgbFunc(blend) == 5);
@@ -114,7 +104,6 @@ TEST_CASE("NVN state layouts: accessors against nxnative bit-field words", "[nvn
     static_assert(VertexAttribState::Offset(va) == 0x12345);
     static_assert(VertexAttribState::StreamIndex(va) == 3);
 
-    // Per target accessors and their out-of-range rules.
     static_assert(ColorState::BlendEnabled(0x81, 0) && ColorState::BlendEnabled(0x81, 7));
     static_assert(!ColorState::BlendEnabled(0x81, 3) && !ColorState::BlendEnabled(0x81, 8) &&
                   !ColorState::BlendEnabled(0x81, -1));
@@ -128,7 +117,6 @@ TEST_CASE("NVN state layouts: accessors against nxnative bit-field words", "[nvn
     static_assert(ChannelMaskState::PackChannels(true, false, true, false) == 5);
     static_assert(ChannelMaskState::PackChannels(false, true, false, true) == 0xA);
 
-    // Advanced mode sanitizing and the face rules of the depth-stencil state.
     static_assert(BlendState::SanitizeAdvancedMode(0x32) == 0x32);
     static_assert(BlendState::SanitizeAdvancedMode(0x33) == 0);
     static_assert(DepthStencilState::ReadsBackFace(2));
@@ -139,7 +127,6 @@ TEST_CASE("NVN state layouts: accessors against nxnative bit-field words", "[nvn
     static_assert(DepthStencilState::WithStencilFunc(0, 1, 0xF) == 0xFull << 7);
     static_assert(DepthStencilState::WithStencilFunc(0, 2, 0xF) == 0xFull << 11);
 
-    // The multisample bytes, read through the header accessors.
     constexpr std::array<u8, 11> ms{1, 4, 1, 1, 8, 2, 1, 3, 1, 1, 1};
     static_assert(MultisampleState::Enable(ms.data()) && MultisampleState::Samples(ms.data()) == 4);
     static_assert(MultisampleState::AlphaToCoverage(ms.data()) &&
@@ -152,7 +139,6 @@ TEST_CASE("NVN state layouts: accessors against nxnative bit-field words", "[nvn
                   MultisampleState::SampleLocationsGridEnable(ms.data()) &&
                   MultisampleState::CoverageTruncationEnable(ms.data()));
 
-    // Sizes agree with the recorder's per-kind object sizes.
     STATIC_REQUIRE(BlendState::SIZE == STATE_OBJECT_SIZES[0]);
     STATIC_REQUIRE(ColorState::SIZE == STATE_OBJECT_SIZES[1]);
     STATIC_REQUIRE(ChannelMaskState::SIZE == STATE_OBJECT_SIZES[2]);
@@ -160,14 +146,10 @@ TEST_CASE("NVN state layouts: accessors against nxnative bit-field words", "[nvn
     STATIC_REQUIRE(PolygonState::SIZE == STATE_OBJECT_SIZES[4]);
     STATIC_REQUIRE(DepthStencilState::SIZE == STATE_OBJECT_SIZES[5]);
 
-    // Literal words at run time too, so a failure names the value.
     CHECK(BlendState::Defaults() == 0x4'8104'0410ull);
     CHECK(DepthStencilState::Defaults() == 0x8'8888'C40Aull);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Blend state
-// ---------------------------------------------------------------------------------------------
 
 TEST_CASE("NVN state: blend state defaults and setters pack nxnative blend_st", "[nvn][state]") {
     Rig rig;
@@ -176,14 +158,13 @@ TEST_CASE("NVN state: blend state defaults and setters pack nxnative blend_st", 
 
     rig.Call("nvnBlendStateSetDefaults", {Rig::I(s)});
     CHECK(rig.memory.Get<u64>(s) == 0x4'8104'0410ull);
-    CHECK(rig.memory.Get<u8>(s + 8) == 0xAA); // nothing beyond the 8 bytes
+    CHECK(rig.memory.Get<u8>(s + 8) == 0xAA);
 
     rig.Call("nvnBlendStateSetBlendTarget", {Rig::I(s), Rig::I(5)});
     rig.Call("nvnBlendStateSetBlendFunc", {Rig::I(s), Rig::I(5), Rig::I(6), Rig::I(7), Rig::I(8)});
     rig.Call("nvnBlendStateSetBlendEquation", {Rig::I(s), Rig::I(3), Rig::I(4)});
     rig.Call("nvnBlendStateSetAdvancedMode", {Rig::I(s), Rig::I(8)});
     rig.Call("nvnBlendStateSetAdvancedOverlap", {Rig::I(s), Rig::I(2)});
-    // NVNboolean: only the low byte counts, 0x100 is false, so the source is NOT premultiplied.
     rig.Call("nvnBlendStateSetAdvancedPremultipliedSrc", {Rig::I(s), Rig::I(0x100)});
     CHECK(rig.memory.Get<u64>(s) == 0x2911'880E'182Dull);
     CHECK(rig.memory.Get<u8>(s + 8) == 0xAA);
@@ -205,7 +186,6 @@ TEST_CASE("NVN state: blend state defaults and setters pack nxnative blend_st", 
     rig.Call("nvnBlendStateSetAdvancedPremultipliedSrc", {Rig::I(s), Rig::I(1)});
     CHECK(rig.Call("nvnBlendStateGetAdvancedPremultipliedSrc", {Rig::I(s)}) == 1);
 
-    // Null output pointers are skipped.
     rig.Call("nvnBlendStateGetBlendFunc", {Rig::I(s), Rig::I(0), Rig::I(0), Rig::I(0), Rig::I(0)});
     rig.Call("nvnBlendStateGetBlendEquation", {Rig::I(s), Rig::I(0), Rig::I(0)});
 }
@@ -215,22 +195,20 @@ TEST_CASE("NVN state: blend state drops values above the bit-field widths", "[nv
     const u64 s = Rig::Obj(1);
     rig.Call("nvnBlendStateSetDefaults", {Rig::I(s)});
 
-    rig.Call("nvnBlendStateSetBlendTarget", {Rig::I(s), Rig::I(0x1B)}); // 3 bits: 3
+    rig.Call("nvnBlendStateSetBlendTarget", {Rig::I(s), Rig::I(0x1B)});
     rig.Call("nvnBlendStateSetBlendFunc",
-             {Rig::I(s), Rig::I(0x85), Rig::I(0x86), Rig::I(0x87), Rig::I(0x88)}); // 7 bits
-    rig.Call("nvnBlendStateSetBlendEquation", {Rig::I(s), Rig::I(0xB), Rig::I(0xC)}); // 3 bits
-    rig.Call("nvnBlendStateSetAdvancedMode", {Rig::I(s), Rig::I(0x33)}); // above LUMINOSITY: 0
-    rig.Call("nvnBlendStateSetAdvancedOverlap", {Rig::I(s), Rig::I(7)});  // 2 bits: 3
+             {Rig::I(s), Rig::I(0x85), Rig::I(0x86), Rig::I(0x87), Rig::I(0x88)});
+    rig.Call("nvnBlendStateSetBlendEquation", {Rig::I(s), Rig::I(0xB), Rig::I(0xC)});
+    rig.Call("nvnBlendStateSetAdvancedMode", {Rig::I(s), Rig::I(0x33)});
+    rig.Call("nvnBlendStateSetAdvancedOverlap", {Rig::I(s), Rig::I(7)});
     rig.Call("nvnBlendStateSetAdvancedPremultipliedSrc", {Rig::I(s), Rig::I(0x01)});
     CHECK(rig.memory.Get<u64>(s) == 0x3011'880E'182Bull);
     CHECK(rig.Call("nvnBlendStateGetBlendTarget", {Rig::I(s)}) == 3);
 
-    // A mode in range is kept, the last mode too.
     rig.Call("nvnBlendStateSetAdvancedMode", {Rig::I(s), Rig::I(0x32)});
     CHECK(rig.Call("nvnBlendStateGetAdvancedMode", {Rig::I(s)}) == 0x32);
     rig.Call("nvnBlendStateSetAdvancedMode", {Rig::I(s), Rig::I(0x8000'0000)});
     CHECK(rig.Call("nvnBlendStateGetAdvancedMode", {Rig::I(s)}) == 0);
-    // A negative int target keeps its low 3 bits.
     rig.Call("nvnBlendStateSetBlendTarget", {Rig::I(s), Rig::I(U32_MINUS_1)});
     CHECK(rig.Call("nvnBlendStateGetBlendTarget", {Rig::I(s)}) == 7);
 }
@@ -242,19 +220,14 @@ TEST_CASE("NVN state: blend state NVN2 normalized destination", "[nvn][state]") 
     CHECK(rig.Call("nvnBlendStateGetAdvancedNormalizedDst", {Rig::I(s)}) == 1);
     rig.Call("nvnBlendStateSetAdvancedNormalizedDst", {Rig::I(s), Rig::I(0)});
     CHECK(rig.Call("nvnBlendStateGetAdvancedNormalizedDst", {Rig::I(s)}) == 0);
-    // Stored in bit 46 on top of the nxnative layout; nothing else moves.
     CHECK(rig.memory.Get<u64>(s) == (0x4'8104'0410ull | 1ull << 46));
     rig.Call("nvnBlendStateSetAdvancedNormalizedDst", {Rig::I(s), Rig::I(1)});
     CHECK(rig.memory.Get<u64>(s) == 0x4'8104'0410ull);
-    // SetDefaults clears it again.
     rig.Call("nvnBlendStateSetAdvancedNormalizedDst", {Rig::I(s), Rig::I(0)});
     rig.Call("nvnBlendStateSetDefaults", {Rig::I(s)});
     CHECK(rig.memory.Get<u64>(s) == 0x4'8104'0410ull);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Color and channel mask state
-// ---------------------------------------------------------------------------------------------
 
 TEST_CASE("NVN state: color state packs nxnative color_st", "[nvn][state]") {
     Rig rig;
@@ -268,11 +241,10 @@ TEST_CASE("NVN state: color state packs nxnative color_st", "[nvn][state]") {
     rig.Call("nvnColorStateSetBlendEnable", {Rig::I(s), Rig::I(0), Rig::I(1)});
     rig.Call("nvnColorStateSetBlendEnable", {Rig::I(s), Rig::I(3), Rig::I(1)});
     rig.Call("nvnColorStateSetBlendEnable", {Rig::I(s), Rig::I(7), Rig::I(0x101)});
-    rig.Call("nvnColorStateSetBlendEnable", {Rig::I(s), Rig::I(3), Rig::I(0x100)}); // off again
-    // Out-of-range targets change nothing.
+    rig.Call("nvnColorStateSetBlendEnable", {Rig::I(s), Rig::I(3), Rig::I(0x100)});
     rig.Call("nvnColorStateSetBlendEnable", {Rig::I(s), Rig::I(8), Rig::I(1)});
     rig.Call("nvnColorStateSetBlendEnable", {Rig::I(s), Rig::I(U32_MINUS_1), Rig::I(1)});
-    rig.Call("nvnColorStateSetLogicOp", {Rig::I(s), Rig::I(0x1F)}); // 4 bits: 0xF
+    rig.Call("nvnColorStateSetLogicOp", {Rig::I(s), Rig::I(0x1F)});
     rig.Call("nvnColorStateSetAlphaTest", {Rig::I(s), Rig::I(2)});
     CHECK(rig.memory.Get<u32>(s) == 0x2F81);
     CHECK(rig.memory.Get<u8>(s + 4) == 0x55);
@@ -285,7 +257,7 @@ TEST_CASE("NVN state: color state packs nxnative color_st", "[nvn][state]") {
     CHECK(rig.Call("nvnColorStateGetLogicOp", {Rig::I(s)}) == 0xF);
     CHECK(rig.Call("nvnColorStateGetAlphaTest", {Rig::I(s)}) == 2);
 
-    rig.Call("nvnColorStateSetAlphaTest", {Rig::I(s), Rig::I(0x1A)}); // 4 bits: 0xA
+    rig.Call("nvnColorStateSetAlphaTest", {Rig::I(s), Rig::I(0x1A)});
     CHECK(rig.Call("nvnColorStateGetAlphaTest", {Rig::I(s)}) == 0xA);
     CHECK(rig.memory.Get<u32>(s) == 0xAF81);
 }
@@ -305,8 +277,6 @@ TEST_CASE("NVN state: channel mask state packs one nibble per target", "[nvn][st
              {Rig::I(s), Rig::I(7), Rig::I(0x100), Rig::I(0x1FF), Rig::I(0), Rig::I(2)});
     rig.Call("nvnChannelMaskStateSetChannelMask",
              {Rig::I(s), Rig::I(2), Rig::I(0), Rig::I(0), Rig::I(0), Rig::I(0)});
-    // Target 7: r off (0x100), g on (0x1FF), b off, a on (2): 0b1010 = 0xA. Target 0: r b.
-    // Target 2 all off.
     CHECK(rig.memory.Get<u32>(s) == 0xAFFF'F0F5u);
 
     const u64 out = Rig::SCRATCH;
@@ -323,16 +293,13 @@ TEST_CASE("NVN state: channel mask state packs one nibble per target", "[nvn][st
     CHECK(rig.memory.Get<u8>(out + 1) == 1);
     CHECK(rig.memory.Get<u8>(out + 2) == 0);
     CHECK(rig.memory.Get<u8>(out + 3) == 1);
-    // Out of range reads all-false; a null pointer is skipped.
     rig.Call("nvnChannelMaskStateGetChannelMask",
              {Rig::I(s), Rig::I(8), Rig::I(out), Rig::I(0), Rig::I(out + 2), Rig::I(out + 3)});
     CHECK(rig.memory.Get<u8>(out) == 0);
-    CHECK(rig.memory.Get<u8>(out + 1) == 1); // untouched
+    CHECK(rig.memory.Get<u8>(out + 1) == 1);
     CHECK(rig.memory.Get<u8>(out + 2) == 0);
     CHECK(rig.memory.Get<u8>(out + 3) == 0);
 
-    // SDK (sdk+0x5eadc0): the nibble shift is (target * 4) & 31, so target 8 writes target 0 and
-    // -1 writes target 7.
     rig.Call("nvnChannelMaskStateSetChannelMask",
              {Rig::I(s), Rig::I(8), Rig::I(1), Rig::I(1), Rig::I(0), Rig::I(0)});
     rig.Call("nvnChannelMaskStateSetChannelMask",
@@ -341,9 +308,6 @@ TEST_CASE("NVN state: channel mask state packs one nibble per target", "[nvn][st
     CHECK(rig.memory.Get<u8>(s + 4) == 0x55);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Multisample state
-// ---------------------------------------------------------------------------------------------
 
 TEST_CASE("NVN state: multisample state keeps ten u8 fields", "[nvn][state]") {
     Rig rig;
@@ -351,13 +315,11 @@ TEST_CASE("NVN state: multisample state keeps ten u8 fields", "[nvn][state]") {
     Fill(rig, s, 0xEE);
 
     rig.Call("nvnMultisampleStateSetDefaults", {Rig::I(s)});
-    // SDK (sdk+0x5eb280): enable and alpha-to-coverage dither on, everything else 0; byte 10
-    // (host-only truncation flag) is cleared as well.
     const std::array<u8, 11> defaults{1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
     CHECK(rig.memory.Get<std::array<u8, 11>>(s) == defaults);
     CHECK(rig.memory.Get<u8>(s + 11) == 0xEE);
 
-    rig.Call("nvnMultisampleStateSetSamples", {Rig::I(s), Rig::I(0x104)}); // u8: 4
+    rig.Call("nvnMultisampleStateSetSamples", {Rig::I(s), Rig::I(0x104)});
     rig.Call("nvnMultisampleStateSetAlphaToCoverageEnable", {Rig::I(s), Rig::I(1)});
     rig.Call("nvnMultisampleStateSetAlphaToCoverageDither", {Rig::I(s), Rig::I(0x1FF)});
     rig.Call("nvnMultisampleStateSetRasterSamples", {Rig::I(s), Rig::I(8)});
@@ -366,10 +328,10 @@ TEST_CASE("NVN state: multisample state keeps ten u8 fields", "[nvn][state]") {
     rig.Call("nvnMultisampleStateSetCoverageToColorOutput", {Rig::I(s), Rig::I(3)});
     rig.Call("nvnMultisampleStateSetSampleLocationsEnable", {Rig::I(s), Rig::I(1)});
     rig.Call("nvnMultisampleStateSetSampleLocationsGridEnable", {Rig::I(s), Rig::I(5)});
-    rig.Call("nvnMultisampleStateSetMultisampleEnable", {Rig::I(s), Rig::I(0x100)}); // false
+    rig.Call("nvnMultisampleStateSetMultisampleEnable", {Rig::I(s), Rig::I(0x100)});
     const std::array<u8, 10> expected{0, 4, 1, 1, 8, 2, 1, 3, 1, 1};
     CHECK(rig.memory.Get<std::array<u8, 10>>(s) == expected);
-    CHECK(rig.memory.Get<u8>(s + 10) == 0); // the truncation flag is untouched
+    CHECK(rig.memory.Get<u8>(s + 10) == 0);
 
     CHECK(rig.Call("nvnMultisampleStateGetMultisampleEnable", {Rig::I(s)}) == 0);
     CHECK(rig.Call("nvnMultisampleStateGetSamples", {Rig::I(s)}) == 4);
@@ -382,7 +344,6 @@ TEST_CASE("NVN state: multisample state keeps ten u8 fields", "[nvn][state]") {
     CHECK(rig.Call("nvnMultisampleStateGetSampleLocationsEnable", {Rig::I(s)}) == 1);
     CHECK(rig.Call("nvnMultisampleStateGetSampleLocationsGridEnable", {Rig::I(s)}) == 1);
 
-    // Values above u8 keep the low byte; booleans are normalized to 0/1.
     rig.Call("nvnMultisampleStateSetRasterSamples", {Rig::I(s), Rig::I(0x2FF)});
     CHECK(rig.memory.Get<u8>(s + 4) == 0xFF);
     CHECK(rig.Call("nvnMultisampleStateGetRasterSamples", {Rig::I(s)}) == 0xFF);
@@ -391,7 +352,6 @@ TEST_CASE("NVN state: multisample state keeps ten u8 fields", "[nvn][state]") {
     rig.Call("nvnMultisampleStateSetMultisampleEnable", {Rig::I(s), Rig::I(0xFE)});
     CHECK(rig.memory.Get<u8>(s) == 1);
 
-    // Defaults restore everything.
     rig.Call("nvnMultisampleStateSetDefaults", {Rig::I(s)});
     CHECK(rig.memory.Get<std::array<u8, 11>>(s) == defaults);
 }
@@ -401,7 +361,6 @@ TEST_CASE("NVN state: multisample state NVN2 additions", "[nvn][state]") {
     const u64 s = Rig::Obj(1);
     rig.Call("nvnMultisampleStateSetDefaults", {Rig::I(s)});
 
-    // Coverage truncation lives in the spare byte 10, beyond the bytes the recorder copies.
     CHECK(rig.Call("nvnMultisampleStateGetCoverageTruncationEnable", {Rig::I(s)}) == 0);
     rig.Call("nvnMultisampleStateSetCoverageTruncationEnable", {Rig::I(s), Rig::I(1)});
     CHECK(rig.Call("nvnMultisampleStateGetCoverageTruncationEnable", {Rig::I(s)}) == 1);
@@ -411,7 +370,6 @@ TEST_CASE("NVN state: multisample state NVN2 additions", "[nvn][state]") {
     rig.Call("nvnMultisampleStateSetDefaults", {Rig::I(s)});
     CHECK(rig.Call("nvnMultisampleStateGetCoverageTruncationEnable", {Rig::I(s)}) == 0);
 
-    // Sample locations are not kept, but the grid follows the effective sample count.
     const u64 values = Rig::SCRATCH + 0x100;
     rig.memory.Put<float>(values, 0.25f);
     rig.Call("nvnMultisampleStateSetSampleLocations",
@@ -426,13 +384,9 @@ TEST_CASE("NVN state: multisample state NVN2 additions", "[nvn][state]") {
     rig.Call("nvnMultisampleStateGetSampleLocationsGrid", {Rig::I(s), Rig::I(out), Rig::I(out + 4)});
     CHECK(rig.memory.Get<s32>(out) == 1);
     CHECK(rig.memory.Get<s32>(out + 4) == 2);
-    // Null output pointers are skipped.
     rig.Call("nvnMultisampleStateGetSampleLocationsGrid", {Rig::I(s), Rig::I(0), Rig::I(0)});
 }
 
-// ---------------------------------------------------------------------------------------------
-// Polygon state
-// ---------------------------------------------------------------------------------------------
 
 TEST_CASE("NVN state: polygon state packs nxnative poly_st", "[nvn][state]") {
     Rig rig;
@@ -457,7 +411,6 @@ TEST_CASE("NVN state: polygon state packs nxnative poly_st", "[nvn][state]") {
     CHECK(rig.Call("nvnPolygonStateGetPolygonMode", {Rig::I(s)}) == 1);
     CHECK(rig.Call("nvnPolygonStateGetPolygonOffsetEnables", {Rig::I(s)}) == 5);
 
-    // Out of range: cull 2 bits, front 1 bit, mode 2 bits, offsets 3 bits.
     rig.Call("nvnPolygonStateSetCullFace", {Rig::I(s), Rig::I(7)});
     rig.Call("nvnPolygonStateSetFrontFace", {Rig::I(s), Rig::I(3)});
     rig.Call("nvnPolygonStateSetPolygonMode", {Rig::I(s), Rig::I(6)});
@@ -468,9 +421,6 @@ TEST_CASE("NVN state: polygon state packs nxnative poly_st", "[nvn][state]") {
     CHECK(rig.Call("nvnPolygonStateGetPolygonOffsetEnables", {Rig::I(s)}) == 7);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Depth-stencil state
-// ---------------------------------------------------------------------------------------------
 
 TEST_CASE("NVN state: depth-stencil state packs nxnative ds_st", "[nvn][state]") {
     Rig rig;
@@ -486,12 +436,11 @@ TEST_CASE("NVN state: depth-stencil state packs nxnative ds_st", "[nvn][state]")
     CHECK(rig.Call("nvnDepthStencilStateGetStencilTestEnable", {Rig::I(s)}) == 0);
 
     rig.Call("nvnDepthStencilStateSetDepthTestEnable", {Rig::I(s), Rig::I(1)});
-    rig.Call("nvnDepthStencilStateSetDepthWriteEnable", {Rig::I(s), Rig::I(0x100)}); // false
+    rig.Call("nvnDepthStencilStateSetDepthWriteEnable", {Rig::I(s), Rig::I(0x100)});
     rig.Call("nvnDepthStencilStateSetDepthFunc", {Rig::I(s), Rig::I(4)});
     rig.Call("nvnDepthStencilStateSetStencilTestEnable", {Rig::I(s), Rig::I(0x11)});
-    rig.Call("nvnDepthStencilStateSetStencilFunc", {Rig::I(s), Rig::I(1), Rig::I(3)}); // front
-    rig.Call("nvnDepthStencilStateSetStencilFunc", {Rig::I(s), Rig::I(2), Rig::I(5)}); // back
-    // Both faces, then the back face again.
+    rig.Call("nvnDepthStencilStateSetStencilFunc", {Rig::I(s), Rig::I(1), Rig::I(3)});
+    rig.Call("nvnDepthStencilStateSetStencilFunc", {Rig::I(s), Rig::I(2), Rig::I(5)});
     rig.Call("nvnDepthStencilStateSetStencilOp",
              {Rig::I(s), Rig::I(3), Rig::I(2), Rig::I(3), Rig::I(4)});
     rig.Call("nvnDepthStencilStateSetStencilOp",
@@ -504,7 +453,6 @@ TEST_CASE("NVN state: depth-stencil state packs nxnative ds_st", "[nvn][state]")
     CHECK(rig.Call("nvnDepthStencilStateGetDepthFunc", {Rig::I(s)}) == 4);
     CHECK(rig.Call("nvnDepthStencilStateGetStencilTestEnable", {Rig::I(s)}) == 1);
 
-    // Getters read the back face only for exactly NVN_FACE_BACK.
     CHECK(rig.Call("nvnDepthStencilStateGetStencilFunc", {Rig::I(s), Rig::I(1)}) == 3);
     CHECK(rig.Call("nvnDepthStencilStateGetStencilFunc", {Rig::I(s), Rig::I(2)}) == 5);
     CHECK(rig.Call("nvnDepthStencilStateGetStencilFunc", {Rig::I(s), Rig::I(3)}) == 3);
@@ -520,13 +468,11 @@ TEST_CASE("NVN state: depth-stencil state packs nxnative ds_st", "[nvn][state]")
     CHECK(rig.memory.Get<u32>(out) == 5);
     CHECK(rig.memory.Get<u32>(out + 4) == 6);
     CHECK(rig.memory.Get<u32>(out + 8) == 7);
-    // A null pointer is skipped.
     rig.memory.Put<u32>(out + 4, 0xDEAD);
     rig.Call("nvnDepthStencilStateGetStencilOp",
              {Rig::I(s), Rig::I(1), Rig::I(out), Rig::I(0), Rig::I(out + 8)});
     CHECK(rig.memory.Get<u32>(out + 4) == 0xDEAD);
 
-    // Out of range: a 4-bit depth func keeps 0xF; faces without bit 0/1 change nothing.
     rig.Call("nvnDepthStencilStateSetDepthFunc", {Rig::I(s), Rig::I(0x1F)});
     CHECK(rig.memory.Get<u64>(s) == 0x3B'2A19'29FDull);
     rig.Call("nvnDepthStencilStateSetStencilFunc", {Rig::I(s), Rig::I(0), Rig::I(0xF)});
@@ -534,7 +480,6 @@ TEST_CASE("NVN state: depth-stencil state packs nxnative ds_st", "[nvn][state]")
     rig.Call("nvnDepthStencilStateSetStencilOp",
              {Rig::I(s), Rig::I(0), Rig::I(0xF), Rig::I(0xF), Rig::I(0xF)});
     CHECK(rig.memory.Get<u64>(s) == 0x3B'2A19'29FDull);
-    // Op values are 4 bits too: 0x11 and 0x21 keep 1.
     rig.Call("nvnDepthStencilStateSetStencilOp",
              {Rig::I(s), Rig::I(3), Rig::I(0x11), Rig::I(0x21), Rig::I(0x31)});
     CHECK(rig.Call("nvnDepthStencilStateGetStencilFunc", {Rig::I(s), Rig::I(2)}) == 5);
@@ -545,9 +490,6 @@ TEST_CASE("NVN state: depth-stencil state packs nxnative ds_st", "[nvn][state]")
     CHECK(rig.memory.Get<u32>(out + 8) == 1);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Vertex attribute and stream state
-// ---------------------------------------------------------------------------------------------
 
 TEST_CASE("NVN state: vertex attribute state packs nxnative va_st", "[nvn][state]") {
     Rig rig;
@@ -558,7 +500,6 @@ TEST_CASE("NVN state: vertex attribute state packs nxnative va_st", "[nvn][state
     CHECK(rig.memory.Get<u32>(s) == 0);
     CHECK(rig.memory.Get<u8>(s + 4) == 0x99);
 
-    // The format is an 8-bit field (0x1A3 keeps 0xA3), the stream 5 bits (0x23 keeps 3).
     rig.Call("nvnVertexAttribStateSetFormat", {Rig::I(s), Rig::I(0x1A3), Rig::I(0x12345)});
     rig.Call("nvnVertexAttribStateSetStreamIndex", {Rig::I(s), Rig::I(0x23)});
     CHECK(rig.memory.Get<u32>(s) == 0x1923'45A3);
@@ -569,18 +510,15 @@ TEST_CASE("NVN state: vertex attribute state packs nxnative va_st", "[nvn][state
     rig.memory.Put<u64>(out + 8, ~0ull);
     rig.Call("nvnVertexAttribStateGetFormat", {Rig::I(s), Rig::I(out), Rig::I(out + 8)});
     CHECK(rig.memory.Get<u32>(out) == 0xA3);
-    CHECK(rig.memory.Get<u32>(out + 4) == 0xFFFF'FFFFu); // only 4 bytes of the format
-    CHECK(rig.memory.Get<s64>(out + 8) == 0x12345);       // the offset is ptrdiff_t
-    // Null pointers are skipped.
+    CHECK(rig.memory.Get<u32>(out + 4) == 0xFFFF'FFFFu);
+    CHECK(rig.memory.Get<s64>(out + 8) == 0x12345);
     rig.Call("nvnVertexAttribStateGetFormat", {Rig::I(s), Rig::I(0), Rig::I(0)});
 
-    // SetFormat keeps the stream; SetStreamIndex keeps format and offset.
     rig.Call("nvnVertexAttribStateSetFormat", {Rig::I(s), Rig::I(0x10), Rig::I(0x20)});
     CHECK(rig.memory.Get<u32>(s) == (0x3u << 27 | 0x20u << 8 | 0x10u));
     rig.Call("nvnVertexAttribStateSetStreamIndex", {Rig::I(s), Rig::I(0x1F)});
     CHECK(rig.memory.Get<u32>(s) == (0x1Fu << 27 | 0x20u << 8 | 0x10u));
 
-    // Offsets that do not fit the 19 bits are truncated (nxnative logs it and does the same).
     rig.Call("nvnVertexAttribStateSetFormat", {Rig::I(s), Rig::I(0x1A3), Rig::I(0x80004)});
     CHECK(rig.memory.Get<u32>(s) == 0xF800'04A3u);
     rig.Call("nvnVertexAttribStateSetFormat",
@@ -606,8 +544,6 @@ TEST_CASE("NVN state: vertex stream state is two u32", "[nvn][state]") {
     CHECK(rig.Call("nvnVertexStreamStateGetStride", {Rig::I(s)}) == 0x30);
     CHECK(rig.Call("nvnVertexStreamStateGetDivisor", {Rig::I(s)}) == 2);
 
-    // The stride is a ptrdiff_t stored as u32 (0x1'0000'0010 keeps 0x10) and reads back
-    // zero-extended; a divisor of -1 reads back as the 32-bit pattern (a negative int).
     rig.Call("nvnVertexStreamStateSetStride", {Rig::I(s), Rig::I(0x1'0000'0010ull)});
     CHECK(rig.memory.Get<u32>(s) == 0x10);
     rig.Call("nvnVertexStreamStateSetStride", {Rig::I(s), Rig::I(static_cast<u64>(-1))});
@@ -619,30 +555,25 @@ TEST_CASE("NVN state: vertex stream state is two u32", "[nvn][state]") {
     CHECK(rig.memory.Get<u8>(s + 8) == 0x44);
 }
 
-// ---------------------------------------------------------------------------------------------
-// SDK defaults through the getters (3.2.0 and 1.0.0 SetDefaults bodies are identical)
-// ---------------------------------------------------------------------------------------------
 
 TEST_CASE("NVN state: SetDefaults answer the SDK's getter values", "[nvn][state]") {
     Rig rig;
     const u64 out = Rig::SCRATCH;
 
-    // sdk+0x5eabd0: 0x01020102'110c0000.
     const u64 blend = Rig::Obj(1);
     Fill(rig, blend, 0xAA);
     rig.Call("nvnBlendStateSetDefaults", {Rig::I(blend)});
     CHECK(rig.Call("nvnBlendStateGetBlendTarget", {Rig::I(blend)}) == 0);
     rig.Call("nvnBlendStateGetBlendFunc",
              {Rig::I(blend), Rig::I(out), Rig::I(out + 4), Rig::I(out + 8), Rig::I(out + 12)});
-    CHECK(rig.memory.Get<std::array<u32, 4>>(out) == std::array<u32, 4>{2, 1, 2, 1}); // ONE ZERO
+    CHECK(rig.memory.Get<std::array<u32, 4>>(out) == std::array<u32, 4>{2, 1, 2, 1});
     rig.Call("nvnBlendStateGetBlendEquation", {Rig::I(blend), Rig::I(out), Rig::I(out + 4)});
-    CHECK(rig.memory.Get<std::array<u32, 2>>(out) == std::array<u32, 2>{1, 1}); // ADD ADD
+    CHECK(rig.memory.Get<std::array<u32, 2>>(out) == std::array<u32, 2>{1, 1});
     CHECK(rig.Call("nvnBlendStateGetAdvancedMode", {Rig::I(blend)}) == 0);
-    CHECK(rig.Call("nvnBlendStateGetAdvancedOverlap", {Rig::I(blend)}) == 0); // UNCORRELATED
+    CHECK(rig.Call("nvnBlendStateGetAdvancedOverlap", {Rig::I(blend)}) == 0);
     CHECK((rig.Call("nvnBlendStateGetAdvancedPremultipliedSrc", {Rig::I(blend)}) & 0xFF) == 1);
     CHECK((rig.Call("nvnBlendStateGetAdvancedNormalizedDst", {Rig::I(blend)}) & 0xFF) == 1);
 
-    // sdk+0x5eae40: 0x08030000.
     const u64 color = Rig::Obj(2);
     Fill(rig, color, 0xAA);
     rig.Call("nvnColorStateSetDefaults", {Rig::I(color)});
@@ -650,10 +581,9 @@ TEST_CASE("NVN state: SetDefaults answer the SDK's getter values", "[nvn][state]
         CHECK((rig.Call("nvnColorStateGetBlendEnable", {Rig::I(color), Rig::I(target)}) & 0xFF) ==
               0);
     }
-    CHECK(rig.Call("nvnColorStateGetLogicOp", {Rig::I(color)}) == 3);   // COPY
-    CHECK(rig.Call("nvnColorStateGetAlphaTest", {Rig::I(color)}) == 8); // ALWAYS
+    CHECK(rig.Call("nvnColorStateGetLogicOp", {Rig::I(color)}) == 3);
+    CHECK(rig.Call("nvnColorStateGetAlphaTest", {Rig::I(color)}) == 8);
 
-    // sdk+0x5eadb0: 0xffffffff.
     const u64 mask = Rig::Obj(3);
     rig.Call("nvnChannelMaskStateSetDefaults", {Rig::I(mask)});
     for (u64 target = 0; target < 8; ++target) {
@@ -664,7 +594,6 @@ TEST_CASE("NVN state: SetDefaults answer the SDK's getter values", "[nvn][state]
         CHECK(rig.memory.Get<u32>(out) == 0x0101'0101u);
     }
 
-    // sdk+0x5eb280: word 5 (enable, dither), sample locations 0x88 (not kept by the host).
     const u64 ms = Rig::Obj(4);
     Fill(rig, ms, 0xAA);
     rig.Call("nvnMultisampleStateSetDefaults", {Rig::I(ms)});
@@ -673,7 +602,7 @@ TEST_CASE("NVN state: SetDefaults answer the SDK's getter values", "[nvn][state]
     CHECK((rig.Call("nvnMultisampleStateGetAlphaToCoverageEnable", {Rig::I(ms)}) & 0xFF) == 0);
     CHECK((rig.Call("nvnMultisampleStateGetAlphaToCoverageDither", {Rig::I(ms)}) & 0xFF) == 1);
     CHECK(rig.Call("nvnMultisampleStateGetRasterSamples", {Rig::I(ms)}) == 0);
-    CHECK(rig.Call("nvnMultisampleStateGetCoverageModulationMode", {Rig::I(ms)}) == 0); // NONE
+    CHECK(rig.Call("nvnMultisampleStateGetCoverageModulationMode", {Rig::I(ms)}) == 0);
     CHECK((rig.Call("nvnMultisampleStateGetCoverageToColorEnable", {Rig::I(ms)}) & 0xFF) == 0);
     CHECK(rig.Call("nvnMultisampleStateGetCoverageToColorOutput", {Rig::I(ms)}) == 0);
     CHECK((rig.Call("nvnMultisampleStateGetSampleLocationsEnable", {Rig::I(ms)}) & 0xFF) == 0);
@@ -681,29 +610,26 @@ TEST_CASE("NVN state: SetDefaults answer the SDK's getter values", "[nvn][state]
           0);
     CHECK((rig.Call("nvnMultisampleStateGetCoverageTruncationEnable", {Rig::I(ms)}) & 0xFF) == 0);
 
-    // sdk+0x5eb1b0: 0x14.
     const u64 poly = Rig::Obj(5);
     rig.Call("nvnPolygonStateSetDefaults", {Rig::I(poly)});
-    CHECK(rig.Call("nvnPolygonStateGetCullFace", {Rig::I(poly)}) == 0);   // NONE
-    CHECK(rig.Call("nvnPolygonStateGetFrontFace", {Rig::I(poly)}) == 1);  // CCW
-    CHECK(rig.Call("nvnPolygonStateGetPolygonMode", {Rig::I(poly)}) == 2); // FILL
+    CHECK(rig.Call("nvnPolygonStateGetCullFace", {Rig::I(poly)}) == 0);
+    CHECK(rig.Call("nvnPolygonStateGetFrontFace", {Rig::I(poly)}) == 1);
+    CHECK(rig.Call("nvnPolygonStateGetPolygonMode", {Rig::I(poly)}) == 2);
     CHECK(rig.Call("nvnPolygonStateGetPolygonOffsetEnables", {Rig::I(poly)}) == 0);
 
-    // sdk+0x5eafd0: 0x11181118'00000022.
     const u64 ds = Rig::Obj(6);
     rig.Call("nvnDepthStencilStateSetDefaults", {Rig::I(ds)});
     CHECK((rig.Call("nvnDepthStencilStateGetDepthTestEnable", {Rig::I(ds)}) & 0xFF) == 0);
     CHECK((rig.Call("nvnDepthStencilStateGetDepthWriteEnable", {Rig::I(ds)}) & 0xFF) == 1);
-    CHECK(rig.Call("nvnDepthStencilStateGetDepthFunc", {Rig::I(ds)}) == 2); // LESS
+    CHECK(rig.Call("nvnDepthStencilStateGetDepthFunc", {Rig::I(ds)}) == 2);
     CHECK((rig.Call("nvnDepthStencilStateGetStencilTestEnable", {Rig::I(ds)}) & 0xFF) == 0);
     for (u64 face : {1u, 2u}) {
         CHECK(rig.Call("nvnDepthStencilStateGetStencilFunc", {Rig::I(ds), Rig::I(face)}) == 8);
         rig.Call("nvnDepthStencilStateGetStencilOp",
                  {Rig::I(ds), Rig::I(face), Rig::I(out), Rig::I(out + 4), Rig::I(out + 8)});
-        CHECK(rig.memory.Get<std::array<u32, 3>>(out) == std::array<u32, 3>{1, 1, 1}); // KEEP
+        CHECK(rig.memory.Get<std::array<u32, 3>>(out) == std::array<u32, 3>{1, 1, 1});
     }
 
-    // sdk+0x5eaf00 / sdk+0x5eaf80: all zero.
     const u64 attrib = Rig::Obj(7);
     Fill(rig, attrib, 0xAA);
     rig.Call("nvnVertexAttribStateSetDefaults", {Rig::I(attrib)});
@@ -720,9 +646,6 @@ TEST_CASE("NVN state: SetDefaults answer the SDK's getter values", "[nvn][state]
     CHECK(rig.Call("nvnVertexStreamStateGetDivisor", {Rig::I(stream)}) == 0);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Sampler builder defaults (functions_sampler.cpp)
-// ---------------------------------------------------------------------------------------------
 
 TEST_CASE("NVN sampler: builder defaults answer the SDK's getter values", "[nvn][state]") {
     Rig rig;
@@ -733,27 +656,23 @@ TEST_CASE("NVN sampler: builder defaults answer the SDK's getter values", "[nvn]
     rig.Call("nvnSamplerBuilderSetDevice", {Rig::I(builder), Rig::I(0x1234'5678ull)});
     rig.Call("nvnSamplerBuilderSetDefaults", {Rig::I(builder)});
 
-    // SDK sdk+0x5ea460 (1.0.0 sdk+0x5c6220): state word 0x08110111, LOD clamp [0, 1000], bias 0,
-    // anisotropy 1, border 0; the device stays.
     CHECK(rig.Call("nvnSamplerBuilderGetDevice", {Rig::I(builder)}) == 0x1234'5678ull);
     rig.Call("nvnSamplerBuilderGetMinMagFilter", {Rig::I(builder), Rig::I(out), Rig::I(out + 4)});
-    CHECK(rig.memory.Get<std::array<s32, 2>>(out) == std::array<s32, 2>{1, 1}); // LINEAR LINEAR
+    CHECK(rig.memory.Get<std::array<s32, 2>>(out) == std::array<s32, 2>{1, 1});
     rig.Call("nvnSamplerBuilderGetWrapMode",
              {Rig::I(builder), Rig::I(out), Rig::I(out + 4), Rig::I(out + 8)});
-    CHECK(rig.memory.Get<std::array<s32, 3>>(out) == std::array<s32, 3>{1, 1, 1}); // REPEAT
+    CHECK(rig.memory.Get<std::array<s32, 3>>(out) == std::array<s32, 3>{1, 1, 1});
     rig.Call("nvnSamplerBuilderGetLodClamp", {Rig::I(builder), Rig::I(out), Rig::I(out + 4)});
     CHECK(rig.memory.Get<std::array<f32, 2>>(out) == std::array<f32, 2>{0.0f, 1000.0f});
     CHECK(rig.CallF("nvnSamplerBuilderGetLodBias", {Rig::I(builder)}) == 0.0f);
     rig.Call("nvnSamplerBuilderGetCompare", {Rig::I(builder), Rig::I(out), Rig::I(out + 4)});
-    CHECK(rig.memory.Get<std::array<s32, 2>>(out) == std::array<s32, 2>{0, 2}); // NONE LESS
+    CHECK(rig.memory.Get<std::array<s32, 2>>(out) == std::array<s32, 2>{0, 2});
     rig.Call("nvnSamplerBuilderGetBorderColor", {Rig::I(builder), Rig::I(out)});
     CHECK(rig.memory.Get<std::array<f32, 4>>(out) == std::array<f32, 4>{});
     CHECK(rig.CallF("nvnSamplerBuilderGetMaxAnisotropy", {Rig::I(builder)}) == 1.0f);
-    CHECK(rig.Call("nvnSamplerBuilderGetReductionFilter", {Rig::I(builder)}) == 0); // AVERAGE
+    CHECK(rig.Call("nvnSamplerBuilderGetReductionFilter", {Rig::I(builder)}) == 0);
     CHECK(rig.CallF("nvnSamplerBuilderGetLodSnap", {Rig::I(builder)}) == 0.0f);
 
-    // SDK sdk+0x5ea740: Initialize copies the builder and returns true; the object getters
-    // (sdk+0x5ea780..0x5ea8c0) answer the same values.
     REQUIRE((rig.Call("nvnSamplerInitialize", {Rig::I(sampler), Rig::I(builder)}) & 0xFF) == 1);
     REQUIRE(rig.sink.samplers.size() == 1);
     const auto& desc = rig.sink.samplers.back();
@@ -776,4 +695,19 @@ TEST_CASE("NVN sampler: builder defaults answer the SDK's getter values", "[nvn]
     CHECK(rig.memory.Get<std::array<f32, 4>>(out) == std::array<f32, 4>{});
     CHECK(rig.CallF("nvnSamplerGetMaxAnisotropy", {Rig::I(sampler)}) == 1.0f);
     CHECK(rig.Call("nvnSamplerGetReductionFilter", {Rig::I(sampler)}) == 0);
+}
+
+TEST_CASE("NVN state: nvnMultisampleStateGetSampleLocations changes nothing",
+          "[nvn][hle][hle-state]") {
+    Rig rig;
+    const u64 state = Rig::Obj(1);
+    const std::array<u8, 11> bytes{0x11, 0x22, 0x33, 0x44, 0x55, 0x66,
+                                   0x77, 0x88, 0x99, 0xAA, 0xBB};
+    rig.memory.Put(state, bytes);
+    const u64 out = Rig::SCRATCH;
+    rig.memory.Put<u64>(out, 0x1122'3344'5566'7788ULL);
+    CHECK(rig.Call("nvnMultisampleStateGetSampleLocations",
+                   {Rig::I(state), Rig::I(out)}) == state);
+    CHECK(rig.memory.Get<std::array<u8, 11>>(state) == bytes);
+    CHECK(rig.memory.Get<u64>(out) == 0x1122'3344'5566'7788ULL);
 }

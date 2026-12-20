@@ -10,12 +10,6 @@ import androidx.recyclerview.widget.ListAdapter
 import org.yuzu.yuzu_emu.viewholder.AbstractViewHolder
 import androidx.recyclerview.widget.RecyclerView
 
-/**
- * Generic adapter that implements an [AsyncDifferConfig] and covers some of the basic boilerplate
- * code used in every [RecyclerView].
- * Type assigned to [Model] must inherit from [Object] in order to be compared properly.
- * @param exact Decides whether each item will be compared by reference or by their contents
- */
 abstract class AbstractDiffAdapter<Model : Any, Holder : AbstractViewHolder<Model>>(
     exact: Boolean = true
 ) : ListAdapter<Model, Holder>(AsyncDifferConfig.Builder(DiffCallback<Model>(exact)).build()) {

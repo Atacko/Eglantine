@@ -79,4 +79,4 @@ private:
     VideoCore::QueryType type;
 };
 
-} // namespace OpenGL
+}

@@ -50,8 +50,6 @@ public:
     ~ComputePass();
 
 protected:
-    /// A compute pipeline over this pass's module. `spec` fixes the module's specialisation
-    /// constants; the pipeline the constructor builds passes none.
     vk::Pipeline CreatePipeline(const VkSpecializationInfo* spec = nullptr);
 
     const Device& device;
@@ -70,8 +68,6 @@ class VertexRepackPass final : public ComputePass {
 public:
     VertexRepackPass(const Device& device, Scheduler& scheduler, DescriptorPool& descriptor_pool,
                      StagingBufferPool& staging_pool, ComputePassDescriptorQueue& descriptor_queue);
-    /// Returns nothing when the range exceeds the device limits or the source buffer; the binding
-    /// is then left as is.
     std::optional<std::pair<VkBuffer, VkDeviceSize>> Assemble(VkBuffer source, u32 offset, u32 size,
                                                               u64 buffer_size);
 
@@ -124,8 +120,6 @@ public:
                        ComputePassDescriptorQueue& compute_pass_descriptor_queue_);
     ~Uint8Pass();
 
-    /// Assemble uint8 indices into an uint16 index buffer
-    /// Returns a pair with the staging buffer, and the offset where the assembled data is
     std::pair<VkBuffer, VkDeviceSize> Assemble(u32 num_vertices, VkBuffer src_buffer,
                                                u32 src_offset);
 
@@ -192,27 +186,21 @@ public:
     void Assemble(Image& image, const StagingBufferRef& map,
                   std::span<const VideoCommon::SwizzleParameters> swizzles);
 
-    /// Decodes only `layers` of `image` (an initialized array); `map` holds them in order.
     void AssembleLayers(Image& image, const StagingBufferRef& map,
                         std::span<const VideoCommon::SwizzleParameters> swizzles,
                         std::span<const u32> layers);
 
-    /// Where a decode writes: an RGBA8 image with a storage view per (host) level.
     struct Target {
         VkImage image;
         VkImageAspectFlags aspect_mask;
         bool initialized;
         std::function<VkImageView(s32 host_level)> level_view;
-        bool wait; ///< Wait for the GPU afterwards (the decoded image itself is sampled).
-        bool compute_only_barrier{}; ///< Image is only accessed by compute shaders (e.g. transcode scratch).
-        /// When set, the input holds only these layers (in order), each decoded into
-        /// layer_view(host level, layer).
+        bool wait;
+        bool compute_only_barrier{};
         std::span<const u32> layers{};
         std::function<VkImageView(s32 host_level, u32 layer)> layer_view{};
     };
 
-    /// Decodes `info`'s ASTC data in `map` into `target`. `skip` leading levels are absent on the
-    /// host (TrimmedLevels) and `guest_size_bytes` is the full guest size.
     void AssembleInto(const VideoCommon::ImageInfo& info, u32 skip, size_t guest_size_bytes,
                       const Target& target, const StagingBufferRef& map,
                       std::span<const VideoCommon::SwizzleParameters> swizzles);
@@ -224,7 +212,6 @@ private:
     MemoryAllocator& memory_allocator;
 };
 
-/// Compresses an RGBA8 image level to BC1 or BC3 blocks in a buffer (bc_encoder.comp).
 class BcEncoderPass final : public ComputePass {
 public:
     explicit BcEncoderPass(const Device& device_, Scheduler& scheduler_,
@@ -232,8 +219,6 @@ public:
                            ComputePassDescriptorQueue& compute_pass_descriptor_queue_);
     ~BcEncoderPass();
 
-    /// Encodes every layer of one level (`source` is its RGBA8 storage view) into `buffer`,
-    /// `out_offset` bytes past `buffer_offset`; blocks are row-major, layer after layer.
     void Encode(VkImageView source, u32 width, u32 height, u32 layers, bool bc3, VkBuffer buffer,
                 VkDeviceSize buffer_offset, VkDeviceSize buffer_size, VkDeviceSize out_offset);
 
@@ -242,32 +227,28 @@ private:
     ComputePassDescriptorQueue& compute_pass_descriptor_queue;
 };
 
-/// The block-linear geometry and the encoder's mode for one level, as astc_bc.comp declares it.
 struct AstcBcPushConstants {
     u32 width;
     u32 height;
-    u32 blocks_x;         ///< ASTC blocks in a row of the level
+    u32 blocks_x;
     u32 blocks_y;
     u32 srgb;
-    u32 block_w;          ///< the ASTC footprint
+    u32 block_w;
     u32 block_h;
-    u32 recip_w;          ///< ceil(2^18 / block_w): v / block_w is (v * recip_w) >> 18
+    u32 recip_w;
     u32 recip_h;
-    u32 infill_ds;        ///< the weight grid infill's steps, (1024 + block_w / 2) / (block_w - 1)
+    u32 infill_ds;
     u32 infill_dt;
-    u32 layer_stride;     ///< block-linear, from MakeBlockLinearSwizzle2DParams
+    u32 layer_stride;
     u32 block_size;
     u32 x_shift;
     u32 block_height;
     u32 block_height_mask;
     u32 native_tiling;
-    u32 out_offset;       ///< the level's first output word, in 8-byte units
+    u32 out_offset;
 };
 static_assert(sizeof(AstcBcPushConstants) <= 128);
 
-/// ASTC blocks straight into BC1/BC3 blocks in a buffer, one dispatch, no RGBA8 image
-/// (astc_bc.comp): the fused replacement for ASTCDecoderPass + BcEncoderPass on the
-/// re-compression path.
 class AstcBcPass final : public ComputePass {
 public:
     explicit AstcBcPass(const Device& device_, Scheduler& scheduler_,
@@ -275,24 +256,15 @@ public:
                         ComputePassDescriptorQueue& compute_pass_descriptor_queue_);
     ~AstcBcPass();
 
-    /// Every layer of one level: `layers` layers of the block-linear ASTC data at `input` into
-    /// the level's BC blocks at `output`, `params.out_offset` words past its start. `kind` is the
-    /// bc_encoder.comp MODE_* the blocks take and `refine` whether the refined fit runs; both are
-    /// specialisation constants, so each pair is a pipeline of its own and the kinds a level does
-    /// not use are not in its shader.
     void Run(const AstcBcPushConstants& params, u32 kind, bool refine, u32 layers, VkBuffer input,
              VkDeviceSize input_offset, VkDeviceSize input_size, VkBuffer output,
              VkDeviceSize output_offset, VkDeviceSize output_size);
 
 private:
-    /// The pipeline for a (kind, refine) pair, compiled on first use.
     VkPipeline PipelineFor(u32 kind, bool refine);
 
     Scheduler& scheduler;
     ComputePassDescriptorQueue& compute_pass_descriptor_queue;
-    /// MODE_BC1 to MODE_BC1_OPAQUE with refine off, then the same with refine on. vk::Pipeline is
-    /// an owning handle: it destroys the pipeline when it dies, so these hold it, not the raw
-    /// VkPipeline.
     std::array<std::optional<vk::Pipeline>, 10> pipelines;
 };
 
@@ -323,4 +295,4 @@ private:
     ComputePassDescriptorQueue& compute_pass_descriptor_queue;
 };
 
-} // namespace Vulkan
+}

@@ -94,4 +94,4 @@ bool PcmInt16DataSourceVersion2Command::Verify(
     return true;
 }
 
-} // namespace AudioCore::Renderer
+}

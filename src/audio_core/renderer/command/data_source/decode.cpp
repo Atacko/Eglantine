@@ -19,12 +19,6 @@ namespace AudioCore::Renderer {
 
 constexpr u32 TempBufferSize = 0x3F00;
 
-/// @brief Decode PCM data. Only s16 or f32 is supported.
-/// @tparam T         - Type to decode. Only s16 and f32 are supported.
-/// @param memory     - Core memory for reading samples.
-/// @param out_buffer - Output mix buffer to receive the samples.
-/// @param req        - Information for how to decode.
-/// @return Number of samples decoded.
 template <typename T>
 static u32 DecodePcm(Core::Memory::Memory& memory, std::span<s16> out_buffer, const DecodeArg& req) {
     constexpr s32 min{(std::numeric_limits<s16>::min)()};
@@ -89,11 +83,6 @@ static u32 DecodePcm(Core::Memory::Memory& memory, std::span<s16> out_buffer, co
     return samples_to_decode;
 }
 
-/// @brief Decode ADPCM data.
-/// @param memory     - Core memory for reading samples.
-/// @param out_buffer - Output mix buffer to receive the samples.
-/// @param req        - Information for how to decode.
-/// @return Number of samples decoded.
 static u32 DecodeAdpcm(Core::Memory::Memory& memory, std::span<s16> out_buffer, const DecodeArg& req) {
     constexpr u32 SamplesPerFrame{14};
     constexpr u32 NibblesPerFrame{16};
@@ -154,7 +143,6 @@ static u32 DecodeAdpcm(Core::Memory::Memory& memory, std::span<s16> out_buffer, 
 
     u32 read_index = 0;
     for (u32 write_index = 0; samples_to_read > 0 && write_index < out_buffer.size(); ) {
-        // Are we at a new frame?
         if ((position_in_frame % NibblesPerFrame) == 0) {
             header = wavebuffer[read_index++];
             scale = header & 0xFu;
@@ -163,9 +151,7 @@ static u32 DecodeAdpcm(Core::Memory::Memory& memory, std::span<s16> out_buffer, 
             coeff1 = req.coefficients[coeff_index * 2 + 1];
             position_in_frame += 2;
 
-            // Can we consume all of this frame's samples?
             if (samples_to_read >= SamplesPerFrame) {
-                // Can grab all samples until the next header
                 for (u32 i = 0; i < SamplesPerFrame / 2; i++) {
                     const u8 byte = wavebuffer[read_index + i];
                     out_buffer[write_index++] = decode_sample(byte >> 4);
@@ -178,7 +164,6 @@ static u32 DecodeAdpcm(Core::Memory::Memory& memory, std::span<s16> out_buffer, 
             }
         }
 
-        // Decode a single sample
         auto nibble = wavebuffer[read_index];
         if (position_in_frame & 1) {
             nibble &= 0xF;
@@ -198,11 +183,6 @@ static u32 DecodeAdpcm(Core::Memory::Memory& memory, std::span<s16> out_buffer, 
     return samples_to_process;
 }
 
-/// @brief Decode implementation.
-/// Decode wavebuffers according to the given args.
-///
-/// @param memory - Core memory to read data from.
-/// @param args   - The wavebuffer data, and information for how to decode it.
 void DecodeFromWaveBuffers(Core::Memory::Memory& memory, const DecodeFromWaveBuffersArgs& args) {
     constexpr auto EndWaveBuffer = [](auto& voice_state, auto& wavebuffer, auto& index, auto& played_samples, auto& consumed) -> void {
         voice_state.wave_buffer_valid[index] = false;
@@ -225,7 +205,6 @@ void DecodeFromWaveBuffers(Core::Memory::Memory& memory, const DecodeFromWaveBuf
         return;
     }
 
-    // 0 -> 4, 1 -> 8, 2 -> 4
     auto pitch = u32((0x040804ul >> (u32(args.src_quality) * 8)) & 0xfful);
     if (u32(pitch + size_required.to_int_floor()) > TempBufferSize) {
         return;
@@ -395,4 +374,4 @@ void DecodeFromWaveBuffers(Core::Memory::Memory& memory, const DecodeFromWaveBuf
     voice_state.fraction = fraction;
 }
 
-} // namespace AudioCore::Renderer
+}

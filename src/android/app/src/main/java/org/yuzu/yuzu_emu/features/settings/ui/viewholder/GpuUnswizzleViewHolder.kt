@@ -25,7 +25,6 @@ class GpuUnswizzleViewHolder(val binding: ListItemSettingBinding, adapter: Setti
         val resMgr = binding.root.context.resources
 
         if (setting.isEnabled()) {
-            // Show a summary of current settings
             val textureSizeEntries = resMgr.getStringArray(setting.textureSizeChoicesId)
             val textureSizeValues = resMgr.getIntArray(setting.textureSizeValuesId)
             val textureSizeIndex = textureSizeValues.indexOf(setting.getTextureSize())

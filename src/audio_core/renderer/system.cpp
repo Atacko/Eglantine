@@ -7,7 +7,10 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <chrono>
+#include <cstring>
+#include <type_traits>
 #include <span>
 
 #include "audio_core/adsp/apps/audio_renderer/audio_renderer.h"
@@ -41,6 +44,7 @@
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_transfer_memory.h"
 #include "core/memory.h"
+#include "common/savestate/archive.h"
 
 namespace AudioCore::Renderer {
 
@@ -140,8 +144,6 @@ Result System::Initialize(const AudioRendererParameterInternal& params,
     process_handle->GetMemory().ZeroBlock(transfer_memory->GetSourceAddress(),
                                           transfer_memory_size);
 
-    // Note: We're not actually using the transfer memory because it's a pain to code for.
-    // Allocate the memory normally instead and hope the game doesn't try to read anything back
     workbuffer = std::make_unique<u8[]>(transfer_memory_size);
     workbuffer_size = transfer_memory_size;
 
@@ -168,7 +170,6 @@ Result System::Initialize(const AudioRendererParameterInternal& params,
         return Service::Audio::ResultInsufficientBuffer;
     }
 
-    // invalidate samples_workbuffer DSP cache
 
     auto voice_infos{allocator.Allocate<VoiceInfo>(params.voices, 0x10)};
     for (auto& voice_info : voice_infos) {
@@ -376,7 +377,6 @@ Result System::Initialize(const AudioRendererParameterInternal& params,
     command_buffer_size = 0;
     reset_command_buffers = true;
 
-    // nn::audio::dsp::FlushDataCache(transferMemory, transferMemorySize);
 
     if (behavior.IsCommandProcessingTimeEstimatorVersion5Supported()) {
         command_processing_time_estimator =
@@ -426,8 +426,6 @@ void System::Finalize() {
             }
         }
 
-        // dsp::ProcessCleanup
-        // close handle
     }
     initialized = false;
 }
@@ -447,11 +445,207 @@ void System::Stop() {
     }
 
     if (execution_mode == ExecutionMode::Auto) {
-        // The system manager thread signals this; it may already be gone during shutdown.
         if (!terminate_event.WaitFor(std::chrono::seconds(1))) {
             LOG_WARNING(Service_Audio, "Timed out waiting for the renderer to terminate");
         }
     }
+}
+
+std::vector<u8> System::CaptureRoutingForSaveState() {
+    std::scoped_lock l{lock};
+    std::vector<MixInfo::InParameter> mixes;
+    for (s32 i = 0; i < mix_context.GetCount(); ++i) {
+        const auto& mix = *mix_context.GetInfo(i);
+        if (!mix.in_use) {
+            continue;
+        }
+        MixInfo::InParameter p{};
+        p.volume = mix.volume;
+        p.sample_rate = mix.sample_rate;
+        p.buffer_count = static_cast<u32>(mix.buffer_count);
+        p.in_use = true;
+        p.is_dirty = true;
+        p.mix_id = mix.mix_id;
+        p.effect_count = static_cast<u32>(mix.effect_count);
+        p.node_id = mix.node_id;
+        p.mix_volumes = mix.mix_volumes;
+        p.dest_mix_id = mix.dst_mix_id;
+        p.dest_splitter_id = mix.dst_splitter_id;
+        mixes.push_back(p);
+    }
+    for (const auto& p : pending_mixes) {
+        const auto it = std::ranges::find_if(
+            mixes, [&](const auto& existing) { return existing.mix_id == p.mix_id; });
+        if (it != mixes.end()) {
+            *it = p;
+        } else {
+            mixes.push_back(p);
+        }
+    }
+    auto ar = Common::SaveState::Archive::ForWrite();
+    ar.Do(mixes);
+    splitter_context.CaptureForSaveState(ar);
+    return ar.TakeBuffer();
+}
+
+bool System::ValidateRoutingForSaveState(std::span<const u8> data, std::string& error) {
+    return ProcessRoutingForSaveState(data, error, false);
+}
+
+bool System::RestoreRoutingForSaveState(std::span<const u8> data, std::string& error) {
+    return ProcessRoutingForSaveState(data, error, true);
+}
+
+bool System::ProcessRoutingForSaveState(std::span<const u8> data, std::string& error,
+                                        bool apply) {
+    std::scoped_lock l{lock};
+    auto ar = Common::SaveState::Archive::ForRead(data);
+    std::vector<MixInfo::InParameter> mixes;
+    ar.Do(mixes);
+    if (!ar.Ok()) {
+        error = "mix data is damaged";
+        return false;
+    }
+    u64 total_buffers = 0;
+    for (const auto& p : mixes) {
+        if (p.mix_id < 0 || p.mix_id >= mix_context.GetCount()) {
+            error = fmt::format("saved mix id {} is out of range ({} mixes)", p.mix_id,
+                                mix_context.GetCount());
+            return false;
+        }
+        if (p.buffer_count > MaxMixBuffers) {
+            error = fmt::format("saved mix {} has {} buffers, more than the maximum", p.mix_id,
+                                p.buffer_count);
+            return false;
+        }
+        if (p.in_use) {
+            total_buffers += p.buffer_count;
+            if (total_buffers > static_cast<u64>(mix_buffer_count)) {
+                error = "saved mixes use more buffers than this renderer has";
+                return false;
+            }
+        }
+        if (p.dest_mix_id != UnusedMixId &&
+            (p.dest_mix_id < 0 || p.dest_mix_id >= mix_context.GetCount())) {
+            error = fmt::format("saved mix {} has destination mix {} out of range", p.mix_id,
+                                p.dest_mix_id);
+            return false;
+        }
+        if (p.dest_splitter_id != UnusedSplitterId &&
+            (p.dest_splitter_id < 0 ||
+             p.dest_splitter_id >= static_cast<s32>(splitter_context.GetInfoCount()))) {
+            error = fmt::format("saved mix {} has destination splitter {} out of range",
+                                p.mix_id, p.dest_splitter_id);
+            return false;
+        }
+    }
+    if (!splitter_context.RestoreForSaveState(ar, mix_context.GetCount(), error, apply)) {
+        return false;
+    }
+    if (apply) {
+        pending_mixes = std::move(mixes);
+    }
+    return true;
+}
+
+void System::ReplaySavedMixes() {
+    for (const auto& p : pending_mixes) {
+        auto* mix = mix_context.GetInfo(p.mix_id);
+        mix->in_use = true;
+        mix->Update(mix_context.GetEdgeMatrix(), p, effect_context, splitter_context, behavior);
+    }
+    LOG_INFO(Service_Audio, "Save state: audio renderer {} mixes replayed", pending_mixes.size());
+}
+
+Result System::SortReplayedMixes() {
+    Result result = ResultSuccess;
+    if (behavior.IsSplitterSupported() && splitter_context.UsingSplitter()) {
+        if (!mix_context.TSortInfo(splitter_context)) {
+            LOG_ERROR(Service_Audio, "Save state: audio renderer mix graph didn't sort");
+            result = Service::Audio::ResultInvalidUpdateInfo;
+        }
+    } else {
+        mix_context.SortInfo();
+    }
+    return result;
+}
+
+void System::CaptureVoicesForSaveState(VoiceSaveState& out) {
+    static_assert(std::is_trivially_copyable_v<VoiceInfo>);
+    static_assert(std::is_trivially_copyable_v<VoiceState>);
+    std::scoped_lock l{lock};
+    const u32 count = voice_context.GetCount();
+    out.pool_base = reinterpret_cast<u64>(memory_pool_workbuffer.data());
+    out.pool_count = memory_pool_count;
+    out.voice_count = count;
+    out.info_size = sizeof(VoiceInfo);
+    out.state_size = sizeof(VoiceState);
+    out.infos.resize(size_t{count} * sizeof(VoiceInfo));
+    out.cpu_states.resize(size_t{count} * sizeof(VoiceState));
+    out.dsp_states.resize(size_t{count} * sizeof(VoiceState));
+    for (u32 i = 0; i < count; ++i) {
+        std::memcpy(out.infos.data() + size_t{i} * sizeof(VoiceInfo), &voice_context.GetInfo(i),
+                    sizeof(VoiceInfo));
+        std::memcpy(out.cpu_states.data() + size_t{i} * sizeof(VoiceState),
+                    &voice_context.GetState(i), sizeof(VoiceState));
+        std::memcpy(out.dsp_states.data() + size_t{i} * sizeof(VoiceState),
+                    &voice_context.GetDspSharedState(i), sizeof(VoiceState));
+    }
+}
+
+bool System::ValidateVoicesForSaveState(const VoiceSaveState& in, std::string& error) {
+    std::scoped_lock l{lock};
+    return CheckVoicesForSaveState(in, error);
+}
+
+bool System::CheckVoicesForSaveState(const VoiceSaveState& in, std::string& error) const {
+    const u32 count = voice_context.GetCount();
+    if (in.voice_count != count || in.pool_count != memory_pool_count ||
+        in.info_size != sizeof(VoiceInfo) || in.state_size != sizeof(VoiceState) ||
+        in.infos.size() != size_t{count} * sizeof(VoiceInfo) ||
+        in.cpu_states.size() != size_t{count} * sizeof(VoiceState) ||
+        in.dsp_states.size() != size_t{count} * sizeof(VoiceState)) {
+        error = fmt::format("voice layout differs (saved {} voices/{} pools, info {} state {} "
+                            "bytes; now {}/{}, {} {})",
+                            in.voice_count, in.pool_count, in.info_size, in.state_size, count,
+                            memory_pool_count, sizeof(VoiceInfo), sizeof(VoiceState));
+        return false;
+    }
+    for (u32 i = 0; i < count; ++i) {
+        VoiceInfo info;
+        std::memcpy(&info, in.infos.data() + size_t{i} * sizeof(VoiceInfo), sizeof(VoiceInfo));
+        if (!info.RelocatePoolsForSaveState(static_cast<uintptr_t>(in.pool_base),
+                                            memory_pool_workbuffer.data(), memory_pool_count)) {
+            error = fmt::format("voice {} refers to a memory pool out of range", i);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool System::RestoreVoicesForSaveState(const VoiceSaveState& in, std::string& error) {
+    std::scoped_lock l{lock};
+    if (!CheckVoicesForSaveState(in, error)) {
+        return false;
+    }
+    const u32 count = voice_context.GetCount();
+    u32 dropped = 0;
+    for (u32 i = 0; i < count; ++i) {
+        auto& info = voice_context.GetInfo(i);
+        std::memcpy(&info, in.infos.data() + size_t{i} * sizeof(VoiceInfo), sizeof(VoiceInfo));
+        if (!info.RelocatePoolsForSaveState(static_cast<uintptr_t>(in.pool_base),
+                                            memory_pool_workbuffer.data(), memory_pool_count)) {
+            ++dropped;
+        }
+        std::memcpy(&voice_context.GetState(i), in.cpu_states.data() + size_t{i} * sizeof(VoiceState),
+                    sizeof(VoiceState));
+        std::memcpy(&voice_context.GetDspSharedState(i),
+                    in.dsp_states.data() + size_t{i} * sizeof(VoiceState), sizeof(VoiceState));
+    }
+    if (dropped != 0) {
+        LOG_WARNING(Service_Audio, "Save state: {} voices referred to pools out of range", dropped);
+    }
+    return true;
 }
 
 Result System::Update(std::span<const u8> input, std::span<u8> performance, std::span<u8> output) {
@@ -461,6 +655,7 @@ Result System::Update(std::span<const u8> input, std::span<u8> performance, std:
     std::memset(output.data(), 0, output.size());
 
     InfoUpdater info_updater(input, output, process_handle, behavior);
+    info_updater.adopt_attached_pools = adopt_attached_pools;
 
     auto result{info_updater.UpdateBehaviorInfo(behavior)};
     if (result.IsError()) {
@@ -473,6 +668,7 @@ Result System::Update(std::span<const u8> input, std::span<u8> performance, std:
         LOG_ERROR(Service_Audio, "Failed to update MemoryPools!");
         return result;
     }
+    adopt_attached_pools = false;
 
     result = info_updater.UpdateVoiceChannelResources(voice_context);
     if (result.IsError()) {
@@ -501,11 +697,28 @@ Result System::Update(std::span<const u8> input, std::span<u8> performance, std:
         }
     }
 
+    const bool replayed_mixes = !pending_mixes.empty();
+    if (replayed_mixes) {
+        ReplaySavedMixes();
+    }
+
     result =
         info_updater.UpdateMixes(mix_context, mix_buffer_count, effect_context, splitter_context);
     if (result.IsError()) {
         LOG_ERROR(Service_Audio, "Failed to update Mixes!");
+        if (replayed_mixes) {
+            static_cast<void>(SortReplayedMixes());
+        }
         return result;
+    }
+
+    if (replayed_mixes) {
+        result = SortReplayedMixes();
+        if (result.IsError()) {
+            LOG_ERROR(Service_Audio, "Failed to sort replayed mixes!");
+            return result;
+        }
+        pending_mixes.clear();
     }
 
     result = info_updater.UpdateSinks(sink_context, memory_pool_workbuffer, memory_pool_count);
@@ -616,7 +829,6 @@ void System::SendCommandToDsp() {
             } else if (behavior.IsAudioRendererProcessingTimeLimit75PercentSupported()) {
                 time_limit_percent = 75.0f;
             } else {
-                // result ignored and 70 is used anyway
                 behavior.IsAudioRendererProcessingTimeLimit70PercentSupported();
                 time_limit_percent = 70.0f;
             }
@@ -696,8 +908,10 @@ u64 System::GenerateCommand(std::span<u8> in_command_buffer,
                                        voice_context,  mix_context,          effect_context,
                                        sink_context,   splitter_context,     perf_manager};
 
-    voice_context.SortInfo();
-    command_generator.GenerateVoiceCommands();
+    if (!adopt_attached_pools) {
+        voice_context.SortInfo();
+        command_generator.GenerateVoiceCommands();
+    }
 
     const auto start_estimated_time{drop_voice_param *
                                     static_cast<f32>(command_buffer.estimated_process_time)};
@@ -714,7 +928,6 @@ u64 System::GenerateCommand(std::span<u8> in_command_buffer,
                        ->IsAudioRendererProcessingTimeLimit75PercentSupported()) {
             time_limit_percent = 75.0f;
         } else {
-            // result is ignored
             render_context.behavior->IsAudioRendererProcessingTimeLimit70PercentSupported();
             time_limit_percent = 70.0f;
         }
@@ -735,7 +948,9 @@ u64 System::GenerateCommand(std::span<u8> in_command_buffer,
     command_list_header->buffer_size = command_buffer.size;
     command_list_header->command_count = command_buffer.count;
 
-    voice_context.UpdateStateByDspShared();
+    if (!adopt_attached_pools) {
+        voice_context.UpdateStateByDspShared();
+    }
 
     if (render_context.behavior->IsEffectInfoVersion2Supported()) {
         effect_context.UpdateStateByDspShared();
@@ -763,7 +978,6 @@ u32 System::DropVoices(CommandBuffer& command_buffer, u32 estimated_process_time
     auto command_list{command_buffer.command_list.data() + sizeof(CommandListHeader)};
     ICommand* cmd{nullptr};
 
-    // Find a first valid voice to drop
     while (i < command_buffer.count) {
         cmd = reinterpret_cast<ICommand*>(command_list);
         if (cmd->type == CommandId::Performance ||
@@ -789,7 +1003,6 @@ u32 System::DropVoices(CommandBuffer& command_buffer, u32 estimated_process_time
         const auto node_id_type{cmd->node_id >> 28};
         const auto node_id_base{(cmd->node_id >> 16) & 0xFFF};
 
-        // If the new estimated process time falls below the limit, we're done dropping.
         if (estimated_process_time <= time_limit) {
             break;
         }
@@ -798,7 +1011,6 @@ u32 System::DropVoices(CommandBuffer& command_buffer, u32 estimated_process_time
             break;
         }
 
-        // Don't drop voices marked with the highest priority.
         auto& voice_info{voice_context.GetInfo(node_id_base)};
         if (voice_info.priority == HighestVoicePriority) {
             break;
@@ -807,10 +1019,6 @@ u32 System::DropVoices(CommandBuffer& command_buffer, u32 estimated_process_time
         voices_dropped++;
         voice_info.voice_dropped = true;
 
-        // First iteration should drop the voice, and then iterate through all of the commands tied
-        // to the voice. We don't need reverb on a voice which we've just removed, for example.
-        // Depops can't be removed otherwise we'll introduce audio popping, and we don't
-        // remove perf commands. Lower the estimated time for each command dropped.
         while (i < command_buffer.count && cmd->node_id == node_id) {
             if (cmd->type == CommandId::DepopPrepare) {
                 cmd->enabled = true;
@@ -828,4 +1036,4 @@ u32 System::DropVoices(CommandBuffer& command_buffer, u32 estimated_process_time
     return voices_dropped;
 }
 
-} // namespace AudioCore::Renderer
+}

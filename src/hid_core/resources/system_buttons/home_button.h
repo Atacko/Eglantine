@@ -13,16 +13,13 @@ public:
     explicit HomeButton(Core::HID::HIDCore& hid_core_);
     ~HomeButton() override;
 
-    // Called when the controller is initialized
     void OnInit() override;
 
-    // When the controller is released
     void OnRelease() override;
 
-    // When the controller is requesting an update for the shared memory
     void OnUpdate(const Core::Timing::CoreTiming& core_timing) override;
 
 private:
     HomeButtonState next_state{};
 };
-} // namespace Service::HID
+}

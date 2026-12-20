@@ -16,7 +16,7 @@ class ConfigureInputAdvanced;
 
 namespace Core::HID {
 class HIDCore;
-} // namespace Core::HID
+}
 
 class ConfigureInputAdvanced : public QWidget {
     Q_OBJECT

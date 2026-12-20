@@ -11,13 +11,16 @@
 
 namespace Dynarmic {
 
-/// Running totals over every JIT instance (read by the frontend's frame spike recorder).
 struct JitStats {
     std::atomic<std::uint64_t> blocks_compiled{};
-    std::atomic<std::uint64_t> compile_ns{}; ///< Translate, optimize and emit (x64 A64 only)
-    std::atomic<std::uint64_t> fastmem_recompiles{}; ///< Blocks invalidated by a fastmem fault
+    std::atomic<std::uint64_t> compile_ns{};
+    std::atomic<std::uint64_t> fastmem_recompiles{};
+    std::atomic<std::uint64_t> code_cache_full{};
+    std::atomic<std::uint64_t> compiled_on_other_core{};
+    std::atomic<std::uint64_t> compiled_again_same_core{};
+    std::atomic<std::uint64_t> compiled_again_same_descriptor{};
 };
 
 inline JitStats g_jit_stats;
 
-} // namespace Dynarmic
+}

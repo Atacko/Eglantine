@@ -11,7 +11,7 @@ void OUT(TranslatorVisitor& v, u64 insn, IR::U32 stream_index) {
     union {
         u64 raw;
         BitField<0, 8, IR::Reg> dest_reg;
-        BitField<8, 8, IR::Reg> output_reg; // Not needed on host
+        BitField<8, 8, IR::Reg> output_reg;
         BitField<39, 1, u64> emit;
         BitField<40, 1, u64> cut;
     } const out{insn};
@@ -24,10 +24,9 @@ void OUT(TranslatorVisitor& v, u64 insn, IR::U32 stream_index) {
     if (out.cut != 0) {
         v.ir.EndPrimitive(stream_index);
     }
-    // Host doesn't need the output register, but we can write to it to avoid undefined reads
     v.X(out.dest_reg, v.ir.Imm32(0));
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::OUT_reg(u64 insn) {
     OUT(*this, insn, GetReg20(insn));
@@ -41,4 +40,4 @@ void TranslatorVisitor::OUT_imm(u64 insn) {
     OUT(*this, insn, GetImm20(insn));
 }
 
-} // namespace Shader::Maxwell
+}

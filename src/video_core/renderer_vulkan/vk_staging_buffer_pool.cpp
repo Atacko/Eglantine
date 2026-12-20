@@ -28,33 +28,19 @@ namespace {
 
 using namespace Common::Literals;
 
-// Maximum potential alignment of a Vulkan buffer
 constexpr VkDeviceSize MAX_ALIGNMENT = 256;
 
-// Stream buffer size in bytes
-// *NIX drivers are more sensitive to increased buffers for streaming.
-// Windows ones however, can intake bigger buffers and generally do not OOM.
-// - GTX 960 on Windows will not OOM with 256mib
-// - GT 1030 on ^NIX will OOM with 256mib
 #if defined(__FreeBSD__)
 constexpr VkDeviceSize MAX_STREAM_BUFFER_SIZE = 128_MiB;
 #else
-// 128 MiB on Windows too: 256 MiB sat mostly unused in device memory on Switch 2 titles.
 constexpr VkDeviceSize MAX_STREAM_BUFFER_SIZE = 128_MiB;
 #endif
 
-// Unused space after the end of the stream buffer. Constant buffers are bound from it and the
-// shaders declare each one at its full 64 KiB, so Metal checks 64 KiB from the binding offset
-// against the end of the buffer ("argument c3[0] ... has space for 26624 bytes, but argument has a
-// length(65536)"). The tail is never handed out, so every binding has the full 64 KiB behind it.
 constexpr VkDeviceSize STREAM_BUFFER_TAIL = 64_KiB;
 
 size_t GetStreamBufferSize(const Device& device) {
     if (!device.HasDebuggingToolAttached()) {
         if (device.IsIntegrated()) {
-            // An integrated GPU's device-local host-visible heap can be no bigger than the stream
-            // buffer (Radeon 780M: 256 MiB, 243 MiB budget), which then sat over that budget.
-            // Leave a quarter of it free.
             VkDeviceSize heap_size = 0;
             ForEachDeviceLocalHostVisibleHeap(
                 device, [&heap_size](size_t, VkMemoryHeap& heap) {
@@ -75,9 +61,6 @@ size_t GetStreamBufferSize(const Device& device) {
         size = (std::max)(size, heap.size);
     });
     if (has_device_local_host_visible_heap) {
-        // If rebar is not supported, cut the max heap size to 40%. This will allow 2 captures to be
-        // loaded at the same time in RenderDoc. If rebar is supported, this shouldn't be an issue
-        // as the heap will be much larger.
         if (size <= MAX_STREAM_BUFFER_SIZE) {
             size = size * 40 / 100;
         }
@@ -86,7 +69,7 @@ size_t GetStreamBufferSize(const Device& device) {
     }
     return (std::min)(Common::AlignUp(size, MAX_ALIGNMENT), MAX_STREAM_BUFFER_SIZE);
 }
-} // Anonymous namespace
+}
 
 StagingBufferPool::StagingBufferPool(const Device& device_, MemoryAllocator& memory_allocator_,
                                      Scheduler& scheduler_)
@@ -139,7 +122,6 @@ StagingBufferRef StagingBufferPool::Request(size_t size, MemoryUsage usage, bool
 void StagingBufferPool::FreeDeferred(StagingBufferRef& ref) {
     auto& level = GetCache(ref.usage)[ref.log2_level];
     auto& entries = level.entries;
-    // Entries are appended with increasing ids and erased in place: sorted by id.
     auto it = std::lower_bound(entries.begin(), entries.end(), ref.index,
                                [](const StagingBuffer& entry, u64 index) {
                                    return entry.index < index;
@@ -159,28 +141,60 @@ void StagingBufferPool::TickFrame() {
     ReleaseCache(MemoryUsage::Download);
 }
 
+void StagingBufferPool::RefreshActiveRegions() {
+    const u64 gpu_tick = scheduler.GetMasterSemaphore().KnownGpuTick();
+    if (gpu_tick == cached_gpu_tick) {
+        return;
+    }
+    cached_gpu_tick = gpu_tick;
+    active_regions = 0;
+    for (size_t i = 0; i < NUM_SYNCS; ++i) {
+        if (sync_ticks[i] > gpu_tick) {
+            active_regions |= 1u << i;
+        }
+    }
+}
+
+void StagingBufferPool::MarkRegions(size_t region_begin, size_t region_end, u64 tick) {
+    const u64 gpu_tick = scheduler.GetMasterSemaphore().KnownGpuTick();
+    if (gpu_tick != cached_gpu_tick) {
+        cached_gpu_tick = gpu_tick;
+        active_regions = 0;
+        for (size_t i = 0; i < NUM_SYNCS; ++i) {
+            if (sync_ticks[i] > gpu_tick) {
+                active_regions |= 1u << i;
+            }
+        }
+    }
+    for (size_t i = region_begin; i < region_end; ++i) {
+        sync_ticks[i] = tick;
+        if (tick > cached_gpu_tick) {
+            active_regions |= 1u << i;
+        } else {
+            active_regions &= ~(1u << i);
+        }
+    }
+}
+
 StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
     EnsureStreamBuffer();
+    RefreshActiveRegions();
     if (AreRegionsActive(Region(free_iterator) + 1,
                          (std::min)(Region(iterator + size) + 1, NUM_SYNCS))) {
-        // Avoid waiting for the previous usages to be free
         return GetStagingBuffer(size, MemoryUsage::Upload);
     }
     const u64 current_tick = scheduler.CurrentTick();
-    std::fill(sync_ticks.begin() + Region(used_iterator), sync_ticks.begin() + Region(iterator),
-              current_tick);
+    MarkRegions(Region(used_iterator), Region(iterator), current_tick);
     used_iterator = iterator;
     free_iterator = (std::max)(free_iterator, iterator + size);
 
     if (iterator + size >= stream_buffer_size) {
-        std::fill(sync_ticks.begin() + Region(used_iterator), sync_ticks.begin() + NUM_SYNCS,
-                  current_tick);
+        MarkRegions(Region(used_iterator), NUM_SYNCS, current_tick);
         used_iterator = 0;
         iterator = 0;
         free_iterator = size;
 
         if (AreRegionsActive(0, Region(size) + 1)) {
-            // Avoid waiting for the previous usages to be free
             return GetStagingBuffer(size, MemoryUsage::Upload);
         }
     }
@@ -197,10 +211,11 @@ StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
     };
 }
 
-bool StagingBufferPool::AreRegionsActive(size_t region_begin, size_t region_end) const {
-    const u64 gpu_tick = scheduler.GetMasterSemaphore().KnownGpuTick();
-    return std::any_of(sync_ticks.begin() + region_begin, sync_ticks.begin() + region_end,
-                       [gpu_tick](u64 sync_tick) { return gpu_tick < sync_tick; });
+bool StagingBufferPool::AreRegionsActive(size_t region_begin, size_t region_end) {
+    RefreshActiveRegions();
+    const u32 before = region_begin == 0 ? 0u : ((1u << region_begin) - 1u);
+    const u32 through = region_end >= 32 ? ~0u : ((1u << region_end) - 1u);
+    return (active_regions & (through & ~before)) != 0;
 };
 
 StagingBufferRef StagingBufferPool::GetStagingBuffer(size_t size, MemoryUsage usage,
@@ -216,7 +231,6 @@ std::optional<StagingBufferRef> StagingBufferPool::TryGetReservedBuffer(size_t s
                                                                         bool deferred) {
     StagingBuffers& cache_level = GetCache(usage)[Common::Log2Ceil(size)];
 
-    // Free: not deferred (free_ticks holds the maximum then) and the GPU passed its tick.
     const u64 gpu_tick = scheduler.GetMasterSemaphore().KnownGpuTick();
     const auto is_free = [gpu_tick](u64 tick) { return tick <= gpu_tick; };
     auto& ticks = cache_level.free_ticks;
@@ -248,7 +262,7 @@ StagingBufferRef StagingBufferPool::CreateStagingBuffer(size_t size, MemoryUsage
         .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                  VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                  VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-                 VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, // mesh emulation dispatch and draw arguments
+                 VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
         .queueFamilyIndexCount = 0,
         .pQueueFamilyIndices = nullptr,
@@ -313,7 +327,6 @@ void StagingBufferPool::ReleaseLevel(StagingBuffersCache& cache, size_t log2) {
     };
     const size_t begin_offset = (std::min)(staging.delete_index, old_size);
     const size_t end_offset = (std::min)(begin_offset + deletions_per_tick, old_size);
-    // Compact entries and free_ticks together.
     size_t out = begin_offset;
     for (size_t i = begin_offset; i < end_offset; ++i) {
         if (is_deletable(entries[i])) {
@@ -339,4 +352,4 @@ void StagingBufferPool::ReleaseLevel(StagingBuffersCache& cache, size_t log2) {
     }
 }
 
-} // namespace Vulkan
+}

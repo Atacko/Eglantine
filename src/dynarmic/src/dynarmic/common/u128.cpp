@@ -18,11 +18,6 @@ u128 Multiply64To128(u64 a, u64 b) {
     const u32 a1 = static_cast<u32>(a >> 32);
     const u32 b1 = static_cast<u32>(b >> 32);
 
-    // result = (c2 << 64) + (c1 << 32) + c0
-    // c2 = a1 * b1
-    // c1 = a1 * b0 + a0 * b1
-    // c0 = a0 * b0
-    // noting that these operations may overflow
 
     const u64 c0 = static_cast<u64>(a0) * b0;
     const u64 c1_0 = static_cast<u64>(a1) * b0;
@@ -106,7 +101,6 @@ u128 StickyLogicalShiftRight(u128 operand, int amount) {
         u128 result;
         result.lower = (operand.lower >> amount) | (operand.upper << (64 - amount));
         result.upper = (operand.upper >> amount);
-        // Sticky bit
         if ((operand.lower << (64 - amount)) != 0) {
             result.lower |= 1;
         }
@@ -116,7 +110,6 @@ u128 StickyLogicalShiftRight(u128 operand, int amount) {
     if (amount == 64) {
         u128 result;
         result.lower = operand.upper;
-        // Sticky bit
         if (operand.lower != 0) {
             result.lower |= 1;
         }
@@ -126,7 +119,6 @@ u128 StickyLogicalShiftRight(u128 operand, int amount) {
     if (amount < 128) {
         u128 result;
         result.lower = operand.upper >> (amount - 64);
-        // Sticky bit
         if (operand.lower != 0) {
             result.lower |= 1;
         }
@@ -142,4 +134,4 @@ u128 StickyLogicalShiftRight(u128 operand, int amount) {
     return {};
 }
 
-}  // namespace Dynarmic
+}

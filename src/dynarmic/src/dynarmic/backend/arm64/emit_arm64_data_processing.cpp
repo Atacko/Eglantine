@@ -55,7 +55,7 @@ void EmitIR<IR::Opcode::Pack2x32To1x64>(oaknut::CodeGenerator& code, EmitContext
     auto Xresult = ctx.reg_alloc.WriteX(inst);
     RegAlloc::Realize(Wlo, Whi, Xresult);
 
-    code.MOV(Xresult->toW(), Wlo);  // TODO: Move eliminiation
+    code.MOV(Xresult->toW(), Wlo);
     code.BFI(Xresult, Whi->toX(), 32, 32);
 }
 
@@ -84,7 +84,7 @@ void EmitIR<IR::Opcode::Pack2x64To1x128>(oaknut::CodeGenerator& code, EmitContex
         auto Qresult = ctx.reg_alloc.WriteQ(inst);
         RegAlloc::Realize(Dlo, Xhi, Qresult);
 
-        code.FMOV(Qresult->toD(), Dlo);  // TODO: Move eliminiation
+        code.FMOV(Qresult->toD(), Dlo);
         code.MOV(oaknut::VRegSelector{Qresult->index()}.D()[1], Xhi);
     } else {
         auto Dlo = ctx.reg_alloc.ReadD(args[0]);
@@ -92,7 +92,7 @@ void EmitIR<IR::Opcode::Pack2x64To1x128>(oaknut::CodeGenerator& code, EmitContex
         auto Qresult = ctx.reg_alloc.WriteQ(inst);
         RegAlloc::Realize(Dlo, Dhi, Qresult);
 
-        code.FMOV(Qresult->toD(), Dlo);  // TODO: Move eliminiation
+        code.FMOV(Qresult->toD(), Dlo);
         code.MOV(oaknut::VRegSelector{Qresult->index()}.D()[1], oaknut::VRegSelector{Dhi->index()}.D()[0]);
     }
 }
@@ -105,7 +105,7 @@ void EmitIR<IR::Opcode::LeastSignificantWord>(oaknut::CodeGenerator& code, EmitC
     auto Xoperand = ctx.reg_alloc.ReadX(args[0]);
     RegAlloc::Realize(Wresult, Xoperand);
 
-    code.MOV(Wresult, Xoperand->toW());  // TODO: Zext elimination
+    code.MOV(Wresult, Xoperand->toW());
 }
 
 template<>
@@ -116,7 +116,7 @@ void EmitIR<IR::Opcode::LeastSignificantHalf>(oaknut::CodeGenerator& code, EmitC
     auto Woperand = ctx.reg_alloc.ReadW(args[0]);
     RegAlloc::Realize(Wresult, Woperand);
 
-    code.UXTH(Wresult, Woperand);  // TODO: Zext elimination
+    code.UXTH(Wresult, Woperand);
 }
 
 template<>
@@ -127,7 +127,7 @@ void EmitIR<IR::Opcode::LeastSignificantByte>(oaknut::CodeGenerator& code, EmitC
     auto Woperand = ctx.reg_alloc.ReadW(args[0]);
     RegAlloc::Realize(Wresult, Woperand);
 
-    code.UXTB(Wresult, Woperand);  // TODO: Zext elimination
+    code.UXTB(Wresult, Woperand);
 }
 
 template<>
@@ -210,7 +210,6 @@ void EmitIR<IR::Opcode::ConditionalSelect32>(oaknut::CodeGenerator& code, EmitCo
     RegAlloc::Realize(Wresult, Wthen, Welse);
     ctx.reg_alloc.SpillFlags();
 
-    // TODO: FSEL for fprs
 
     code.LDR(Wscratch0, Xstate, ctx.conf.state_nzcv_offset);
     code.MSR(oaknut::SystemReg::NZCV, Xscratch0);
@@ -227,7 +226,6 @@ void EmitIR<IR::Opcode::ConditionalSelect64>(oaknut::CodeGenerator& code, EmitCo
     RegAlloc::Realize(Xresult, Xthen, Xelse);
     ctx.reg_alloc.SpillFlags();
 
-    // TODO: FSEL for fprs
 
     code.LDR(Wscratch0, Xstate, ctx.conf.state_nzcv_offset);
     code.MSR(oaknut::SystemReg::NZCV, Xscratch0);
@@ -277,7 +275,6 @@ void EmitIR<IR::Opcode::LogicalShiftLeft32>(oaknut::CodeGenerator& code, EmitCon
             ctx.reg_alloc.DefineAsExisting(carry_inst, carry_arg);
             ctx.reg_alloc.DefineAsExisting(inst, operand_arg);
         } else if (shift_arg.IsImmediate()) {
-            // TODO: Use RMIF
             const u8 shift = shift_arg.GetImmediateU8();
 
             if (shift < 32) {
@@ -318,7 +315,6 @@ void EmitIR<IR::Opcode::LogicalShiftLeft32>(oaknut::CodeGenerator& code, EmitCon
             }
             ctx.reg_alloc.SpillFlags();
 
-            // TODO: Use RMIF
 
             oaknut::Label zero, end;
 
@@ -414,7 +410,6 @@ void EmitIR<IR::Opcode::LogicalShiftRight32>(oaknut::CodeGenerator& code, EmitCo
             ctx.reg_alloc.DefineAsExisting(carry_inst, carry_arg);
             ctx.reg_alloc.DefineAsExisting(inst, operand_arg);
         } else if (shift_arg.IsImmediate()) {
-            // TODO: Use RMIF
             const u8 shift = shift_arg.GetImmediateU8();
 
             if (shift < 32) {
@@ -456,7 +451,6 @@ void EmitIR<IR::Opcode::LogicalShiftRight32>(oaknut::CodeGenerator& code, EmitCo
             }
             ctx.reg_alloc.SpillFlags();
 
-            // TODO: Use RMIF
 
             oaknut::Label zero, end;
 
@@ -549,7 +543,6 @@ void EmitIR<IR::Opcode::ArithmeticShiftRight32>(oaknut::CodeGenerator& code, Emi
             ctx.reg_alloc.DefineAsExisting(carry_inst, carry_arg);
             ctx.reg_alloc.DefineAsExisting(inst, operand_arg);
         } else if (shift_arg.IsImmediate()) {
-            // TODO: Use RMIF
 
             const u8 shift = shift_arg.GetImmediateU8();
 
@@ -584,7 +577,6 @@ void EmitIR<IR::Opcode::ArithmeticShiftRight32>(oaknut::CodeGenerator& code, Emi
             }
             ctx.reg_alloc.SpillFlags();
 
-            // TODO: Use RMIF
 
             oaknut::Label zero, end;
 
@@ -892,7 +884,6 @@ static void EmitAddSub(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* 
     auto Ra = ctx.reg_alloc.ReadReg<bitsize>(args[0]);
 
     if (overflow_inst) {
-        // There is a limited set of circumstances where this is required, so assert for this.
         ASSERT(!sub);
         ASSERT(!nzcv_inst);
         ASSERT(args[2].IsImmediate() && args[2].GetImmediateU1() == false);
@@ -1410,7 +1401,7 @@ void EmitIR<IR::Opcode::ExtractRegister32>(oaknut::CodeGenerator& code, EmitCont
     RegAlloc::Realize(Wresult, Wop1, Wop2);
     const u8 lsb = args[2].GetImmediateU8();
 
-    code.EXTR(Wresult, Wop2, Wop1, lsb);  // NB: flipped
+    code.EXTR(Wresult, Wop2, Wop1, lsb);
 }
 
 template<>
@@ -1424,7 +1415,7 @@ void EmitIR<IR::Opcode::ExtractRegister64>(oaknut::CodeGenerator& code, EmitCont
     RegAlloc::Realize(Xresult, Xop1, Xop2);
     const u8 lsb = args[2].GetImmediateU8();
 
-    code.EXTR(Xresult, Xop2, Xop1, lsb);  // NB: flipped
+    code.EXTR(Xresult, Xop2, Xop1, lsb);
 }
 
 template<>
@@ -1521,4 +1512,4 @@ void EmitIR<IR::Opcode::MinUnsigned64>(oaknut::CodeGenerator& code, EmitContext&
     EmitMaxMin64(code, ctx, inst, LO);
 }
 
-}  // namespace Dynarmic::Backend::Arm64
+}

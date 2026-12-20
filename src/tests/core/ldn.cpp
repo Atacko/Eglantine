@@ -35,7 +35,6 @@ public:
             {
                 std::scoped_lock lock{packet_mutex};
                 if (host_ip) {
-                    // Connect has published its target and released this lock to wait for a reply.
                     return true;
                 }
             }
@@ -45,7 +44,7 @@ public:
     }
 };
 
-} // namespace
+}
 
 TEST_CASE("LDN waits for the selected host's connection reply", "[core][ldn]") {
     using namespace Service::LDN;
@@ -69,7 +68,6 @@ TEST_CASE("LDN waits for the selected host's connection reply", "[core][ldn]") {
     reply.data.resize(sizeof(info));
     std::memcpy(reply.data.data(), &info, sizeof(info));
 
-    // A scan result or unsolicited sync must not connect an idle station.
     station.ReceivePacket(reply);
     REQUIRE(station.GetState() == State::StationOpened);
 
@@ -130,7 +128,6 @@ TEST_CASE("LDN host validates join packets and does not allocate duplicate stati
     REQUIRE(host.GetNetworkInfo(info).IsSuccess());
     REQUIRE(info.ldn.node_count == 2);
 
-    // A third console cannot enter a two-console network.
     request.local_ip[3] = 3;
     host.ReceivePacket(request);
     REQUIRE(host.GetNetworkInfo(info).IsSuccess());

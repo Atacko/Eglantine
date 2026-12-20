@@ -11,7 +11,6 @@
 namespace Service::Mii {
 class StoreData;
 
-// This is nn::mii::detail::CharInfoRaw
 class CharInfo {
 public:
     void SetFromStoreData(const StoreData& store_data_raw);
@@ -137,4 +136,4 @@ struct CharInfoElement {
 };
 static_assert(sizeof(CharInfoElement) == 0x5c, "CharInfoElement has incorrect size.");
 
-}; // namespace Service::Mii
+};

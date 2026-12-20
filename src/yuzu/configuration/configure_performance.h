@@ -34,14 +34,9 @@ namespace Performance {
 
 enum class Platform { Nvidia, Amd, Intel, MacOs };
 
-/// The primary graphics device (the vulkan_device setting), null if unknown.
 [[nodiscard]] const VkDeviceInfo::Record* PrimaryDevice(
     const std::vector<VkDeviceInfo::Record>& records);
 
-/// Which launch arguments (EDEN_NX2_NAME=VALUE) are switched on. The four platform tabs share it,
-/// since the same argument can be recommended on more than one. They are kept in a block of the
-/// user's nx2_switches.txt, which the emulator reads at start; lines outside the block are left
-/// alone.
 class State : public QObject {
     Q_OBJECT
 
@@ -50,8 +45,8 @@ public:
 
     [[nodiscard]] bool IsEnabled(const std::string& line) const;
     void SetEnabled(const std::string& line, bool enabled);
-    /// Writes the block (called from the settings dialog's OK / Apply).
     void Apply() const;
+    [[nodiscard]] std::string Fingerprint() const;
     [[nodiscard]] static std::filesystem::path SwitchFilePath();
 
 signals:
@@ -61,10 +56,8 @@ private:
     std::set<std::string> enabled;
 };
 
-} // namespace Performance
+}
 
-/// One platform's tab: its recommended launch arguments, with what the primary graphics device and
-/// this OS support.
 class ConfigurePerformance : public QWidget {
     Q_OBJECT
 
@@ -76,7 +69,7 @@ public:
 
 private:
     struct Row {
-        std::string line; ///< NAME=VALUE
+        std::string line;
         QCheckBox* box{};
     };
 
@@ -86,11 +79,9 @@ private:
     Performance::Platform platform;
     Performance::State& state;
     std::vector<Row> rows;
-    std::vector<std::string> recommended_lines; ///< Recommended and supported
+    std::vector<std::string> recommended_lines;
 };
 
-/// The GPU tab: one page of launch arguments per GPU vendor, picked from a dropdown that starts on
-/// the vendor of the primary graphics device.
 class ConfigureGpu : public QWidget {
     Q_OBJECT
 
@@ -105,7 +96,6 @@ private:
     QStackedWidget* pages{};
 };
 
-/// The Shaders tab: shader compilation, caches and mesh shaders.
 class ConfigureShaders : public ConfigurationShared::Tab {
     Q_OBJECT
 
@@ -119,11 +109,8 @@ public:
     void ApplyConfiguration() override;
     void SetConfiguration() override;
 
-    /// Settings the global configuration shows here rather than on the graphics tabs.
     static bool IsShaderSetting(u32 id);
 
-    /// The mesh_shader_mode dropdown: notes Auto's choice on an AMD driver, and on a device
-    /// without VK_EXT_mesh_shader shows the compute fallback, disabled, keeping the stored value.
     static void SetUpMeshShaderMode(ConfigurationShared::Widget* widget,
                                     const std::vector<VkDeviceInfo::Record>& records,
                                     std::vector<std::function<void(bool)>>& apply_funcs);
@@ -133,7 +120,6 @@ private:
     std::vector<std::function<void(bool)>> apply_funcs;
 };
 
-/// The RAM tab: settings that trade memory use for smoothness (Category::RendererMemory).
 class ConfigureRam : public ConfigurationShared::Tab {
     Q_OBJECT
 

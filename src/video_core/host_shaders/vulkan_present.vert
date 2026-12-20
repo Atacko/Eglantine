@@ -4,6 +4,7 @@
 #version 460 core
 
 layout (location = 0) out vec2 frag_tex_coord;
+layout (location = 1) flat out vec4 frag_crop;
 
 struct ScreenRectVertex {
     vec2 position;
@@ -15,9 +16,6 @@ layout (push_constant) uniform PushConstants {
     ScreenRectVertex vertices[4];
 };
 
-// Vulkan spec 15.8.1:
-//   Any member of a push constant block that is declared as an
-//   array must only be accessed with dynamically uniform indices.
 ScreenRectVertex GetVertex(int index) {
     if (index < 1) {
         return vertices[0];
@@ -34,4 +32,5 @@ void main() {
     ScreenRectVertex vertex = GetVertex(gl_VertexIndex);
     gl_Position = modelview_matrix * vec4(vertex.position, 0.0, 1.0);
     frag_tex_coord = vertex.tex_coord;
+    frag_crop = vec4(vertices[0].tex_coord, vertices[3].tex_coord);
 }

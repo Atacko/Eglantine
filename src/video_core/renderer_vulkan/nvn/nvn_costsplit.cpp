@@ -28,7 +28,6 @@ namespace {
 constexpr std::array<Mode, 5> DRAW_MODES{Mode::NoInst, Mode::NoRaster, Mode::Vram, Mode::Tri3,
                                          Mode::NoBind};
 constexpr std::array<Mode, 3> COMPUTE_MODES{Mode::NoGroups, Mode::OneGroup, Mode::Vram};
-/// Only by name (never in the default lists): the placement split per kind of data.
 constexpr std::array<Mode, 3> KIND_MODES{Mode::VramUbo, Mode::VramVtx, Mode::VramSsbo};
 constexpr std::array<Mode, 7> EVERY_MODE{Mode::NoInst, Mode::NoRaster, Mode::Vram, Mode::Tri3,
                                          Mode::NoBind, Mode::NoGroups, Mode::OneGroup};
@@ -82,7 +81,7 @@ std::string ScopeText(const std::optional<Slot>& slot) {
                 : std::string{"scope=run"};
 }
 
-} // namespace
+}
 
 const char* ClassName(Class cls) noexcept {
     switch (cls) {
@@ -198,7 +197,6 @@ std::optional<Config> Parse(std::string_view text, std::string& error) {
                 error = fmt::format("mode '{}' does not apply to class '{}'", name, cls);
                 return std::nullopt;
             }
-            // Base slots are always there, between the measured modes.
             if (*mode != Mode::Base &&
                 std::find(config.modes.begin(), config.modes.end(), *mode) == config.modes.end()) {
                 config.modes.push_back(*mode);
@@ -242,7 +240,6 @@ std::optional<Slot> SlotAt(const Config& config, u64 presents) noexcept {
     const u64 since = presents - config.start;
     Slot slot;
     slot.index = since / config.period;
-    // Even slots are base, odd slots the measured modes in turn.
     slot.mode = slot.index % 2 == 0 ? Mode::Base
                                     : config.modes[(slot.index / 2) % config.modes.size()];
     slot.measured = since % config.period >= (std::min)(WARMUP, config.period / 2);
@@ -323,8 +320,6 @@ std::string FormatLine(const Config& config, Mode mode, const Stats& s,
     const u64 f = s.frames;
     const u64 work = s.draws + s.dispatches;
     const double us_per = work != 0 ? s.class_ns / static_cast<double>(work) / 1e3 : 0.0;
-    // Compute names its unit dispatches; classes that hold draws name it per draw (prog and all:
-    // per draw or dispatch).
     const char* per_key = config.cls == Class::Compute ? "us_per_dispatch" : "us_per_draw";
     return fmt::format("[nvn] costsplit class={} mode={} {} frames={} busy_ms={:.3f} "
                        "class_ms={:.3f} passes={:.1f} draws={:.1f} dispatches={:.1f} {}={:.3f} "
@@ -413,7 +408,6 @@ void Recorder::ReportFinished(u64 slot) {
         ReportSlot(entry);
     }
     if (!done.empty()) {
-        // The totals so far: a run that is killed (no clean exit) still has them.
         ReportTotals();
     }
 }
@@ -434,8 +428,6 @@ void Recorder::ReportSlot(const SlotStats& entry) {
 }
 
 void Recorder::ReportRun() {
-    // The frame being recorded when the replay stopped never reached a present: dropped. The
-    // slots still open are logged with the totals after them.
     ReportFinished(~u64{0});
 }
 
@@ -447,7 +439,6 @@ void Recorder::ReportTotals() {
         totals = run;
         ring_kind = ring;
     }
-    // Base first, then the measured modes in schedule order.
     std::vector<Mode> order{Mode::Base};
     order.insert(order.end(), config.modes.begin(), config.modes.end());
     for (const Mode mode : order) {
@@ -468,23 +459,18 @@ void Recorder::Emit(const std::string& line) {
     LOG_INFO(Render_Vulkan, "{}", line);
 }
 
-} // namespace Vulkan::Nvn::CostSplit
+}
 
-// ---------------------------------------------------------------------------------------------
-// The draw path's hooks (DrawContext; replay thread)
-// ---------------------------------------------------------------------------------------------
 
 namespace Vulkan::Nvn {
 
 namespace {
 
-/// Vram: the ring and the largest range copied into it. Ranges are not fenced: the ring is big
-/// enough for several frames of a class's ranges, older copies are overwritten after it wraps.
 constexpr u64 RING_SIZE = u64{1} << 30;
 constexpr u64 RING_COPY_MAX = u64{4} << 20;
 constexpr u64 RING_ALIGNMENT = 256;
 
-} // namespace
+}
 
 DrawContext* DrawContext::CostSplitBeginDraw() {
     cs_mode = CostSplit::Mode::Count;
@@ -626,4 +612,4 @@ void DrawContext::CostSplitClamped() {
     }
 }
 
-} // namespace Vulkan::Nvn
+}

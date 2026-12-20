@@ -18,4 +18,4 @@ namespace Service::BtDrv {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::BtDrv
+}

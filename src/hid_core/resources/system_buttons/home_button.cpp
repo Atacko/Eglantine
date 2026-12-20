@@ -44,4 +44,4 @@ void HomeButton::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
     shared_memory.home_lifo.WriteNextEntry(next_state);
 }
 
-} // namespace Service::HID
+}

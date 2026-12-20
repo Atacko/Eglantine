@@ -37,8 +37,6 @@ IR::U128 SHA1HashUpdate(IREmitter& ir, Vec Vm, Vec Vn, Vec Vd, SHA1HashUpdateFun
         y = ir.Add(ir.Add(ir.Add(y, ir.RotateRight(low_x, ir.Imm8(27))), t), w_segment);
         x = ir.VectorSetElement(32, x, 1, ir.RotateRight(after_low_x, ir.Imm8(2)));
 
-        // Move each 32-bit element to the left once
-        // e.g. [3, 2, 1, 0], becomes [2, 1, 0, 3]
         const IR::U128 shuffled_x = ir.VectorRotateWholeVectorRight(x, 96);
         x = ir.VectorSetElement(32, shuffled_x, 0, y);
         y = high_x;
@@ -46,7 +44,7 @@ IR::U128 SHA1HashUpdate(IREmitter& ir, Vec Vm, Vec Vn, Vec Vd, SHA1HashUpdateFun
 
     return x;
 }
-}  // Anonymous namespace
+}
 
 bool TranslatorVisitor::SHA1C(Vec Vm, Vec Vn, Vec Vd) {
     const IR::U128 result = SHA1HashUpdate(ir, Vm, Vn, Vd, SHAchoose);
@@ -90,7 +88,6 @@ bool TranslatorVisitor::SHA1SU1(Vec Vn, Vec Vd) {
     const IR::U128 d = ir.GetQ(Vd);
     const IR::U128 n = ir.GetQ(Vn);
 
-    // Shuffle down the whole vector and zero out the top 32 bits
     const IR::U128 shuffled_n = ir.VectorSetElement(32, ir.VectorRotateWholeVectorRight(n, 32), 3, ir.Imm32(0));
     const IR::U128 t = ir.VectorEor(d, shuffled_n);
     const IR::U128 rotated_t = ir.VectorRotateLeft(32, t, 1);
@@ -146,4 +143,4 @@ bool TranslatorVisitor::SHA256H2(Vec Vm, Vec Vn, Vec Vd) {
     return true;
 }
 
-}  // namespace Dynarmic::A64
+}

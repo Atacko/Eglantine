@@ -91,12 +91,11 @@ void EmitX64::EmitPackedAddU16(EmitContext& ctx, IR::Inst* inst) {
             const Xbyak::Xmm tmp_a = ctx.reg_alloc.ScratchXmm(code);
             const Xbyak::Xmm tmp_b = ctx.reg_alloc.ScratchXmm(code);
 
-            // !(b <= a+b) == b > a+b
             code.movdqa(tmp_a, xmm_a);
             code.movdqa(tmp_b, xmm_b);
             code.paddw(tmp_a, code.Const(xword, 0x80008000));
             code.paddw(tmp_b, code.Const(xword, 0x80008000));
-            code.pcmpgtw(tmp_b, tmp_a);  // *Signed* comparison!
+            code.pcmpgtw(tmp_b, tmp_a);
 
             ctx.reg_alloc.DefineValue(code, ge_inst, tmp_b);
         }
@@ -195,7 +194,7 @@ void EmitX64::EmitPackedSubU16(EmitContext& ctx, IR::Inst* inst) {
         const Xbyak::Xmm xmm_ge = ctx.reg_alloc.ScratchXmm(code);
 
         code.movdqa(xmm_ge, xmm_a);
-        code.pmaxuw(xmm_ge, xmm_b);  // Requires SSE 4.1
+        code.pmaxuw(xmm_ge, xmm_b);
         code.pcmpeqw(xmm_ge, xmm_a);
 
         code.psubw(xmm_a, xmm_b);
@@ -210,12 +209,11 @@ void EmitX64::EmitPackedSubU16(EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Xmm xmm_ge = ctx.reg_alloc.ScratchXmm(code);
     const Xbyak::Xmm ones = ctx.reg_alloc.ScratchXmm(code);
 
-    // (a >= b) == !(b > a)
     code.pcmpeqb(ones, ones);
     code.paddw(xmm_a, code.Const(xword, 0x80008000));
     code.paddw(xmm_b, code.Const(xword, 0x80008000));
     code.movdqa(xmm_ge, xmm_b);
-    code.pcmpgtw(xmm_ge, xmm_a);  // *Signed* comparison!
+    code.pcmpgtw(xmm_ge, xmm_a);
     code.pxor(xmm_ge, ones);
 
     code.psubw(xmm_a, xmm_b);
@@ -256,10 +254,6 @@ void EmitX64::EmitPackedHalvingAddU8(EmitContext& ctx, IR::Inst* inst) {
         const Xbyak::Xmm xmm_b = ctx.reg_alloc.UseScratchXmm(code, args[1]);
         const Xbyak::Xmm ones = ctx.reg_alloc.ScratchXmm(code);
 
-        // Since,
-        //   pavg(a, b) == (a + b + 1) >> 1
-        // Therefore,
-        //   ~pavg(~a, ~b) == (a + b) >> 1
 
         code.pcmpeqb(ones, ones);
         code.pxor(xmm_a, ones);
@@ -275,10 +269,6 @@ void EmitX64::EmitPackedHalvingAddU8(EmitContext& ctx, IR::Inst* inst) {
         const Xbyak::Reg32 and_a_b = reg_a;
         const Xbyak::Reg32 result = reg_a;
 
-        // This relies on the equality x+y == ((x&y) << 1) + (x^y).
-        // Note that x^y always contains the LSB of the result.
-        // Since we want to calculate (x+y)/2, we can instead calculate (x&y) + ((x^y)>>1).
-        // We mask by 0x7F to remove the LSB so that it doesn't leak into the field below.
 
         code.mov(xor_a_b, reg_a);
         code.and_(and_a_b, reg_b);
@@ -313,10 +303,6 @@ void EmitX64::EmitPackedHalvingAddU16(EmitContext& ctx, IR::Inst* inst) {
         const Xbyak::Reg32 and_a_b = reg_a;
         const Xbyak::Reg32 result = reg_a;
 
-        // This relies on the equality x+y == ((x&y) << 1) + (x^y).
-        // Note that x^y always contains the LSB of the result.
-        // Since we want to calculate (x+y)/2, we can instead calculate (x&y) + ((x^y)>>1).
-        // We mask by 0x7FFF to remove the LSB so that it doesn't leak into the field below.
 
         code.mov(xor_a_b, reg_a);
         code.and_(and_a_b, reg_b);
@@ -339,11 +325,6 @@ void EmitX64::EmitPackedHalvingAddS8(EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Reg32 result = reg_a;
     const Xbyak::Reg32 carry = ctx.reg_alloc.ScratchGpr(code).cvt32();
 
-    // This relies on the equality x+y == ((x&y) << 1) + (x^y).
-    // Note that x^y always contains the LSB of the result.
-    // Since we want to calculate (x+y)/2, we can instead calculate (x&y) + ((x^y)>>1).
-    // We mask by 0x7F to remove the LSB so that it doesn't leak into the field below.
-    // carry propagates the sign bit from (x^y)>>1 upwards by one.
 
     code.mov(xor_a_b, reg_a);
     code.and_(and_a_b, reg_b);
@@ -365,10 +346,6 @@ void EmitX64::EmitPackedHalvingAddS16(EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Xmm xmm_b = ctx.reg_alloc.UseXmm(code, args[1]);
     const Xbyak::Xmm tmp = ctx.reg_alloc.ScratchXmm(code);
 
-    // This relies on the equality x+y == ((x&y) << 1) + (x^y).
-    // Note that x^y always contains the LSB of the result.
-    // Since we want to calculate (x+y)/2, we can instead calculate (x&y) + ((x^y)>>>1).
-    // The arithmetic shift right makes this signed.
 
     code.movdqa(tmp, xmm_a);
     code.pand(xmm_a, xmm_b);
@@ -385,27 +362,16 @@ void EmitX64::EmitPackedHalvingSubU8(EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Reg32 minuend = ctx.reg_alloc.UseScratchGpr(code, args[0]).cvt32();
     const Xbyak::Reg32 subtrahend = ctx.reg_alloc.UseScratchGpr(code, args[1]).cvt32();
 
-    // This relies on the equality x-y == (x^y) - (((x^y)&y) << 1).
-    // Note that x^y always contains the LSB of the result.
-    // Since we want to calculate (x+y)/2, we can instead calculate ((x^y)>>1) - ((x^y)&y).
 
     code.xor_(minuend, subtrahend);
     code.and_(subtrahend, minuend);
     code.shr(minuend, 1);
 
-    // At this point,
-    // minuend := (a^b) >> 1
-    // subtrahend := (a^b) & b
 
-    // We must now perform a partitioned subtraction.
-    // We can do this because minuend contains 7 bit fields.
-    // We use the extra bit in minuend as a bit to borrow from; we set this bit.
-    // We invert this bit at the end as this tells us if that bit was borrowed from.
     code.or_(minuend, 0x80808080);
     code.sub(minuend, subtrahend);
     code.xor_(minuend, 0x80808080);
 
-    // minuend now contains the desired result.
     ctx.reg_alloc.DefineValue(code, inst, minuend);
 }
 
@@ -417,9 +383,6 @@ void EmitX64::EmitPackedHalvingSubS8(EmitContext& ctx, IR::Inst* inst) {
 
     const Xbyak::Reg32 carry = ctx.reg_alloc.ScratchGpr(code).cvt32();
 
-    // This relies on the equality x-y == (x^y) - (((x^y)&y) << 1).
-    // Note that x^y always contains the LSB of the result.
-    // Since we want to calculate (x-y)/2, we can instead calculate ((x^y)>>1) - ((x^y)&y).
 
     code.xor_(minuend, subtrahend);
     code.and_(subtrahend, minuend);
@@ -427,16 +390,7 @@ void EmitX64::EmitPackedHalvingSubS8(EmitContext& ctx, IR::Inst* inst) {
     code.and_(carry, 0x80808080);
     code.shr(minuend, 1);
 
-    // At this point,
-    // minuend := (a^b) >> 1
-    // subtrahend := (a^b) & b
-    // carry := (a^b) & 0x80808080
 
-    // We must now perform a partitioned subtraction.
-    // We can do this because minuend contains 7 bit fields.
-    // We use the extra bit in minuend as a bit to borrow from; we set this bit.
-    // We invert this bit at the end as this tells us if that bit was borrowed from.
-    // We then sign extend the result into this bit.
     code.or_(minuend, 0x80808080);
     code.sub(minuend, subtrahend);
     code.xor_(minuend, 0x80808080);
@@ -451,17 +405,11 @@ void EmitX64::EmitPackedHalvingSubU16(EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Xmm minuend = ctx.reg_alloc.UseScratchXmm(code, args[0]);
     const Xbyak::Xmm subtrahend = ctx.reg_alloc.UseScratchXmm(code, args[1]);
 
-    // This relies on the equality x-y == (x^y) - (((x^y)&y) << 1).
-    // Note that x^y always contains the LSB of the result.
-    // Since we want to calculate (x-y)/2, we can instead calculate ((x^y)>>1) - ((x^y)&y).
 
     code.pxor(minuend, subtrahend);
     code.pand(subtrahend, minuend);
     code.psrlw(minuend, 1);
 
-    // At this point,
-    // minuend := (a^b) >> 1
-    // subtrahend := (a^b) & b
 
     code.psubw(minuend, subtrahend);
 
@@ -474,17 +422,11 @@ void EmitX64::EmitPackedHalvingSubS16(EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Xmm minuend = ctx.reg_alloc.UseScratchXmm(code, args[0]);
     const Xbyak::Xmm subtrahend = ctx.reg_alloc.UseScratchXmm(code, args[1]);
 
-    // This relies on the equality x-y == (x^y) - (((x^y)&y) << 1).
-    // Note that x^y always contains the LSB of the result.
-    // Since we want to calculate (x-y)/2, we can instead calculate ((x^y)>>>1) - ((x^y)&y).
 
     code.pxor(minuend, subtrahend);
     code.pand(subtrahend, minuend);
     code.psraw(minuend, 1);
 
-    // At this point,
-    // minuend := (a^b) >>> 1
-    // subtrahend := (a^b) & b
 
     code.psubw(minuend, subtrahend);
 
@@ -526,7 +468,6 @@ static void EmitPackedSubAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst
     }
 
     if (ge_inst) {
-        // The reg_b registers are no longer required.
         const Xbyak::Reg32 ge_sum = reg_b_hi;
         const Xbyak::Reg32 ge_diff = reg_b_lo;
 
@@ -556,8 +497,6 @@ static void EmitPackedSubAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst
         code.shl(reg_a_lo, 16);
     }
 
-    // reg_a_lo now contains the low word and reg_a_hi now contains the high word.
-    // Merge them.
     code.shld(reg_a_hi, reg_a_lo, 16);
 
     ctx.reg_alloc.DefineValue(code, inst, reg_a_hi);
@@ -645,7 +584,6 @@ void EmitX64::EmitPackedAbsDiffSumU8(EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Xmm xmm_b = ctx.reg_alloc.UseScratchXmm(code, args[1]);
     const Xbyak::Xmm tmp = ctx.reg_alloc.ScratchXmm(code);
 
-    // TODO: Optimize with zero-extension detection
     code.movaps(tmp, code.Const(xword, 0x0000'0000'ffff'ffff));
     code.pand(xmm_a, tmp);
     code.pand(xmm_b, tmp);
@@ -693,4 +631,4 @@ void EmitX64::EmitPackedSelect(EmitContext& ctx, IR::Inst* inst) {
     }
 }
 
-}  // namespace Dynarmic::Backend::X64
+}

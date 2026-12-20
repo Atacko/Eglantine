@@ -1,17 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Shader logging mode (video_core/shader_log.h): the runtime inputs of a draw or dispatch at the
-// first use of its pipeline. Described from the same state BuildDescriptors binds from:
-//   * the constant buffer ranges the shader reads: bound address, the bound size, the bytes the
-//     shader may read (`Shader::Info::constant_buffer_used_sizes`, at most 64 KiB; the bound size
-//     when the pipeline came from the disk cache and the used size is unknown) with the inline
-//     updates of the submission applied, exactly what the draw sees;
-//   * the texture / sampler handle words of every texture and image binding, the ids in them and
-//     the descriptors behind the ids. The HLE replay has no guest TIC/TSC (the NVN library's
-//     pool entries are not guest memory here): what the game registered is the NVN texture and
-//     sampler description (`desc`), logged raw.
-//   * the push constants and the storage buffer ranges the pipeline binds.
 
 #include <algorithm>
 #include <cmath>
@@ -31,7 +20,6 @@ namespace {
 constexpr u64 MAX_CBUF_BYTES = 65536;
 constexpr u64 CHUNK = 4096;
 
-/// A JSON number (null for inf/nan: JSON has neither).
 std::string F(float value) {
     return std::isfinite(value) ? fmt::format("{}", value) : std::string{"null"};
 }
@@ -138,7 +126,7 @@ std::string SamplerDescJson(const VC::SamplerDesc& d) {
         F(d.max_anisotropy), F(d.border[0]), F(d.border[1]), F(d.border[2]), F(d.border[3]));
 }
 
-} // namespace
+}
 
 std::string DrawContext::DescribeInputs(const PipelineBase* logged_pipeline, bool compute) const {
     VC::GuestMemory* const memory = impl.guest.load(std::memory_order_acquire);
@@ -155,8 +143,6 @@ std::string DrawContext::DescribeInputs(const PipelineBase* logged_pipeline, boo
         list += item;
     };
 
-    // One constant buffer range: the bytes the draw sees (guest memory with the inline updates of
-    // this submission on top).
     const auto add_cbuf = [&](u32 stage, u32 slot, std::string_view via, bool used_known,
                               u32 used) {
         const BufferBinding& binding = stages[stage].uniform[slot];
@@ -180,7 +166,6 @@ std::string DrawContext::DescribeInputs(const PipelineBase* logged_pipeline, boo
         }
         std::vector<u8> bytes(want);
         std::vector<u8> readable((want + CHUNK - 1) / CHUNK, 0);
-        // EDEN_NX2_NVN_UBO_SNAPSHOT: the submit-time bytes BuildDescriptors binds.
         const bool from_snapshot = ReadSnapshotBytes(binding.address, bytes.data(), want);
         if (from_snapshot || memory->Read(binding.address, bytes.data(), want)) {
             std::fill(readable.begin(), readable.end(), u8{1});
@@ -192,8 +177,6 @@ std::string DrawContext::DescribeInputs(const PipelineBase* logged_pipeline, boo
                     memory->Read(binding.address + begin, bytes.data() + begin, length) ? 1 : 0;
             }
         }
-        // Byte spans the inline updates wrote: they complete an unreadable chunk only where they
-        // cover all of it.
         std::vector<std::pair<u64, u64>> covered;
         if (host != nullptr && !from_snapshot) {
             impl.ApplyPendingInlineWrites(binding.address, bytes.data(), want,
@@ -246,7 +229,7 @@ std::string DrawContext::DescribeInputs(const PipelineBase* logged_pipeline, boo
         const u32 texture_word =
             (binding != nullptr && logged_pipeline != nullptr
                  ? ReadBindingHandleWord(logged_pipeline->descriptors, *binding, texture_ref,
-                                         word_kind)
+                                         word_kind, index)
                  : ReadHandleWord(stage, texture_ref, word_kind))
                 .value_or(0);
         const bool has_sampler = sampler_ref.source != VC::HandleSource::None;
@@ -298,7 +281,7 @@ std::string DrawContext::DescribeInputs(const PipelineBase* logged_pipeline, boo
             switch (binding.kind) {
             case VC::DescriptorKind::UniformBuffer:
                 if (binding.role != VC::DescriptorRole::UniformBuffer) {
-                    break; // driver bank / handle table / program constants are ours
+                    break;
                 }
                 for (u32 i = 0; i < binding.count; ++i) {
                     const u32 slot = binding.slot + i;
@@ -330,7 +313,6 @@ std::string DrawContext::DescribeInputs(const PipelineBase* logged_pipeline, boo
                     case VC::StorageSource::ComputeUniformEntry:
                         if (slot < stages[STAGE_COMPUTE].uniform.size()) {
                             resolved = stages[STAGE_COMPUTE].uniform[slot];
-                            // The shader reads these bytes as constants through the entry.
                             add_cbuf(STAGE_COMPUTE, slot, "compute_uniform_entry", false, 0);
                         }
                         break;
@@ -372,8 +354,6 @@ std::string DrawContext::DescribeInputs(const PipelineBase* logged_pipeline, boo
             }
         }
     } else if (compute) {
-        // A program replaced by a stand-in: no descriptor layout. Everything bound to the compute
-        // stage.
         const StageBindings& bound = stages[STAGE_COMPUTE];
         for (u32 slot = 0; slot < bound.uniform.size(); ++slot) {
             if (bound.uniform[slot].address != 0) {
@@ -412,4 +392,4 @@ std::string DrawContext::DescribeInputs(const PipelineBase* logged_pipeline, boo
                        cbufs, textures, storage, Hex(push.data(), push.size()));
 }
 
-} // namespace Vulkan::Nvn
+}

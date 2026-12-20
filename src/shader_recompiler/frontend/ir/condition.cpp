@@ -25,4 +25,4 @@ std::string NameOf(Condition condition) {
     return ret;
 }
 
-} // namespace Shader::IR
+}

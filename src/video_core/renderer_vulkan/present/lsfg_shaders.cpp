@@ -40,4 +40,4 @@ VkShaderModule LsfgShaders::Get(u32 shader_id) const {
     return hit == modules.end() ? VK_NULL_HANDLE : *hit->second;
 }
 
-} // namespace Vulkan
+}

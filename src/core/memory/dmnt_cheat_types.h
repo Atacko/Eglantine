@@ -34,4 +34,4 @@ struct CheatEntry {
     CheatDefinition definition{};
 };
 
-} // namespace Core::Memory
+}

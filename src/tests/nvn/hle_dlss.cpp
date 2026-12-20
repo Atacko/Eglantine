@@ -16,11 +16,6 @@
 #include "video_core/nvn/guest_layouts.h"
 #include "video_core/nvn/record.h"
 
-// NVNdlssNetworkBuilder / NVNdlssNetwork / NVNdlssParameters HLE and the EvaluateDlss record, as
-// the games' own nnSdk does them (OoT 0400486024DEC000 sdk+0x6599d0..+0x65b010, Star Fox the
-// same): the three in-place layouts, SetDefaults, the SDK's GetStorageSize formula (reference
-// values taken from both SDKs' own code), the network lifecycle, and the rules EvaluateDlss applies
-// before it calls the backend.
 using namespace NvnHleTest;
 
 namespace {
@@ -28,20 +23,18 @@ namespace {
 namespace VC = VideoCommon::Nvn;
 
 constexpr u64 BUILDER = Rig::Obj(1);
-constexpr u64 NETWORK = Rig::SCRATCH + 0x1000;  // the game gives the network 0x800 bytes
-constexpr u64 NETWORK2 = Rig::SCRATCH + 0x4000; // a second network
+constexpr u64 NETWORK = Rig::SCRATCH + 0x1000;
+constexpr u64 NETWORK2 = Rig::SCRATCH + 0x4000;
 constexpr u64 NETWORK_BYTES = 0x800;
-constexpr u64 OUT = Rig::SCRATCH + 0x100;      // seven result slots, 8 bytes apart
-constexpr u64 TEX_BUILDER = Rig::SCRATCH + 0x3000; // the tests' own texture builder
+constexpr u64 OUT = Rig::SCRATCH + 0x100;
+constexpr u64 TEX_BUILDER = Rig::SCRATCH + 0x3000;
 constexpr u64 DEVICE = 0xDE'0000;
 constexpr u64 POOL = 0x7001'0000;
 constexpr u64 IDS = Rig::SCRATCH + 0x400;
 constexpr u64 IDS_OUT = Rig::SCRATCH + 0x600;
-/// The network's working memory: the SDK's sizes are tens of MiB.
 constexpr u64 DLSS_STORAGE = 0x2000'0000;
 constexpr u64 DLSS_STORAGE_SIZE = 0x400'0000;
 
-// Builder offsets (OoT sdk+0x65ab90..).
 constexpr u64 OffDevice = 0x00;
 constexpr u64 OffPool = 0x08;
 constexpr u64 OffStorage = 0x10;
@@ -57,7 +50,6 @@ constexpr u64 OffReserved = 0xb8;
 constexpr u64 BuilderEnd = 0xc0;
 constexpr u64 IdBytes = 0x80;
 
-// Network offsets (OoT sdk+0x659b40).
 constexpr u64 NOffDevice = 0x08;
 constexpr u64 NOffPool = 0x10;
 constexpr u64 NOffIds = 0x18;
@@ -73,8 +65,8 @@ constexpr u64 NOffPreset = 0x218;
 constexpr u64 NOffOptimal = 0x21c;
 constexpr u64 NOffOutput = 0x224;
 constexpr u64 NOffSubrects = 0x22c;
-constexpr u64 NOffMax = 0x230;
-constexpr u64 NOffMin = 0x238;
+constexpr u64 NOffMin = 0x230;
+constexpr u64 NOffMax = 0x238;
 constexpr u64 NOffCurrent = 0x240;
 constexpr u64 NOffInitial = 0x248;
 constexpr u64 NOffFlags = 0x250;
@@ -87,14 +79,12 @@ constexpr u32 ULTRA_PERFORMANCE = 3;
 constexpr u32 ULTRA_QUALITY = 4;
 constexpr u32 DLAA = 5;
 
-// Builder flags; Star Fox sets 0x4a (HDR colour, low-res MVs, inverted depth, auto exposure).
 constexpr u32 FLAGS_STAR_FOX = 0x4a;
 constexpr u32 FLAGS_HDR_MANUAL_EXPOSURE = 0x0a;
 
 constexpr u64 FormatRG16F = 0x11;
 constexpr u64 FormatRGBA16F = 0x29;
 
-/// A rig with the network's working memory mapped.
 struct DlssRig : Rig {
     DlssRig() {
         memory.Map(DLSS_STORAGE, DLSS_STORAGE_SIZE);
@@ -113,14 +103,12 @@ void Describe(Rig& rig, s32 width, s32 height, u32 method) {
 
 struct Optimal {
     u64 result;
-    s32 optimal_w, optimal_h, max_w, max_h, min_w, min_h;
+    s32 optimal_w, optimal_h, min_w, min_h, max_w, max_h;
     float seventh;
 };
 
 constexpr s32 UNTOUCHED = -12345;
 
-/// GetOptimalSettings with all six outputs, and a seventh pointer in x7 that must not be written
-/// (the SDK forwards six).
 Optimal GetOptimal(Rig& rig) {
     for (u64 i = 0; i < 6; ++i) {
         rig.memory.Put<s32>(OUT + 8 * i, UNTOUCHED);
@@ -132,10 +120,10 @@ Optimal GetOptimal(Rig& rig) {
                          Rig::I(OUT + 24), Rig::I(OUT + 32), Rig::I(OUT + 40), Rig::I(OUT + 48)});
     o.optimal_w = rig.memory.Get<s32>(OUT);
     o.optimal_h = rig.memory.Get<s32>(OUT + 8);
-    o.max_w = rig.memory.Get<s32>(OUT + 16);
-    o.max_h = rig.memory.Get<s32>(OUT + 24);
-    o.min_w = rig.memory.Get<s32>(OUT + 32);
-    o.min_h = rig.memory.Get<s32>(OUT + 40);
+    o.min_w = rig.memory.Get<s32>(OUT + 16);
+    o.min_h = rig.memory.Get<s32>(OUT + 24);
+    o.max_w = rig.memory.Get<s32>(OUT + 32);
+    o.max_h = rig.memory.Get<s32>(OUT + 40);
     o.seventh = rig.memory.Get<float>(OUT + 48);
     return o;
 }
@@ -148,8 +136,6 @@ u64 PageUp(u64 bytes) {
     return (bytes + 0xfff) & ~u64{0xfff};
 }
 
-/// nvnTextureBuilderGetStorageSize of a default 2D texture builder of width x height and `format`
-/// (that function's answers are pinned by its own tests), rounded up to pages.
 u64 TexturePages(Rig& rig, s32 width, s32 height, u64 format) {
     rig.Call("nvnTextureBuilderSetDefaults", {Rig::I(TEX_BUILDER)});
     rig.Call("nvnTextureBuilderSetDevice", {Rig::I(TEX_BUILDER), Rig::I(DEVICE)});
@@ -169,8 +155,6 @@ IdArray IdPattern(u8 seed) {
     return ids;
 }
 
-/// The builder the game makes before Initialize: 1280x720 MaxQuality, 4 entries, texture IDs,
-/// storage of exactly the size the builder asks for.
 void BuildComplete(Rig& rig, u32 flags = FLAGS_STAR_FOX) {
     Defaults(rig);
     Describe(rig, 1280, 720, MAX_QUALITY);
@@ -200,9 +184,8 @@ void FillNetwork(Rig& rig, u64 network, u8 value) {
     rig.memory.Put(network, bytes);
 }
 
-} // namespace
+}
 
-// ---- NVNdlssNetworkBuilder ---------------------------------------------------------------------------
 
 TEST_CASE("nvn hle dlss: builder setters write the SDK's in-place layout", "[nvn][dlss]") {
     Rig rig;
@@ -218,7 +201,6 @@ TEST_CASE("nvn hle dlss: builder setters write the SDK's in-place layout", "[nvn
     rig.Call("nvnDlssNetworkBuilderSetMaxEvaluationEntries", {Rig::I(BUILDER), Rig::I(6)});
     rig.Call("nvnDlssNetworkBuilderSetStorage",
              {Rig::I(BUILDER), Rig::I(Rig::STORAGE), Rig::I(0x2'0000'1000ull)});
-    // (builder, pool, ids): no count argument; the 128 bytes are copied.
     rig.Call("nvnDlssNetworkBuilderSetTextureIDs", {Rig::I(BUILDER), Rig::I(POOL), Rig::I(IDS)});
 
     CHECK(rig.memory.Get<u64>(BUILDER + OffDevice) == DEVICE);
@@ -233,7 +215,6 @@ TEST_CASE("nvn hle dlss: builder setters write the SDK's in-place layout", "[nvn
     CHECK(rig.memory.Get<s32>(BUILDER + OffEntries) == 6);
     CHECK(rig.memory.Get<IdArray>(BUILDER + OffIds) == IdPattern(0x40));
     CHECK(rig.memory.Get<u64>(BUILDER + OffReserved) == 0);
-    // A copy, not a pointer: the game may reuse its array.
     rig.memory.Put(IDS, IdPattern(0x90));
     CHECK(rig.memory.Get<IdArray>(BUILDER + OffIds) == IdPattern(0x40));
     CHECK(rig.memory.Get<u64>(BUILDER + BuilderEnd) == 0x1122334455667788ull);
@@ -263,7 +244,6 @@ TEST_CASE("nvn hle dlss: builder getters read the layout", "[nvn][dlss]") {
     CHECK(rig.Call("nvnDlssNetworkBuilderGetPreset", {Rig::I(BUILDER)}) == 8);
     CHECK(rig.Call("nvnDlssNetworkBuilderGetMaxEvaluationEntries", {Rig::I(BUILDER)}) == 12);
 
-    // (builder, void* out): the 128 bytes are copied out, nothing past them.
     std::array<u8, IdBytes + 8> out;
     out.fill(0xEE);
     rig.memory.Put(IDS_OUT, out);
@@ -271,7 +251,6 @@ TEST_CASE("nvn hle dlss: builder getters read the layout", "[nvn][dlss]") {
     CHECK(rig.memory.Get<IdArray>(IDS_OUT) == IdPattern(0x21));
     CHECK(rig.memory.Get<u64>(IDS_OUT + IdBytes) == 0xEEEE'EEEE'EEEE'EEEEull);
 
-    // (builder, int* w, int* h): both stored.
     rig.memory.Put<s32>(OUT, UNTOUCHED);
     rig.memory.Put<s32>(OUT + 8, UNTOUCHED);
     rig.Call("nvnDlssNetworkBuilderGetOutputResolution",
@@ -310,8 +289,6 @@ TEST_CASE("nvn hle dlss: optimal settings per method write six outputs, never a 
         u32 method;
         s32 optimal_w, optimal_h;
     };
-    // 3840x2160 output: 1/2, 0.58 (2227.2 and 1252.8 round), 2/3, 1/3, 0.77 (2956.8 and 1663.2
-    // round) and the full output for DLAA (the host's numbers: the SDK asks the system library).
     constexpr std::array<Row, 6> rows{{
         {MAX_PERF, 1920, 1080},
         {BALANCED, 2227, 1253},
@@ -331,7 +308,6 @@ TEST_CASE("nvn hle dlss: optimal settings per method write six outputs, never a 
         CHECK(o.max_h == 2160);
         CHECK(o.min_w == std::min(1280, row.optimal_w));
         CHECK(o.min_h == std::min(720, row.optimal_h));
-        // x7 is not an output of the SDK's function: whatever it points at stays.
         CHECK(o.seventh == 1.0f);
     }
 }
@@ -340,7 +316,7 @@ TEST_CASE("nvn hle dlss: optimal settings round half up and stay within 1..outpu
     Rig rig;
     Defaults(rig);
 
-    Describe(rig, 3, 5, MAX_PERF); // 1.5 and 2.5 round up
+    Describe(rig, 3, 5, MAX_PERF);
     Optimal o = GetOptimal(rig);
     CHECK(o.result == 1);
     CHECK(o.optimal_w == 2);
@@ -350,13 +326,13 @@ TEST_CASE("nvn hle dlss: optimal settings round half up and stay within 1..outpu
     CHECK(o.min_w == 1);
     CHECK(o.min_h == 2);
 
-    Describe(rig, 10, 10, ULTRA_PERFORMANCE); // 3.33 -> 3; the floor ceil(10/3) = 4 is capped to 3
+    Describe(rig, 10, 10, ULTRA_PERFORMANCE);
     o = GetOptimal(rig);
     CHECK(o.optimal_w == 3);
     CHECK(o.min_w == 3);
     CHECK(o.max_w == 10);
 
-    Describe(rig, 1, 1, ULTRA_PERFORMANCE); // never below one pixel
+    Describe(rig, 1, 1, ULTRA_PERFORMANCE);
     o = GetOptimal(rig);
     CHECK(o.result == 1);
     CHECK(o.optimal_w == 1);
@@ -364,11 +340,10 @@ TEST_CASE("nvn hle dlss: optimal settings round half up and stay within 1..outpu
     CHECK(o.min_w == 1);
     CHECK(o.min_h == 1);
 
-    // Large sizes use 64-bit intermediate products.
     Describe(rig, 0x7FFF'FFFF, 0x7FFF'FFFF, BALANCED);
     o = GetOptimal(rig);
     CHECK(o.result == 1);
-    CHECK(o.optimal_w == 1245540515); // 2147483647 * 29 / 50 = 1245540515.26
+    CHECK(o.optimal_w == 1245540515);
     CHECK(o.max_w == 0x7FFF'FFFF);
 }
 
@@ -397,10 +372,10 @@ TEST_CASE("nvn hle dlss: optimal settings skip NULL outputs", "[nvn][dlss]") {
                     Rig::I(OUT + 32), Rig::I(OUT + 40)}) == 1);
     CHECK(rig.memory.Get<s32>(OUT) == UNTOUCHED);
     CHECK(rig.memory.Get<s32>(OUT + 8) == UNTOUCHED);
-    CHECK(rig.memory.Get<s32>(OUT + 16) == 1920);
-    CHECK(rig.memory.Get<s32>(OUT + 24) == 1080);
-    CHECK(rig.memory.Get<s32>(OUT + 32) == 640);
-    CHECK(rig.memory.Get<s32>(OUT + 40) == 360);
+    CHECK(rig.memory.Get<s32>(OUT + 16) == 640);
+    CHECK(rig.memory.Get<s32>(OUT + 24) == 360);
+    CHECK(rig.memory.Get<s32>(OUT + 32) == 1920);
+    CHECK(rig.memory.Get<s32>(OUT + 40) == 1080);
 
     CHECK(rig.Call("nvnDlssNetworkBuilderGetOptimalSettings",
                    {Rig::I(BUILDER), Rig::I(0), Rig::I(0), Rig::I(0), Rig::I(0), Rig::I(0),
@@ -441,9 +416,6 @@ TEST_CASE("nvn hle dlss: optimal settings refuse an unknown method or a bad outp
 
 TEST_CASE("nvn hle dlss: storage size is the SDK's (reference values from its own code)",
           "[nvn][dlss]") {
-    // (entries, method, preset, W, H, flags, device flags) -> the SDK's answer with both working
-    // texture sizes forced to 0. Presets 8/9 ask for no texture: exact. Otherwise the RG16F
-    // texture counts twice and the RGBA16F one once.
     struct Row {
         s32 entries;
         u32 method;
@@ -486,7 +458,6 @@ TEST_CASE("nvn hle dlss: storage size is the SDK's (reference values from its ow
             expected += 2 * rg16f + rgba16f;
         }
         CHECK(StorageSize(rig) == expected);
-        // The texture builder runs on the guest stack, never in the game's builder.
         CHECK(rig.memory.Get<u32>(BUILDER + OffPreset) == row.preset);
         CHECK(rig.memory.Get<u64>(BUILDER + OffDevice) == DEVICE);
     }
@@ -518,17 +489,14 @@ TEST_CASE("nvn hle dlss: storage size follows entries, flag bit 29 and the devic
     Describe(rig, 1920, 1080, MAX_QUALITY);
     const u64 one = StorageSize(rig);
     CHECK(one % 0x1000 == 0);
-    // 64 KiB per evaluation entry.
     rig.Call("nvnDlssNetworkBuilderSetMaxEvaluationEntries", {Rig::I(BUILDER), Rig::I(5)});
     CHECK(StorageSize(rig) == one + 4 * 0x10000);
     rig.Call("nvnDlssNetworkBuilderSetMaxEvaluationEntries", {Rig::I(BUILDER), Rig::I(1)});
-    // Bit 28 and the bits that reach the backend do not change the size; bit 29 enlarges it.
     rig.Call("nvnDlssNetworkBuilderSetFlags", {Rig::I(BUILDER), Rig::I(0x1000'007F)});
     CHECK(StorageSize(rig) == one);
     rig.Call("nvnDlssNetworkBuilderSetFlags", {Rig::I(BUILDER), Rig::I(0x2000'0000)});
     CHECK(StorageSize(rig) > one);
     rig.Call("nvnDlssNetworkBuilderSetFlags", {Rig::I(BUILDER), Rig::I(0)});
-    // Only both device flag bits 10 and 11 select the larger set.
     rig.runtime.device.flags = 0x400;
     CHECK(StorageSize(rig) == one);
     rig.runtime.device.flags = 0x800;
@@ -537,14 +505,12 @@ TEST_CASE("nvn hle dlss: storage size follows entries, flag bit 29 and the devic
     CHECK(StorageSize(rig) > one);
 }
 
-// ---- NVNdlssNetwork ---------------------------------------------------------------------------------
 
 TEST_CASE("nvn hle dlss: initialize clears the network and fills the SDK's fields", "[nvn][dlss]") {
     DlssRig rig;
     BuildComplete(rig, 0x1000'004a);
     const u64 size = StorageSize(rig);
     FillNetwork(rig, NETWORK, 0xCC);
-    // The game's storage is cleared, and nothing past it.
     rig.memory.Put<u64>(DLSS_STORAGE, 0xABCD'ABCD'ABCD'ABCDull);
     rig.memory.Put<u64>(DLSS_STORAGE + size / 2, 0xABCD'ABCD'ABCD'ABCDull);
     rig.memory.Put<u64>(DLSS_STORAGE + size - 8, 0xABCD'ABCD'ABCD'ABCDull);
@@ -566,11 +532,9 @@ TEST_CASE("nvn hle dlss: initialize clears the network and fills the SDK's field
     CHECK(rig.memory.Get<u64>(NETWORK + NOffStorageSize) == size);
     CHECK(rig.memory.Get<s32>(NETWORK + NOffEntries) == 4);
     CHECK(rig.memory.Get<u32>(NETWORK + NOffMethod) == MAX_QUALITY);
-    // NGX create flags: bits 0x4e as given, IsHDR = !(bit 0); bit 28 is not an NGX flag here.
     CHECK(rig.memory.Get<u32>(NETWORK + NOffNgxFlags) == 0x4b);
     CHECK(rig.memory.Get<u32>(NETWORK + NOffQuality) == MAX_QUALITY);
     CHECK(rig.memory.Get<u32>(NETWORK + NOffPreset) == 5);
-    // Render sizes in GetOptimalSettings' order: optimal, max, min (1280x720 MaxQuality).
     CHECK(rig.memory.Get<s32>(NETWORK + NOffOptimal) == 853);
     CHECK(rig.memory.Get<s32>(NETWORK + NOffOptimal + 4) == 480);
     CHECK(rig.memory.Get<s32>(NETWORK + NOffOutput) == 1280);
@@ -585,7 +549,6 @@ TEST_CASE("nvn hle dlss: initialize clears the network and fills the SDK's field
     CHECK(rig.memory.Get<s32>(NETWORK + NOffInitial) == 1280);
     CHECK(rig.memory.Get<s32>(NETWORK + NOffInitial + 4) == 720);
     CHECK(rig.memory.Get<u32>(NETWORK + NOffFlags) == 0x1000'004au);
-    // Fields Initialize does not set are cleared; the rest of the game's 0x800 bytes is its own.
     for (const u64 offset : {u64{0x98}, u64{0xa8}, u64{0xb0}, u64{0xb8}, u64{0xd8}, u64{0x1f8},
                              u64{0x204}, u64{0x254}}) {
         INFO(offset);
@@ -602,7 +565,6 @@ TEST_CASE("nvn hle dlss: initialize forwards the flags to NGX as the SDK does", 
         u32 ngx;
         u32 subrects;
     };
-    // Bit 0 set = LDR (NGX IsHDR clear); 0x10, 0x20, 0x80 and bit 29 never reach NGX.
     constexpr std::array<Row, 6> rows{{
         {0x0, 0x1, 0},
         {0x1, 0x0, 0},
@@ -629,7 +591,6 @@ TEST_CASE("nvn hle dlss: every initialize gets a new nonzero network handle", "[
     handles.push_back(Handle(rig, NETWORK));
     REQUIRE(Initialize(rig, NETWORK2) == 1);
     handles.push_back(Handle(rig, NETWORK2));
-    // Re-initializing the same network, also after Finalize, is a new feature.
     REQUIRE(Initialize(rig, NETWORK) == 1);
     handles.push_back(Handle(rig, NETWORK));
     rig.Call("nvnDlssNetworkFinalize", {Rig::I(NETWORK)});
@@ -670,7 +631,6 @@ TEST_CASE("nvn hle dlss: a refused initialize leaves the network zeroed", "[nvn]
         INFO(what);
         FillNetwork(rig, NETWORK, 0xCC);
         CHECK(Initialize(rig) == 0);
-        // The SDK clears the network before it looks at the builder.
         for (u64 offset = 0; offset < NetworkEnd; offset += 8) {
             INFO(offset);
             CHECK(rig.memory.Get<u64>(NETWORK + offset) == 0);
@@ -714,7 +674,6 @@ TEST_CASE("nvn hle dlss: a refused initialize leaves the network zeroed", "[nvn]
     rig.Call("nvnDlssNetworkBuilderSetMethod", {Rig::I(BUILDER), Rig::I(6)});
     refused("unknown method");
 
-    // The storage must cover what the entries need: raise the count after the storage was set.
     BuildComplete(rig);
     rig.Call("nvnDlssNetworkBuilderSetMaxEvaluationEntries", {Rig::I(BUILDER), Rig::I(64)});
     refused("storage sized for fewer entries");
@@ -740,7 +699,6 @@ TEST_CASE("nvn hle dlss: finalize clears only the network handle", "[nvn][dlss]"
         INFO("byte " << i);
         CHECK(after[i] == before[i]);
     }
-    // A finalized network can be built again.
     CHECK(Initialize(rig) == 1);
     CHECK(Handle(rig) != 0);
 }
@@ -760,7 +718,6 @@ TEST_CASE("nvn hle dlss: resize stays within the size the network was initialize
     };
     using Size = std::array<s32, 2>;
 
-    // A network that was never initialized cannot be resized.
     CHECK(resize(640, 360) == 0);
     CHECK(pair(NOffCurrent) == Size{0, 0});
 
@@ -769,26 +726,21 @@ TEST_CASE("nvn hle dlss: resize stays within the size the network was initialize
     CHECK(resize(960, 540) == 1);
     CHECK(pair(NOffCurrent) == Size{960, 540});
     CHECK(pair(NOffOutput) == Size{960, 540});
-    // The render sizes follow for the network's method (MaxQuality).
     CHECK(pair(NOffOptimal) == Size{640, 360});
     CHECK(pair(NOffMax) == Size{960, 540});
     CHECK(pair(NOffMin) == Size{320, 180});
-    // The bound and everything else stay.
     CHECK(pair(NOffInitial) == Size{1280, 720});
     CHECK(Handle(rig) == handle);
     CHECK(rig.memory.Get<u64>(NETWORK + NOffDevice) == DEVICE);
     CHECK(rig.memory.Get<u32>(NETWORK + NOffMethod) == MAX_QUALITY);
 
-    // Larger than the Initialize size in either direction: refused, the size stays.
     CHECK(resize(1281, 720) == 0);
     CHECK(resize(1280, 721) == 0);
     CHECK(pair(NOffCurrent) == Size{960, 540});
-    // Back up to the Initialize size is fine.
     CHECK(resize(1280, 720) == 1);
     CHECK(pair(NOffCurrent) == Size{1280, 720});
     CHECK(pair(NOffOptimal) == Size{853, 480});
 
-    // (host) Not positive: refused.
     CHECK(resize(0, 360) == 0);
     CHECK(resize(640, -4) == 0);
     CHECK(pair(NOffCurrent) == Size{1280, 720});
@@ -800,8 +752,6 @@ TEST_CASE("nvn hle dlss: resize stays within the size the network was initialize
 
 TEST_CASE("nvn hle dlss: the sequence the game runs", "[nvn][dlss]") {
     DlssRig rig;
-    // SetDefaults, resolution, method, preset, optimal settings, device, texture IDs, flags,
-    // entries, storage size, storage, initialize.
     Defaults(rig);
     rig.Call("nvnDlssNetworkBuilderSetOutputResolution", {Rig::I(BUILDER), Rig::I(1280), Rig::I(720)});
     rig.Call("nvnDlssNetworkBuilderSetMethod", {Rig::I(BUILDER), Rig::I(MAX_PERF)});
@@ -826,7 +776,6 @@ TEST_CASE("nvn hle dlss: the sequence the game runs", "[nvn][dlss]") {
     CHECK(rig.memory.Get<s32>(NETWORK + NOffOptimal) == 640);
 }
 
-// ---- NVNdlssParameters and nvnCommandBufferEvaluateDlss ----------------------------------------------
 
 namespace {
 
@@ -840,11 +789,10 @@ constexpr u64 TEX_MOTION = Rig::Obj(42);
 constexpr u64 TEX_DEPTH = Rig::Obj(43);
 constexpr u64 TEX_BIAS = Rig::Obj(44);
 constexpr u64 TEX_EXPOSURE = Rig::Obj(45);
-constexpr u64 NOT_A_TEXTURE = Rig::Obj(60); // zeroed: no NVNtexture tag
+constexpr u64 NOT_A_TEXTURE = Rig::Obj(60);
 constexpr u64 VIEW = Rig::Obj(50);
 constexpr u64 HANDLE_ARRAY = Rig::SCRATCH + 0x7000;
 
-// NVNdlssParameters offsets (OoT sdk+0x65ad60..).
 constexpr u64 POffInput = 0x00;
 constexpr u64 POffOutput = 0x10;
 constexpr u64 POffMotion = 0x20;
@@ -868,7 +816,6 @@ constexpr u64 POffOverlayShowNans = 0xb8;
 constexpr u64 POffOverlayJitterDebug = 0xbc;
 constexpr u64 PEnd = 0xc0;
 
-// Textures of the evaluation: 64x32, the input 48x24.
 constexpr u32 TEX_W = 64;
 constexpr u32 TEX_H = 32;
 constexpr u32 INPUT_W = 48;
@@ -912,7 +859,6 @@ const VC::EvaluateDlssPayload* Evaluation(const std::vector<u64>& list, size_t n
     VC::RecordReader reader{list.data(), list.size()};
     while (const VC::RecordHeader* header = reader.Next()) {
         if (VC::RecordOp(header) == VC::Op::EvaluateDlss && nth-- == 0) {
-            // A record too short for the payload is not an evaluation.
             if (VC::RecordPayloadSize(header) < sizeof(VC::EvaluateDlssPayload)) {
                 return nullptr;
             }
@@ -922,7 +868,6 @@ const VC::EvaluateDlssPayload* Evaluation(const std::vector<u64>& list, size_t n
     return nullptr;
 }
 
-/// A rig with a pool, a queue, a command buffer and the six textures of an evaluation.
 struct Fx : DlssRig {
     Fx() {
         REQUIRE(recorder.MemoryPoolInitialize(MEM_POOL, STORAGE, STORAGE_SIZE, 0));
@@ -940,7 +885,6 @@ struct Fx : DlssRig {
         return memory.Get<VC::GuestTag>(object).serial;
     }
 
-    /// Records `commands` into the command buffer and returns the submitted list.
     std::vector<u64> Run(const std::function<void()>& commands) {
         Call("nvnCommandBufferAddCommandMemory", {I(CMD), I(MEM_POOL), I(0), I(0x2000)});
         Call("nvnCommandBufferBeginRecording", {I(CMD)});
@@ -954,7 +898,6 @@ struct Fx : DlssRig {
         return sink.submissions.back().lists[0];
     }
 
-    /// One evaluation recorded alone; REQUIREs it was recorded.
     VC::EvaluateDlssPayload EvaluateOne() {
         const auto list = Run([&] { Evaluate(); });
         REQUIRE(Ops(list) == std::vector<VC::Op>{VC::Op::EvaluateDlss});
@@ -965,13 +908,11 @@ struct Fx : DlssRig {
         Call("nvnCommandBufferEvaluateDlss", {I(CMD), I(network), I(params)});
     }
 
-    /// The game's network: 1280x720 MaxQuality, preset 5, `flags`, initialized.
     void InitializeNetwork(u32 flags = FLAGS_STAR_FOX, u64 network = NETWORK) {
         BuildComplete(*this, flags);
         REQUIRE(Initialize(*this, network) == 1);
     }
 
-    /// What the game's wrapper does through the NVN functions (48x24 of the input).
     void SetParametersThroughNvn() {
         Call("nvnDlssParametersSetDefaults", {I(PARAMS)});
         Call("nvnDlssParametersSetDepth", {I(PARAMS), I(TEX_DEPTH), I(0)});
@@ -991,7 +932,6 @@ struct Fx : DlssRig {
         Call("nvnDlssParametersSetEvaluationIndex", {I(PARAMS), I(1)});
     }
 
-    /// The same parameters through direct stores (after the same SetDefaults).
     void SetParametersDirectly() {
         Call("nvnDlssParametersSetDefaults", {I(PARAMS)});
         const auto texture = [&](u64 offset, u64 object) {
@@ -1017,7 +957,6 @@ struct Fx : DlssRig {
         memory.Put<s32>(PARAMS + POffIndex, 1);
     }
 
-    /// Calls the setter `name`, which must change bytes of [begin, end) of the parameters only.
     void ChangesOnly(const char* name, std::initializer_list<Arg> args, u64 begin, u64 end) {
         INFO(name);
         FillParams(*this, 0x5A);
@@ -1038,7 +977,7 @@ struct Fx : DlssRig {
     }
 };
 
-} // namespace
+}
 
 TEST_CASE("nvn hle dlss parameters: SetDefaults sets the SDK's 0xc0 bytes", "[nvn][dlss]") {
     Rig rig;
@@ -1053,7 +992,6 @@ TEST_CASE("nvn hle dlss parameters: SetDefaults sets the SDK's 0xc0 bytes", "[nv
             CHECK(bytes[i] == 0);
         }
     }
-    // Every overlay switch is -1.
     for (u64 i = POffOverlayDebugLayer; i < PEnd; ++i) {
         INFO("byte " << i);
         CHECK(bytes[i] == 0xFF);
@@ -1071,7 +1009,6 @@ TEST_CASE("nvn hle dlss parameters: SetDefaults sets the SDK's 0xc0 bytes", "[nv
 
 TEST_CASE("nvn hle dlss parameters: every setter writes its own field", "[nvn][dlss]") {
     Fx f;
-    // Texture setters: (parameters, texture, view); the view is kept as given.
     f.ChangesOnly("nvnDlssParametersSetInputColor",
                   {Rig::I(PARAMS), Rig::I(TEX_INPUT), Rig::I(VIEW)}, POffInput, POffInput + 16);
     CHECK(f.memory.Get<u64>(PARAMS + POffInput) == TEX_INPUT);
@@ -1098,12 +1035,10 @@ TEST_CASE("nvn hle dlss parameters: every setter writes its own field", "[nvn][d
     CHECK(f.memory.Get<u64>(PARAMS + POffExposure) == TEX_EXPOSURE);
     CHECK(f.memory.Get<u64>(PARAMS + POffExposure + 8) == VIEW);
 
-    // Integer pairs.
     f.ChangesOnly("nvnDlssParametersSetInputSubrectangleSize",
                   {Rig::I(PARAMS), Rig::I(1280), Rig::I(720)}, POffSize, POffSize + 8);
     CHECK(f.memory.Get<s32>(PARAMS + POffSize) == 1280);
     CHECK(f.memory.Get<s32>(PARAMS + POffSize + 4) == 720);
-    // A negative int arrives with garbage in the register's upper half.
     f.ChangesOnly("nvnDlssParametersSetInputColorSubrectangleBase",
                   {Rig::I(PARAMS), Rig::I(0xDEADBEEF'FFFFFFF0), Rig::I(7)}, POffInputBase,
                   POffInputBase + 8);
@@ -1122,7 +1057,6 @@ TEST_CASE("nvn hle dlss parameters: every setter writes its own field", "[nvn][d
                   {Rig::I(PARAMS), Rig::I(7), Rig::I(8)}, POffOutputBase, POffOutputBase + 8);
     CHECK(f.memory.Get<s32>(PARAMS + POffOutputBase) == 7);
 
-    // Floats arrive in v0, v1.
     f.ChangesOnly("nvnDlssParametersSetJitterOffset",
                   {Rig::I(PARAMS), Rig::F(0.25f), Rig::F(-0.125f)}, POffJitter, POffJitter + 8);
     CHECK(f.memory.Get<float>(PARAMS + POffJitter) == 0.25f);
@@ -1138,12 +1072,10 @@ TEST_CASE("nvn hle dlss parameters: every setter writes its own field", "[nvn][d
                   POffIndex + 4);
     CHECK(f.memory.Get<s32>(PARAMS + POffIndex) == 3);
 
-    // The reset is one byte: its neighbours stay.
     f.ChangesOnly("nvnDlssParametersSetHistoryReset", {Rig::I(PARAMS), Rig::I(1)}, POffReset,
                   POffReset + 1);
     CHECK(f.memory.Get<u8>(PARAMS + POffReset) == 1);
 
-    // Each overlay switch is its own u32, the whole 32-bit argument.
     f.ChangesOnly("nvnDlssParametersSetOverlayDebugLayer",
                   {Rig::I(PARAMS), Rig::I(0xDEAD'BEEF'0000'0001ull)}, POffOverlayDebugLayer,
                   POffOverlayDebugLayer + 4);
@@ -1221,7 +1153,6 @@ TEST_CASE("nvn hle dlss parameters: getters return what was stored, also by dire
     CHECK(f.Call("nvnDlssParametersGetEvaluationIndex", {Rig::I(PARAMS)}) == 1);
     CHECK(f.CallF("nvnDlssParametersGetPreExposure", {Rig::I(PARAMS)}) == 3.5f);
 
-    // Either output pointer may be NULL.
     pair("nvnDlssParametersGetInputSubrectangleSize", 0, OUT + 8);
     CHECK(f.memory.Get<s32>(OUT) == UNTOUCHED);
     CHECK(f.memory.Get<s32>(OUT + 8) == static_cast<s32>(INPUT_H));
@@ -1234,7 +1165,6 @@ TEST_CASE("nvn hle dlss parameters: getters return what was stored, also by dire
 TEST_CASE("nvn hle dlss evaluate: records the evaluation the game's parameters describe",
           "[nvn][dlss]") {
     Fx f;
-    // HDR colour, manual exposure and output sub-rectangles: everything the game set counts.
     f.InitializeNetwork(FLAGS_HDR_MANUAL_EXPOSURE | VC::DLSS_FLAG_OUTPUT_SUBRECTS);
     f.SetParametersThroughNvn();
     f.Call("nvnDlssParametersSetPreExposure", {Rig::I(PARAMS), Rig::F(2.0f)});
@@ -1254,14 +1184,12 @@ TEST_CASE("nvn hle dlss evaluate: records the evaluation the game's parameters d
     CHECK(e.bias.texture.serial == f.Serial(TEX_BIAS));
     CHECK(e.exposure.texture.serial == f.Serial(TEX_EXPOSURE));
     CHECK(e.input.texture.serial != e.output.texture.serial);
-    // The game gave no view: the whole texture, level 0, layer 0.
     CHECK(e.input.texture.level == 0);
     CHECK(e.input.texture.layer == 0);
     CHECK(e.input.view.set_levels == 0);
 
     CHECK(e.input_width == static_cast<s32>(INPUT_W));
     CHECK(e.input_height == static_cast<s32>(INPUT_H));
-    // The output size is the network's current one, not a parameter.
     CHECK(e.output_width == 1280);
     CHECK(e.output_height == 720);
     CHECK(e.input_base.x == 16);
@@ -1286,7 +1214,6 @@ TEST_CASE("nvn hle dlss evaluate: records the evaluation the game's parameters d
     CHECK(e.network == Handle(f));
     CHECK(e.network != 0);
 
-    // The record is a snapshot: the game reuses both objects for the next evaluation.
     const auto two = f.Run([&] {
         f.Evaluate();
         f.Call("nvnDlssParametersSetInputSubrectangleSize", {Rig::I(PARAMS), Rig::I(32), Rig::I(16)});
@@ -1318,12 +1245,11 @@ TEST_CASE("nvn hle dlss evaluate: exposure and pre-exposure only for HDR without
         u32 flags;
         bool exposure;
     };
-    // (flags & 0x41) == 0: HDR colour (bit 0 clear) and no automatic exposure (bit 6 clear).
     constexpr std::array<Row, 5> rows{{
         {0x0a, true},
         {0x00, true},
-        {FLAGS_STAR_FOX, false}, // auto exposure
-        {0x01, false},           // LDR colour
+        {FLAGS_STAR_FOX, false},
+        {0x01, false},
         {0x41, false},
     }};
     for (const Row& row : rows) {
@@ -1355,7 +1281,6 @@ TEST_CASE("nvn hle dlss evaluate: the output origin counts only with flag bit 28
     VC::EvaluateDlssPayload e = f.EvaluateOne();
     CHECK(e.output_base.x == 0);
     CHECK(e.output_base.y == 0);
-    // The input side's origins are not gated.
     CHECK(e.input_base.x == 4);
     CHECK(e.input_base.y == 2);
 
@@ -1374,7 +1299,6 @@ TEST_CASE("nvn hle dlss evaluate: an input size of 0x0 is the input texture's si
     CHECK(e.input_width == static_cast<s32>(TEX_W));
     CHECK(e.input_height == static_cast<s32>(TEX_H));
 
-    // SetDefaults leaves 0x0 too.
     f.Call("nvnDlssParametersSetDefaults", {Rig::I(PARAMS)});
     f.Call("nvnDlssParametersSetInputColor", {Rig::I(PARAMS), Rig::I(TEX_INPUT), Rig::I(0)});
     f.Call("nvnDlssParametersSetOutputColor", {Rig::I(PARAMS), Rig::I(TEX_OUTPUT), Rig::I(0)});
@@ -1382,7 +1306,6 @@ TEST_CASE("nvn hle dlss evaluate: an input size of 0x0 is the input texture's si
     CHECK(e.input_width == static_cast<s32>(TEX_W));
     CHECK(e.input_height == static_cast<s32>(TEX_H));
 
-    // One zero, or a negative size, is the game's: recorded as given (the replay judges it).
     f.SetParametersThroughNvn();
     f.Call("nvnDlssParametersSetInputSubrectangleSize", {Rig::I(PARAMS), Rig::I(0), Rig::I(24)});
     e = f.EvaluateOne();
@@ -1409,7 +1332,6 @@ TEST_CASE("nvn hle dlss evaluate: each network is recorded with its own id", "[n
     CHECK(Evaluation(list, 1)->network == Handle(f, NETWORK2));
     CHECK(Evaluation(list, 0)->network != Evaluation(list, 1)->network);
 
-    // Re-initializing is a new network for the backend.
     const u64 old = Handle(f, NETWORK);
     f.InitializeNetwork(FLAGS_STAR_FOX, NETWORK);
     const VC::EvaluateDlssPayload e = f.EvaluateOne();
@@ -1457,8 +1379,6 @@ TEST_CASE("nvn hle dlss evaluate: the images that only help DLSS may be missing"
     Fx f;
     f.InitializeNetwork(FLAGS_HDR_MANUAL_EXPOSURE);
     f.SetParametersThroughNvn();
-    // No bias mask and no exposure texture; a depth that is not a texture is logged by the lookup
-    // and left out.
     f.Call("nvnDlssParametersSetBiasCurrentColorMask", {Rig::I(PARAMS), Rig::I(0), Rig::I(0)});
     f.Call("nvnDlssParametersSetDepth", {Rig::I(PARAMS), Rig::I(NOT_A_TEXTURE), Rig::I(0)});
     const u64 mismatches = f.recorder.Stats().tag_mismatch;
@@ -1504,7 +1424,6 @@ TEST_CASE("nvn hle dlss evaluate: only a missing feature or a missing input/outp
     f.Call("nvnDlssParametersSetOutputColor", {Rig::I(PARAMS), Rig::I(0), Rig::I(0)});
     nothing("no output texture");
 
-    // Parameters or a network at an address the guest does not map, or NULL.
     f.SetParametersThroughNvn();
     {
         const auto list = f.Run([&] {
@@ -1516,7 +1435,6 @@ TEST_CASE("nvn hle dlss evaluate: only a missing feature or a missing input/outp
         CHECK(Ops(list).empty());
     }
 
-    // Textures the recorder does not know: the whole record is dropped and counted.
     f.SetParametersThroughNvn();
     f.Call("nvnDlssParametersSetInputColor", {Rig::I(PARAMS), Rig::I(NOT_A_TEXTURE), Rig::I(0)});
     {
@@ -1526,7 +1444,6 @@ TEST_CASE("nvn hle dlss evaluate: only a missing feature or a missing input/outp
         CHECK(f.recorder.Stats().records_dropped == dropped + 1);
     }
 
-    // Outside BeginRecording/EndRecording.
     f.SetParametersThroughNvn();
     {
         const u64 dropped = f.recorder.Stats().records_dropped;
@@ -1535,11 +1452,9 @@ TEST_CASE("nvn hle dlss evaluate: only a missing feature or a missing input/outp
     }
 }
 
-// ---- The layouts of the other SDK generations ---------------------------------------------------------
 
 namespace {
 
-/// One SDK generation's object sizes, as its own code gives them (sdk_dlss_layout.cpp).
 struct SdkCase {
     const char* name;
     u32 builder;
@@ -1559,7 +1474,6 @@ Core::NvnHle::DlssLayout LayoutOf(const SdkCase& sdk) {
 
 constexpr u64 SENTINEL = 0x5A5A'5A5A'5A5A'5A5Aull;
 
-/// Bytes [from, to) of `va` all equal `value`.
 bool AllBytes(Rig& rig, u64 va, u64 from, u64 to, u8 value) {
     for (u64 i = from; i < to; ++i) {
         if (rig.memory.Get<u8>(va + i) != value) {
@@ -1569,7 +1483,7 @@ bool AllBytes(Rig& rig, u64 va, u64 from, u64 to, u8 value) {
     return true;
 }
 
-} // namespace
+}
 
 TEST_CASE("nvn hle dlss sdk layouts: every body writes the SDK's fields and nothing past its "
           "objects",
@@ -1582,7 +1496,6 @@ TEST_CASE("nvn hle dlss sdk layouts: every body writes the SDK's fields and noth
         const Core::NvnHle::DlssNetworkLayout& l = *layout.network;
         rig.runtime.device.SetDlssLayout(layout);
 
-        // Builder: SetDefaults clears up to the SDK's size, the word after it is the game's.
         std::array<u8, 0x100> builder_bytes;
         builder_bytes.fill(0xFF);
         rig.memory.Put(BUILDER, builder_bytes);
@@ -1595,7 +1508,6 @@ TEST_CASE("nvn hle dlss sdk layouts: every body writes the SDK's fields and noth
         CHECK(rig.Call("nvnDlssNetworkBuilderGetMaxEvaluationEntries", {Rig::I(BUILDER)}) == 4);
         const u64 storage_size = StorageSize(rig);
 
-        // Initialize: the SDK's fields, the rest of the game's 0x800 bytes untouched.
         FillNetwork(rig, NETWORK, 0xCC);
         REQUIRE(Initialize(rig) == 1);
         CHECK(AllBytes(rig, NETWORK, sdk.network, NETWORK_BYTES, 0xCC));
@@ -1630,7 +1542,6 @@ TEST_CASE("nvn hle dlss sdk layouts: every body writes the SDK's fields and noth
         }
         CHECK(get32(l.flags) == static_cast<s32>(FLAGS_STAR_FOX));
 
-        // Resize: the SDKs that have one; the oldest has none and nothing changes.
         const u64 resized = rig.Call("nvnDlssNetworkResize",
                                      {Rig::I(NETWORK), Rig::I(960), Rig::I(540)}) &
                             0xFF;
@@ -1648,7 +1559,6 @@ TEST_CASE("nvn hle dlss sdk layouts: every body writes the SDK's fields and noth
         }
         CHECK(AllBytes(rig, NETWORK, sdk.network, NETWORK_BYTES, 0xCC));
 
-        // Finalize clears the handle only; a refused Initialize clears the SDK's bytes only.
         rig.Call("nvnDlssNetworkFinalize", {Rig::I(NETWORK)});
         CHECK(Handle(rig) == 0);
         CHECK(get64(l.storage) == DLSS_STORAGE);
@@ -1658,7 +1568,6 @@ TEST_CASE("nvn hle dlss sdk layouts: every body writes the SDK's fields and noth
         CHECK(AllBytes(rig, NETWORK, 0, sdk.network, 0x00));
         CHECK(AllBytes(rig, NETWORK, sdk.network, NETWORK_BYTES, 0xCC));
 
-        // Parameters: the SDK's bytes, the 0xC8 ones with a zero last word.
         FillParams(rig, 0xCC);
         rig.Call("nvnDlssParametersSetDefaults", {Rig::I(PARAMS)});
         CHECK(rig.memory.Get<u32>(PARAMS + POffOverlayJitterDebug) == ~0u);

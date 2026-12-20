@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <list>
 #include <memory>
 #include <string>
@@ -24,7 +25,7 @@
 namespace Service {
 class HLERequestContext;
 class SessionRequestManager;
-} // namespace Service
+}
 
 namespace Kernel {
 
@@ -56,12 +57,15 @@ public:
     bool IsSignaled(KernelCore& kernel) const override;
     void OnClientClosed(KernelCore& kernel);
 
-    /// For an HLE server: sets an event to signal once the client closes, so that the server
-    /// notices the close while it holds a request deferred and does not wait on the session.
-    /// The session holds a reference to the event until it is replaced or the session dies.
     void SetClientClosedEvent(KernelCore& kernel, KEvent* event);
 
     Result OnRequest(KernelCore& kernel, KSessionRequest* request);
+
+    void SetHostServed() {
+        m_host_served.store(true, std::memory_order_relaxed);
+    }
+
+    void DetUntrackCurrentRequest(KernelCore& kernel);
     Result SendReply(KernelCore& kernel, uintptr_t server_message, uintptr_t server_buffer_size,
                      KPhysicalAddress server_message_paddr, bool is_hle = false, bool session_closed = false);
     Result ReceiveRequest(KernelCore& kernel, uintptr_t server_message, uintptr_t server_buffer_size,
@@ -79,21 +83,19 @@ public:
     }
 
 private:
-    /// Frees up waiting client sessions when this server session is about to die
     void CleanupRequests(KernelCore& kernel);
 
-    /// KSession that owns this KServerSession
     KSession* m_parent{};
 
-    /// List of threads which are pending a reply.
     using RequestList = Common::IntrusiveListBaseTraits<KSessionRequest>::ListType;
     RequestList m_request_list{};
     KSessionRequest* m_current_request{};
 
-    /// Signaled once the client closes; guarded by m_lock.
     KEvent* m_client_closed_event{};
+
+    std::atomic<bool> m_host_served{};
 
     KLightLock m_lock;
 };
 
-} // namespace Kernel
+}

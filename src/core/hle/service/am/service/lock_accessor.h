@@ -32,4 +32,4 @@ private:
     bool m_is_locked{};
 };
 
-} // namespace Service::AM
+}

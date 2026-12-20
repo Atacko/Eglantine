@@ -1,0 +1,300 @@
+---
+title: "ADR 0023: Save-state architecture and design constraints"
+sidebar_label: "0023 Save states"
+---
+
+# ADR 0023: Save-state architecture and design constraints
+
+- Status: Accepted
+- Date: 2026-12-17
+
+## Context
+
+Save states serialize and restore a running or freshly booted Switch/Switch 2
+application across memory, kernel objects, HLE services, GPU channels, timing,
+and CPU contexts. Many invariants, ordering dependencies, and refusal rules
+cannot be inferred from file and symbol names alone, so this record captures the
+design decisions across `src/common/savestate/`, `src/core/savestate/`, and their
+hooks in kernel, services, audio, and video core.
+
+## Decision
+
+### Boot-time enablement
+
+`Core::SaveState::LatchEnabled` reads `Settings::values.save_states` (or
+`eden-cli` save-state environment switches) once during `Core::System::Load`
+before the kernel and services start, and keeps the flag constant for the run.
+Hot-path bookkeeping hooks (the `nvdrv` ioctl journal, service creation
+tracking, SVC entry snapshots, `Nx2GpuMemoryRegistry` sparse records, and live
+wall-clock reads in `arm_dynarmic_64.cpp`) exit early when disabled so normal
+emulation behaves as if the feature were absent.
+
+With save states enabled, `am` creates its poller and observer after services
+(matching the inventory replay assumptions), and `PhysicalCore` updates thread
+contexts on interrupts as well as SVC boundaries so thread dumps reflect where
+running threads actually are.
+
+### File format, compression, and versioning
+
+`Common::SaveState::Archive` uses a `PointerWrap`-style `Do` API so a single
+function implements both serialization and deserialization. Because `common`
+builds with `-fno-exceptions`, the first error records a message via
+`Archive::Fail`, turns later `Do` calls into no-ops, and lets callers check
+`Archive::Ok()`.
+
+Each `.egss` file begins with a 256-byte `FileHeader` (`EGSS` magic, format
+version, header size, flags, `program_id`, timestamp, `body_size`,
+`build_revision`, `build_version`, and `code_aslr_offset`) followed by sections
+encoded as `[tag u32][version u32][size u64][payload]`. `Archive::EndSection`
+skips unread trailing bytes on read so newer writers can append fields without
+breaking older readers within `[min_version, current_version]`.
+
+`BuiltinSubsystems` writes and reads nine sections in fixed order: `PMAP`,
+`DRVG`, `SVCI` (optional on load for pre-SVCI states), `PMEM`, `SVST`, `GPUS`,
+`CTIM`, `CPUS`, and `KRNL`.
+
+`SaveToFile` writes the header and body sequentially to a `.tmp` file and
+renames it into place rather than packing both into a second buffer, avoiding an
+extra copy of a 1–2 GiB body. `UnpackFileView` likewise returns a `std::span`
+into an uncompressed input buffer rather than copying it.
+
+`SaveToBuffer` and `SaveToFile` leave `FlagBodyCompressed` unset because `PMEM`
+already compresses its own 1 MiB chunks and compressing the full body again adds
+save latency for little gain. On read, `MaxBodySize` caps accepted bodies at
+16 GiB, and zstd decompression validates declared sizes and streams in 1 MiB
+chunks (`src/common/zstd_compression.cpp`) before allocating the full buffer.
+
+A state written by another build is loaded with a warning: the file format
+version and per-section versions decide compatibility, and Validate refuses
+a state the running system can't take before Apply changes anything. Cross-
+build loads were exercised between PR builds and between MSVC and clang
+builds. Setting `EDEN_NX2_SAVESTATE_SAME_BUILD` restores the exact
+`build_revision` match.
+
+### Two-phase loading and boot modes
+
+Every load executes `RunLoadPass` twice: first with `LoadPhase::Validate`, then
+with `LoadPhase::Apply`. `Validate` checks compatibility without mutating live
+state so a refused load leaves the running session untouched; if `Apply` fails
+afterward, the system is partly restored (`Result::ApplyFailed`) and must not
+resume.
+
+Same-boot loads (`fresh_boot == false`) restore into an already-running paused
+process whose services and GPU objects stay alive, so `DRVG` and `SVCI` skip
+their payloads and `GPUS` and `SVST` verify that live objects still match the
+save.
+
+Fresh-boot loads (`fresh_boot == true`) run from the `KProcess::Run` hook before
+the unstarted application main thread starts, after stack, heap limits, and the
+handle table exist. `KProcess::Run` drops its local `Create()` reference to
+`main_thread` before the hook so `KRNL` sees `ref_count == 1` if it replaces or
+removes `main_thread`, while the handle table keeps it alive if `Validate`
+refuses.
+
+Before a fresh-boot `System::Load`, `PrepareFreshBootLoad` extracts
+`code_aslr_offset` from the header and pins it in the loader
+(`deconstructed_rom_directory.cpp`) for the matching `program_id`. Loading code
+at the saved offset instead of a random ASLR slide keeps the code and stack
+layout compatible with `PMAP`.
+
+### Page table and guest memory (PMAP, PMEM)
+
+`PMAP` validates immutable kernel, code, IPC-locked, and device blocks, checks
+alias sources for `Stack` and `AliasCode`/`AliasCodeData`, and reconciles
+mutable layout in `Apply`: unmap runtime `Stack` and `AliasCode`/`AliasCodeData`
+aliases to unlock sources, unmap a relocated main stack, normalize unlocked
+`Normal` and `CodeData` attributes, resize the heap and map/unmap `AliasRegion`,
+remap the main stack, recreate `Stack`, `AliasCode`/`AliasCodeData`, and
+intra-process `TransferMemory` aliases, re-apply `Locked` locks, and finally
+apply permissions, attributes, and one-way `PermissionLocked` flags.
+
+On fresh-boot loads, `PMAP` defers HLE-owned `Shared` blocks
+(`PendingSharedBlock`) to `SVCI` so `SVCI` can recreate the underlying
+`KSharedMemory` objects and map them at the saved addresses before `PMEM`
+writes guest memory.
+
+`PMEM` saves every mapped block (including unreadable blocks without `UserRead`)
+in 1 MiB chunks compressed with zstd level 1, storing all-zero chunks as a
+`ChunkKind::Zero` marker. It validates block states during `Apply` rather than
+`Validate` because `PMAP` rebuilds the page-table layout during `Apply` right
+before `PMEM`.
+
+On Linux, `PMEM` uses `HostMemory::IsBackingHole` (`SEEK_DATA` on the `memfd`
+backing) to skip reading and writing untouched zero pages so saving or loading
+an empty 12 GiB address space does not commit host RAM, while still calling
+`Memory::NotifyGpuOfWrite` for skipped pages on load. Saving sets
+`Tegra::SaveState::g_snapshot_reads` around `Memory::ReadBlock` so GPU caches
+flush dirty writes once without arming lasting download marks on render targets
+or buffers, and restoring uses `Memory::WriteBlock` to invalidate GPU caches
+across all restored ranges.
+
+### Driver globals and service replay (DRVG, SVCI)
+
+`DRVG` saves process-wide driver flags set by post-boot ioctls (`g_nx2_driver`,
+`g_nx2_ampere`, and `g_nx2_present_count`) and restores them on fresh boot
+before `SVCI` runs, because replayed service handlers read those globals.
+
+`SVCI` recreates sessions, domain objects, `KSharedMemory` mappings,
+`KEvent`/`KReadableEvent` pairs, and incoming `KTransferMemory` copy handles on
+fresh boot by replaying recorded IPC/TIPC creation and setup commands
+(`CreationNode`) in parent-before-child order. A parent's children are ordered by
+`parent_setup_count` so setup commands (such as `hid` applet-resource setup)
+run before dependent children.
+
+When one IPC call returns multiple objects recorded as consecutive
+`CreationNode` entries (such as `nx2:gsv` TIPC 204), `SVCI` reuses the cached
+outgoing copy/domain objects from the preceding replay when no objects were
+moved, instead of invoking the command twice.
+
+Fresh-boot replay runs on `am`'s service thread (core 3) with
+`kernel.SetCurrentEmuThread` temporarily switched to the application's unstarted
+main thread so handles and resource reservations charge the application.
+`ServerManager` workers still bind to the server's owning process
+(`server_manager.h`), core-3 ports accept sessions directly via
+`TryAcceptSessionForPort` (because the unstarted thread cannot `svcSleepThread`),
+and `SVCI` briefly releases `process->GetStateLock()` under the real thread
+around `AddSharedMemory` so the lock does not appear contended.
+
+`SVCI` restores saved signal states on service `KEvent`/`KReadableEvent`
+handles—for instance clearing `IAudioDevice`'s creation-time signal if it was
+clear at save time so the game does not see a spurious output-device change. It
+also records which timing events (`AudioOutSampleTick`, `nx2:audsmx:u drain`,
+`nx2:vi2 vsync`, `nx2:gsv:SyncptPoll`, `nx2:vdec ready`) replay will create so
+`CTIM` `Validate` allows them to be absent before `Apply`.
+
+### Service state, audio, and video recovery (SVST)
+
+`SVST` runs after `SVCI` and `PMEM` so service sessions and guest syncpoint
+memory already exist. On fresh boot, GPU channels created by `SVCI` release
+their fresh syncpoint IDs for the saved IDs, and Host1x guest/host syncpoints
+increment forward to their saved values.
+
+On same-boot loads, `SVST` diffs live service blobs against saved ones and
+follows each handler's `SameBootPolicy`: `Refuse`, `Restore`, or `KeepCurrent`.
+Host1x syncpoints are rewound via `RewindForSaveState` when the GPU is idle so
+restored guest fences and video-decoder syncpoints do not appear already
+reached, and `nx2:syncpt` restores last so its re-registered slot waits see the
+rewound values.
+
+`IAudioOut` serializes buffer rings, playback state, sink volume, and buffer
+event signals because buffer timestamps count from the device's played sample
+total; same-boot loads stop and drop post-save buffers before restoring.
+`IAudioRenderer` saves voice state and dirty-only splitters/in-use mixes
+(replaying mixes through `MixInfo::Update` and adopting `Attached` memory
+pools), and `IAudioDevice` saves event signals and output volume.
+
+Video decoder sessions (`nx2:vdecsvc`) wait up to 500 ms for the decode thread
+to go idle and save client-visible queues, images, fences, and decoder
+syncpoint state without the host FFmpeg decoder context. After a load, the
+session drops queued/incoming packets until a keyframe
+(`CanDetectVideoKeyframe` supports H.264 IDR, VP8, and VP9, while passing
+H.264 parameter sets through), and frames decoded but not yet written to an
+output image are lost.
+
+### GPU state and nvdrv replay (GPUS)
+
+Saving and same-boot validation drain the GPU thread (`DrainBeforeSave`) and
+refuse if channels do not go idle, ensuring queued semaphore releases and GPU
+writes reach guest memory before `PMEM` reads it and cannot overwrite restored
+state afterward.
+
+`IoctlJournal` records state-building `nvdrv` ioctls and compacts them in place
+(dropping matched unmaps/frees, closed fds, closed channel binds, and
+superseded settings) so replay size follows live objects rather than play time.
+
+On fresh boot, `GPUS` restores `Nx2GpuMemoryRegistry` mappings and sparse-region
+state before `ReplayIoctlJournal` so address spaces map them via `AddListener`,
+pins non-fixed `AllocateSpace`/`MapBufferEx` offsets and `nvmap` next handle
+IDs, initializes GPU channels immediately, and restores channel engine/puller/
+macro-RAM state (clearing split front state and marking all 3D registers dirty so
+the renderer rebuilds pipelines); `SVST` (`Nx2GpuState` v3) also restores the
+shared native QMD dependency table. On same-boot loads, `GPUS` refuses if
+mappings, the compacted journal, or initialized channels changed, and otherwise
+writes only channel engine state and macro RAM on the GPU thread.
+
+### Timing, CPU, and kernel reconciliation (CTIM, CPUS, KRNL)
+
+`CTIM` stores `SaveStartWallTimeNs()` sampled right after pause (before the
+10–25 s `PMEM` dump) alongside `CoreTiming` counters and events. When multicore
+timing uses `WallClock::IsNative()`, `Apply` moves `Common::g_wall_clock` to the
+saved wall time (`AdvanceForSaveState`/`RewindForSaveState`), and
+`savestate.cpp` rewinds both after `SaveToFile` and after post-`CTIM` load steps
+(`TakeClockAppliedAtNs`) so save/load latency does not advance the guest clock.
+
+`CPUS` saves and restores each application thread's architectural
+`ThreadContext` (reading live JIT state if scheduled on a core), stashes
+contexts for threads `KRNL` must recreate, and clears JIT instruction caches
+and exclusive monitors.
+
+`KRNL` reconciles handles and threads in five steps: terminate post-save or
+replaced threads and close extra handles, update surviving threads, recreate
+missing/replaced threads with exact saved thread IDs and TLS addresses/contents,
+register missing `KThread` handles at exact handle values, and start
+`Initialized` threads last so no core schedules them mid-restore. It increments
+`m_num_running_threads` across termination and recreation so a temporary count
+of zero does not trigger `KProcess::Terminate()`.
+
+Waiting threads re-execute their blocking SVC from `SvcEntrySnapshot` (`pc`
+backed up by 4 bytes, or 2 in Thumb, with absolute deadlines converted back to
+remaining nanoseconds from `saved_global_tick`). `Runnable` threads that woke
+inside a supported SVC receive their saved `wait_result` and `synced_index`
+(KRNL v3), and surviving fibers inside `Svc::Call` use `SetSvcReturnOverride`
+so returning from the host fiber does not overwrite restored `x0`–`x7`.
+
+For `WaitProcessWideKeyAtomic`, `KThread::SetCvWaitRestorePending` skips
+re-releasing the user mutex on re-entry. `KConditionVariable` tracks restored
+waiters (`m_restore_waiters`/`m_restore_signals`) and restores `HasWaiterFlag`
+on the condition-variable key word so early signals before the waiter re-queues
+are not lost.
+
+### Refused states
+
+- Saving and loading are refused when save states were not enabled at boot or
+  when the VTX-HLE (`NVN`) graphics path is active (`Result::Unsupported`).
+- Saving is refused when the GPU fails to go idle, open GPU channels run without
+  Switch 2 macros (`!Tegra::g_nx2_ampere`), or the `nvdrv` ioctl journal is
+  tainted by an unreplayable ioctl.
+- Saving is refused when `nx2:gpu` holds GPU-only/sparse service-backed regions
+  or pending sparse block backings (whose data lives outside guest memory), or
+  when `nx2:gsv` has decoder images with outstanding GPU mappings.
+- Saving is refused when a `nx2:vdecsvc` session uses a codec without keyframe
+  detection (such as AV1) or its decode thread does not go idle within 500 ms.
+- Saving is refused when a host dummy thread is in the application thread list,
+  a thread waits in a non-idempotent SVC (`ReplyAndReceive*`,
+  `SendSyncRequestWithUserBuffer`, `SendSyncRequestLight`,
+  `ArbitrationType::DecrementAndWaitIfLessThan`, or missing SVC snapshot), a
+  thread woke inside an unsupported SVC, or a thread remains in a
+  `WaitProcessWideKeyAtomic` mutex hand-off after 200 1 ms retries.
+- Saving is refused when `SVCI` recorded unsupported IPC inputs (incoming move
+  handles, unsupported copy handles, oversized X/A buffers) or unsupported
+  non-thread kernel handles.
+- Loading is refused when header checks fail, `CTIM` must advance a non-native
+  host clock or finds missing non-service timing events, `PMAP`/`KRNL`/`SVCI`/
+  `SVST`/`GPUS` detect incompatible layouts or changed non-restorable objects, a
+  same-boot load sees live pending IPC sync requests or missing non-thread
+  handles, or `SVST` sees syncpoints ahead on fresh boot or behind on rewind.
+
+## Consequences
+
+Save-state compatibility depends on keeping section order, `CreationNode`
+tracking, `IoctlJournal` classification, and `CTIM` timing-event whitelists in
+sync whenever new services, SVCs, or ioctls are added.
+
+### Known gaps
+
+- VTX-HLE (`NVN`) graphics path has no save-state section and is refused on both
+  save and load.
+- GPU-only backings, `nx2:gpu`-backed sparse blocks, and `nx2:gsv` decoder
+  images with active GPU mappings are refused rather than serialized.
+- Switch 1 GPU macros are not saved when open GPU channels are present.
+- Video codecs without keyframe detection (such as AV1) are refused, and
+  supported codecs lose decoded frames not yet copied to an output image.
+- Non-idempotent waits, post-signal `WaitProcessWideKeyAtomic` mutex hand-offs,
+  and host dummy threads in the application thread list cannot be saved.
+- `IAudioRenderer` DSP effect history (such as delay lines) starts empty on
+  restore.
+- Backing-hole skipping (`IsUntouched`) is Linux-only (`memfd` `SEEK_DATA`);
+  other platforms read and write zeroed blocks normally.
+- Same-boot loads cannot recreate closed or altered GPU objects, `nvdrv` fds, or
+  non-thread kernel handles, and refuse when `SameBootPolicy::Refuse` service
+  state changed.

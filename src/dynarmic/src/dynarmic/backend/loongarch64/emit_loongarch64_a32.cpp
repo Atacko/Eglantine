@@ -56,4 +56,4 @@ void EmitIR<IR::Opcode::A32SetCpsrNZC>(lagoon_assembler_t& as, EmitContext& ctx,
     la_st_w(&as, Xscratch0, Xstate, static_cast<int32_t>(offsetof(A32JitState, cpsr_nzcv)));
 }
 
-}  // namespace Dynarmic::Backend::LoongArch64
+}

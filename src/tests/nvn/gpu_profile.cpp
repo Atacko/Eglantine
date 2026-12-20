@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Tests of the NVN GPU profiler (nvn_gpu_profile.*): tags and the timestamp round trip. The device
-// test needs a GPU and SKIPs without one.
 
 #include <chrono>
 #include <memory>
@@ -19,43 +17,15 @@
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/vulkan_common/vma.h"
+#include "tests/nvn/vulkan_fixture.h"
 
 namespace {
 
 namespace GP = Vulkan::Nvn::GpuProf;
+using NvnTest::HeadlessVulkan;
+using NvnTest::MakeHeadlessVulkan;
 
-struct HeadlessVulkan {
-    std::shared_ptr<Common::DynamicLibrary> library;
-    std::unique_ptr<Vulkan::vk::InstanceDispatch> dld;
-    Vulkan::vk::Instance instance;
-    std::unique_ptr<Vulkan::Device> device;
-};
-
-std::unique_ptr<HeadlessVulkan> MakeHeadlessVulkan() {
-    try {
-        auto result = std::make_unique<HeadlessVulkan>();
-        result->library = Vulkan::OpenLibrary(nullptr);
-        if (!result->library) {
-            return nullptr;
-        }
-        result->dld = std::make_unique<Vulkan::vk::InstanceDispatch>();
-        result->instance = Vulkan::CreateInstance(*result->library, *result->dld,
-                                                  VK_API_VERSION_1_1,
-                                                  Core::Frontend::WindowSystemType::Headless, false);
-        const std::vector<VkPhysicalDevice> devices = result->instance.EnumeratePhysicalDevices();
-        if (devices.empty()) {
-            return nullptr;
-        }
-        result->device = std::make_unique<Vulkan::Device>(
-            *result->instance, Vulkan::vk::PhysicalDevice(devices[0], *result->dld),
-            VK_NULL_HANDLE, *result->dld);
-        return result;
-    } catch (const std::exception&) {
-        return nullptr;
-    }
 }
-
-} // namespace
 
 TEST_CASE("nvn gpu profile: every kind has a distinct name", "[nvn]") {
     std::set<std::string> names;
@@ -100,7 +70,6 @@ TEST_CASE("nvn gpu profile: timestamps of a submission are read back and aggrega
     });
 
     for (int round = 0; round < 2; ++round) {
-        // The second round reuses the recycled query pool.
         std::unique_ptr<GP::Flight> flight = profiler->NewFlight(true);
         REQUIRE(flight);
         Vulkan::vk::CommandBuffers buffers = pool.Allocate(1);
@@ -115,7 +84,6 @@ TEST_CASE("nvn gpu profile: timestamps of a submission are read back and aggrega
         const u32 begin = flight->Stamp(cmd);
         {
             const GP::Scope outer{flight.get(), cmd, GP::Tag{.kind = GP::Kind::Copy, .count = 7}};
-            // Nested scopes belong to the outer one.
             const GP::Scope inner{flight.get(), cmd, GP::Tag{.kind = GP::Kind::Clear}};
         }
         {
@@ -143,7 +111,7 @@ TEST_CASE("nvn gpu profile: timestamps of a submission are read back and aggrega
         const u64 rounds = static_cast<u64>(round + 1);
         REQUIRE(profiler->KindTotal(GP::Kind::Segment).first == rounds);
         REQUIRE(profiler->KindTotal(GP::Kind::Copy).first == rounds);
-        REQUIRE(profiler->KindTotal(GP::Kind::Clear).first == rounds); // the nested one is ignored
+        REQUIRE(profiler->KindTotal(GP::Kind::Clear).first == rounds);
         REQUIRE(profiler->KindTotal(GP::Kind::Segment).second >=
                 profiler->KindTotal(GP::Kind::Copy).second);
     }
@@ -156,7 +124,6 @@ TEST_CASE("nvn gpu profile: the mode text", "[nvn]") {
     REQUIRE(GP::ParseMode("1") == 1);
     REQUIRE(GP::ParseMode("2") == 2);
     REQUIRE(GP::ParseMode("frame") == GP::MODE_FRAME);
-    // Mode 2 is the only per-draw one: the frame mode (3) must not turn the draw intervals on.
     REQUIRE(GP::MODE_FRAME > 2);
     REQUIRE(GP::ParseMode("ops") == GP::MODE_OPS);
     REQUIRE(GP::MODE_OPS != 2);
@@ -194,7 +161,6 @@ TEST_CASE("nvn gpu profile: ops mode measures each record up to the next one", "
             .pInheritanceInfo = nullptr,
         });
         const u32 begin = flight->StampSegment(cmd);
-        // Three records: the first holds a copy, the last ends with the command buffer.
         flight->MarkOp(cmd, 4);
         {
             const GP::Scope copy{flight.get(), cmd, GP::Tag{.kind = GP::Kind::Copy, .count = 7}};
@@ -202,7 +168,6 @@ TEST_CASE("nvn gpu profile: ops mode measures each record up to the next one", "
         flight->MarkOp(cmd, 9);
         flight->MarkOp(cmd, 9);
         flight->EndOps(cmd);
-        // A second end is no interval.
         flight->EndOps(cmd);
         const u32 end = flight->StampSegment(cmd);
         flight->Add(begin, end, GP::Tag{.kind = GP::Kind::Segment});
@@ -224,7 +189,6 @@ TEST_CASE("nvn gpu profile: ops mode measures each record up to the next one", "
         REQUIRE(profiler->KindTotal(GP::Kind::Copy).first == 1);
         if (mode == GP::MODE_OPS) {
             REQUIRE(profiler->KindTotal(GP::Kind::Op).first == 3);
-            // The first record contains the copy.
             REQUIRE(profiler->KindTotal(GP::Kind::Op).second >=
                     profiler->KindTotal(GP::Kind::Copy).second);
             REQUIRE(profiler->KindTotal(GP::Kind::Segment).second >=
@@ -255,7 +219,6 @@ TEST_CASE("nvn gpu profile: ops mode measures every record of a command buffer o
     std::unique_ptr<GP::Flight> flight = profiler->NewFlight(false);
     REQUIRE(flight);
     REQUIRE(flight->StampCapacity() == GP::Flight::OPS_CAPACITY);
-    // An OoT gameplay command buffer: ~10k records, more than the other modes' capacity.
     constexpr u32 RECORDS = 20000;
     static_assert(RECORDS > GP::Flight::CAPACITY);
     Vulkan::vk::CommandBuffers buffers = pool.Allocate(1);
@@ -308,7 +271,6 @@ TEST_CASE("nvn gpu profile: frame mode stamps only the command buffers", "[nvn]"
         .queueFamilyIndex = device.GetGraphicsFamily(),
     });
 
-    // Two frames of two command buffers each (a submission, then the present).
     for (u64 frame = 1; frame <= 2; ++frame) {
         for (const bool present : {false, true}) {
             std::unique_ptr<GP::Flight> flight = profiler->NewFlight(present);
@@ -323,14 +285,13 @@ TEST_CASE("nvn gpu profile: frame mode stamps only the command buffers", "[nvn]"
                 .pInheritanceInfo = nullptr,
             });
             const u32 begin = flight->StampSegment(cmd);
-            // Everything inside the command buffer is a no-op in this mode.
             REQUIRE(flight->Stamp(cmd) == GP::NONE);
             {
                 const GP::Scope scope{flight.get(), cmd, GP::Tag{.kind = GP::Kind::Copy, .count = 7}};
             }
             const u32 end = flight->StampSegment(cmd);
             REQUIRE(begin != GP::NONE);
-            REQUIRE(end == begin + 1); // no stamp in between
+            REQUIRE(end == begin + 1);
             flight->Add(begin, end, GP::Tag{.kind = GP::Kind::Segment});
             cmd.End();
             const VkSubmitInfo submit{
@@ -351,25 +312,13 @@ TEST_CASE("nvn gpu profile: frame mode stamps only the command buffers", "[nvn]"
         REQUIRE(profiler->KindTotal(GP::Kind::Segment).first == frame * 2);
         REQUIRE(profiler->KindTotal(GP::Kind::Copy).first == 0);
         const auto [frames, span_ms] = profiler->FrameSpanTotal();
-        REQUIRE(frames == frame); // one sample per present, not per command buffer
+        REQUIRE(frames == frame);
         REQUIRE(span_ms >= 0.0);
     }
 }
 
 namespace {
 
-/// The calibration workload: a compute shader whose cost is linear in a push constant.
-///   #version 450
-///   layout(local_size_x = 64) in;
-///   layout(std430, binding = 0) buffer Out { uint data[]; };
-///   layout(push_constant) uniform PC { uint iterations; } pc;
-///   void main() {
-///       uint x = gl_GlobalInvocationID.x;
-///       for (uint i = 0u; i < pc.iterations; ++i) { x = x * 1664525u + 1013904223u; }
-///       data[gl_GlobalInvocationID.x] = x;
-///   }
-/// glslc -O --target-env=vulkan1.1 -mfmt=num (a dependent chain: one group is latency bound, the
-/// shape of OoT's 1x1x1 dispatches that the old stamps read as ~1 us).
 constexpr u32 BUSY_COMP_SPV[] = {
     0x07230203, 0x00010300, 0x000d000b, 0x00000037, 0x00000000, 0x00020011,
     0x00000001, 0x0006000b, 0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e,
@@ -424,8 +373,6 @@ struct BusyVma {
     }
 };
 
-/// One-group dispatches of the busy shader, each in its own `Kind::Dispatch` scope, measured by
-/// the profiler and by the host (submit to fence).
 class BusyRig {
 public:
     explicit BusyRig(const Vulkan::Device& device_) : device{device_} {
@@ -547,9 +494,6 @@ public:
         void(device.GetLogical().WaitIdle());
     }
 
-    /// One command buffer (a segment) of `dispatches` dispatches of one group, each ordered after
-    /// the previous one by a compute-to-compute barrier (a dependent chain, as the replay records
-    /// behind a game barrier). Returns the host time from submit to the fence, nanoseconds.
     double Run(GP::Profiler& profiler, u32 iterations, u32 dispatches) {
         std::unique_ptr<GP::Flight> flight = profiler.NewFlight(true);
         REQUIRE(flight);
@@ -624,17 +568,11 @@ private:
     Vulkan::vk::CommandPool command_pool;
 };
 
-/// Iterations of the busy loop: ~4 ms for one group on an RTX 5090, far above the stamp and
-/// submission overheads.
 constexpr u32 BUSY_ITERATIONS = 1u << 22;
 
-} // namespace
+}
 
 TEST_CASE("nvn gpu profile: a dispatch's stamped time scales with its work", "[nvn]") {
-    // Calibration (GpuTruth, 2026-11-05): a bare BOTTOM_OF_PIPE timestamp does not wait for
-    // compute on NVIDIA, so these dispatches used to read ~1 us however long they ran. The
-    // stamped time must follow the work: 4x the iterations, >= 2x the time, and every interval
-    // must hold a real share of the host's submit-to-fence time.
     const auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");
@@ -645,7 +583,7 @@ TEST_CASE("nvn gpu profile: a dispatch's stamped time scales with its work", "[n
         SKIP("the device cannot do timestamps or host query reset");
     }
     BusyRig rig{device};
-    rig.Run(*profiler, 1024, 1); // pipeline warm-up
+    rig.Run(*profiler, 1024, 1);
     const auto dispatch_ns = [&] { return profiler->KindTotal(GP::Kind::Dispatch).second; };
     const auto segment_ns = [&] { return profiler->KindTotal(GP::Kind::Segment).second; };
 
@@ -663,7 +601,6 @@ TEST_CASE("nvn gpu profile: a dispatch's stamped time scales with its work", "[n
     REQUIRE(stamped_4x >= 0.25 * wall_4x);
     REQUIRE(stamped_4x <= wall_4x);
 
-    // A dependent chain of four: the intervals add up to the chain and sit inside the segment.
     before = dispatch_ns();
     const double segment_before = segment_ns();
     const double wall_chain = rig.Run(*profiler, BUSY_ITERATIONS, 4);
@@ -687,7 +624,7 @@ TEST_CASE("nvn gpu profile: frame mode's command buffer time covers its dispatch
         SKIP("the device cannot do timestamps or host query reset");
     }
     BusyRig rig{device};
-    rig.Run(*profiler, 1024, 1); // pipeline warm-up
+    rig.Run(*profiler, 1024, 1);
     const double segment_before = profiler->KindTotal(GP::Kind::Segment).second;
     const double wall = rig.Run(*profiler, BUSY_ITERATIONS * 4, 1);
     const double segment = profiler->KindTotal(GP::Kind::Segment).second - segment_before;

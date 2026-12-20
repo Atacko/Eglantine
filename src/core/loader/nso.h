@@ -51,7 +51,7 @@ struct NSOHeader {
     u32_le version;
     u32 reserved;
     u32_le flags;
-    std::array<NSOSegmentHeader, 3> segments; // Text, RoData, Data (in that order)
+    std::array<NSOSegmentHeader, 3> segments;
     std::array<u8, 0x20> build_id;
     std::array<u32_le, 3> segments_compressed_size;
     std::array<u8, 0x1C> padding;
@@ -61,6 +61,9 @@ struct NSOHeader {
     std::array<SHA256Hash, 3> segment_hashes;
 
     bool IsSegmentCompressed(size_t segment_num) const;
+    bool IsSegmentHashChecked(size_t segment_num) const {
+        return ((flags >> (segment_num + 3)) & 1) != 0;
+    }
     bool IsZBICCompressed() const {
         return ((flags >> 7) & 1) != 0;
     }
@@ -77,18 +80,10 @@ struct NSOArgumentHeader {
 };
 static_assert(sizeof(NSOArgumentHeader) == 0x20, "NSOArgumentHeader has incorrect size.");
 
-/// Loads an NSO file
 class AppLoader_NSO final : public AppLoader {
 public:
     explicit AppLoader_NSO(FileSys::VirtualFile file_);
 
-    /**
-     * Identifies whether or not the given file is a form of NSO file.
-     *
-     * @param in_file The file to be identified.
-     *
-     * @return FileType::NSO if found, or FileType::Error if some other type of file.
-     */
     static FileType IdentifyType(const FileSys::VirtualFile& in_file);
 
     FileType GetFileType() const override {
@@ -100,7 +95,8 @@ public:
                                            bool should_pass_arguments, bool load_into_process,
                                            std::optional<FileSys::PatchManager> pm = {},
                                            std::vector<Core::NCE::Patcher>* patches = nullptr,
-                                           s32 patch_index = -1);
+                                           s32 patch_index = -1,
+                                           ResultStatus* out_status = nullptr);
 
     LoadResult Load(Kernel::KProcess& process, Core::System& system) override;
 
@@ -110,4 +106,4 @@ private:
     Modules modules;
 };
 
-} // namespace Loader
+}

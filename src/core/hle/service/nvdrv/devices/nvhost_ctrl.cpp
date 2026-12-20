@@ -17,6 +17,7 @@
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "core/core.h"
+#include "core/det_mode.h"
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/service/nvdrv/core/container.h"
 #include "core/hle/service/nvdrv/core/syncpoint_manager.h"
@@ -90,7 +91,7 @@ void nvhost_ctrl::OnClose(DeviceFD fd) {}
 NvResult nvhost_ctrl::NvOsGetConfigU32(IocGetConfigParams& params) {
     LOG_TRACE(Service_NVDRV, "called, setting={}!{}", params.domain_str.data(),
               params.param_str.data());
-    return NvResult::ConfigVarNotFound; // Returns error on production mode
+    return NvResult::ConfigVarNotFound;
 }
 
 NvResult nvhost_ctrl::IocCtrlEventWait(IocCtrlEventWaitParams& params, bool is_allocation) {
@@ -152,6 +153,7 @@ NvResult nvhost_ctrl::IocCtrlEventWait(IocCtrlEventWaitParams& params, bool is_a
     const auto check_failing = [&]() {
         if (events[slot].fails > 2) {
             VideoCommon::Nx2GpuLatency::NoteGuestWait();
+            Core::Det::GpuWaitPoint(system, "nvhost-ctrl-wait");
             {
                 auto lk = system.StallApplication();
                 host1x_syncpoint_manager.WaitHost(fence_id, target_value);
@@ -175,8 +177,6 @@ NvResult nvhost_ctrl::IocCtrlEventWait(IocCtrlEventWaitParams& params, bool is_a
         return NvResult::Timeout;
     }
 
-    // The game will wait for GPU progress (a poll with no timeout doesn't): lists held for
-    // nx2_gpu_latency.h can start.
     VideoCommon::Nx2GpuLatency::NoteGuestWait();
 
     auto& event = events[slot];
@@ -327,7 +327,6 @@ Kernel::KEvent* nvhost_ctrl::QueryEvent(u32 event_id) {
         ASSERT(event.kevent);
         return event.kevent;
     }
-    // Is this possible in hardware?
     ASSERT_MSG(false, "Slot:{}, SyncpointID:{}, requested", slot, syncpoint_id);
     return nullptr;
 }
@@ -392,4 +391,4 @@ u32 nvhost_ctrl::FindFreeNvEvent(u32 syncpoint_id) {
     return 0;
 }
 
-} // namespace Service::Nvidia::Devices
+}

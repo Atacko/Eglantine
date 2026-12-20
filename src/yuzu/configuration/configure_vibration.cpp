@@ -10,8 +10,11 @@
 #include "input_common/drivers/renhdrum_pad.h"
 #include "yuzu/configuration/configure_hd_rumble.h"
 
+#include <QButtonGroup>
 #include <QLabel>
 #include <QPushButton>
+#include <QRadioButton>
+#include <QVBoxLayout>
 
 ConfigureVibration::ConfigureVibration(QWidget* parent, Core::HID::HIDCore& hid_core_)
     : QDialog(parent), ui(std::make_unique<Ui::ConfigureVibration>()), hid_core{hid_core_} {
@@ -50,7 +53,51 @@ ConfigureVibration::ConfigureVibration(QWidget* parent, Core::HID::HIDCore& hid_
         ui->checkBoxAccurateVibration->setDisabled(true);
     }
 
-    auto* hd_rumble_button = new QPushButton(tr("HD Rumble..."));
+    auto* regular_radio = new QRadioButton(tr("Regular rumble"));
+    auto* hd_radio = new QRadioButton(tr("HD rumble"));
+    const bool renhdrum_built = InputCommon::IsRenHDrumBuilt();
+    ui->verticalLayout->addWidget(ui->vibrationStrengthGroup);
+    auto* regular_sub = new QWidget;
+    auto* regular_col = new QVBoxLayout(regular_sub);
+    regular_col->setContentsMargins(20, 0, 0, 0);
+    regular_col->addWidget(ui->checkBoxAccurateVibration);
+    auto* hd_sub = new QWidget;
+    auto* hd_col = new QVBoxLayout(hd_sub);
+    hd_col->setContentsMargins(20, 0, 0, 0);
+    hd_col->setSpacing(6);
+    auto* choice = new QButtonGroup(this);
+    choice->addButton(regular_radio);
+    choice->addButton(hd_radio);
+    const auto apply_choice = [regular_radio, regular_sub, hd_radio, hd_sub] {
+        regular_sub->setEnabled(regular_radio->isChecked());
+        hd_sub->setEnabled(hd_radio->isChecked());
+    };
+    const bool hd_from_config = renhdrum_built && Settings::values.hd_rumble_enabled.GetValue();
+    regular_radio->setChecked(!hd_from_config);
+    hd_radio->setChecked(hd_from_config);
+    apply_choice();
+    connect(regular_radio, &QRadioButton::toggled, regular_sub, apply_choice);
+    connect(hd_radio, &QRadioButton::toggled, hd_sub, apply_choice);
+    if (renhdrum_built) {
+        connect(hd_radio, &QRadioButton::toggled, this, [this](bool on) {
+            Settings::values.hd_rumble_enabled.SetValue(on);
+            if (on) {
+                ShowRenHDrumNoControllerWarningOnce(this);
+            }
+        });
+        connect(this, &QDialog::rejected, this, [hd_from_config] {
+            Settings::values.hd_rumble_enabled.SetValue(hd_from_config);
+        });
+    }
+    ui->verticalLayout->addWidget(regular_radio);
+    ui->verticalLayout->addWidget(regular_sub);
+    ui->verticalLayout->addWidget(hd_radio);
+    ui->verticalLayout->addWidget(hd_sub);
+    hd_radio->setVisible(renhdrum_built);
+    hd_sub->setVisible(renhdrum_built);
+    ui->verticalLayout->addStretch();
+
+    auto* hd_rumble_button = new QPushButton(tr("RenHDrum settings"));
     hd_rumble_button->setToolTip(
         tr("HD Rumble for Pro Controller / Joy-Con and DualSense haptics (RenHDrum)."));
     connect(hd_rumble_button, &QPushButton::clicked, this, [this] {
@@ -59,20 +106,12 @@ ConfigureVibration::ConfigureVibration(QWidget* parent, Core::HID::HIDCore& hid_
             dialog.ApplyConfiguration();
         }
     });
-    ui->verticalLayout->addWidget(hd_rumble_button);
-    hd_rumble_button->setVisible(InputCommon::IsRenHDrumBuilt());
+    hd_col->addWidget(hd_rumble_button);
 
-    // The 15 ms packet filter above is bypassed while HD Rumble is on (renhdrum_pad paces the
-    // packets itself), so say so where the checkbox is, not only in the HD Rumble dialog.
-    if (InputCommon::IsRenHDrumBuilt()) {
+    if (renhdrum_built) {
         ui->checkBoxAccurateVibration->setToolTip(
             tr("Not used while HD Rumble is on: the HD Rumble engine paces packets itself.\n"
                "Otherwise, off drops vibrations that arrive less than 15 ms apart."));
-        auto* hd_rumble_note = new QLabel(tr(
-            "HD Rumble paces packets itself, so \"Enable Accurate Vibration\" is bypassed while "
-            "HD Rumble is on."));
-        hd_rumble_note->setWordWrap(true);
-        ui->verticalLayout->addWidget(hd_rumble_note);
     }
 
     RetranslateUI();
@@ -149,7 +188,6 @@ void ConfigureVibration::VibrateController(Core::HID::ControllerTriggerType type
     controller->SetVibration(Core::HID::DeviceIndex::Left, vibration);
     controller->SetVibration(Core::HID::DeviceIndex::Right, vibration);
 
-    // Restore previous values
     player.vibration_enabled = old_vibration_enabled;
     player.vibration_strength = old_vibration_strength;
 }

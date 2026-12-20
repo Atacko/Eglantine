@@ -14,4 +14,4 @@ namespace Service::PlayReport {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::PlayReport
+}

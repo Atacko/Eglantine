@@ -4,6 +4,9 @@
 #pragma once
 
 #include <QPersistentModelIndex>
+#include <QElapsedTimer>
+#include <QHash>
+#include <QTimer>
 #include <QTreeView>
 
 class GameListModel;
@@ -45,11 +48,13 @@ private:
     void DrawSectionRow(QPainter* painter, const QRect& rect, const QModelIndex& index) const;
     bool IsSectionRow(const QModelIndex& index) const;
     int LastVisibleColumn() const;
-    /// A cell's rect inside its card; the first and last visible cells reach the card's edges.
     QRect CardCellRect(const QModelIndex& index) const;
-    /// The game whose path pill is under @p pos, if any.
     QModelIndex PathAt(const QPoint& pos) const;
     void SetHoveredPath(const QModelIndex& index);
 
     QPersistentModelIndex hovered_path;
+    QElapsedTimer appearance_clock;
+    QTimer appearance_timer;
+    QHash<QPersistentModelIndex, qint64> appearance_times;
+    bool populating = false;
 };

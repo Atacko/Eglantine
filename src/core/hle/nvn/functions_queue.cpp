@@ -9,12 +9,9 @@
 #include "core/hle/nvn/hle_call.h"
 #include "core/hle/nvn/hle_runtime.h"
 
-// Queue family: NVNqueueBuilder (kept in place, nxnative `queue_builder_t`), NVNqueue, submit and
-// fence. Present and acquire live in functions_window.cpp.
 namespace Core::NvnHle::Hle {
 namespace {
 
-// NVNqueueBuilder in place (nxnative queue_builder_t, 0x40 bytes).
 constexpr u64 QbDevice = 0x00;
 constexpr u64 QbFlags = 0x08;
 constexpr u64 QbCommandSize = 0x10;
@@ -23,8 +20,6 @@ constexpr u64 QbControlSize = 0x20;
 constexpr u64 QbFlushThreshold = 0x28;
 constexpr u64 QbMemory = 0x30;
 constexpr u64 QbMemorySize = 0x38;
-// The SDK reads the sizes as 32-bit values. Keep their "size set" bytes and ray tracing size
-// in the padding of the HLE layout so all fields fit in the original 0x40-byte builder.
 constexpr u64 QbPriority = 0x0C;
 constexpr u64 QbCommandSet = 0x14;
 constexpr u64 QbComputeSet = 0x15;
@@ -33,30 +28,21 @@ constexpr u64 QbFlushThresholdSet = 0x17;
 constexpr u64 QbRayTracingSet = 0x1C;
 constexpr u64 QbRayTracingSize = 0x24;
 
-/// NVN_QUEUE_PRIORITY_NORMAL, the SDK builder default (+0x44 = 100).
 constexpr s32 DefaultQueuePriority = 100;
-/// The SDK's sizes when the game did not set one (sdk+0x5e6fa0, sdk+0x5e7cf4).
 constexpr s64 DefaultCommandSize = 0x10000;
 constexpr s64 DefaultControlSize = 0x4000;
 constexpr s64 DefaultComputeSize = 0x40000;
 
-/// NVNqueueBuilderFlags bits the size computation reads.
 constexpr u32 QueueFlagNoZcull = 0x2;
-constexpr u32 QueueFlagExtraMemory = 0x8; // [INFERENCE] name unknown: adds 0x39500 bytes
+constexpr u32 QueueFlagExtraMemory = 0x8;
 constexpr u32 QueueFlagNoInternalMemory = 0x10;
 constexpr u32 QueueFlagsNoScratch = 0x15;
-/// Device flags (NVNdeviceBuilder) that enlarge the queue's internal blocks.
 constexpr u32 DeviceFlagsLargeQueue = 0x300;
 
-/// GPU facts the size reads from the device (see functions_device.cpp DeviceInfo): SMs * warps
-/// per SM (item 0x18), and the zcull context size and alignment NvRm stores at device creation
-/// (3.2.0 sdk+0x5ab3d4: NVGPU_GPU_IOCTL_ZCULL_GET_CTX_SIZE, alignment 0x1000). The context size is
-/// what our nvgpu answers (nvhost_ctrl_gpu.cpp ZCullGetCtxSize: 1 byte, one page once aligned).
 constexpr u32 GpuWarpSlots = 576;
 constexpr u32 ZcullContextSize = 1;
 constexpr u32 ZcullAlignment = 0x1000;
 
-/// The builder's sizes as the SDK reads them: 32-bit, sign-extended, the default when unset.
 s64 SizeOrDefault(Call& c, u64 builder, u64 set_offset, u64 value_offset, s64 fallback) {
     if (c.Load<u8>(builder + set_offset) == 0) {
         return fallback;
@@ -68,10 +54,6 @@ constexpr u64 AlignUp(u64 value, u64 alignment) {
     return (value + alignment - 1) & ~(alignment - 1);
 }
 
-/// The queue's driver-internal block (3.2.0 sdk+0x5e7cf4, 1.0.0 sdk+0x5c3b64, same sizes): scratch,
-/// a fixed area, optional extra area, a page unless flag 0x10, the zcull context, per-compute-
-/// slot areas (the compute memory size / 0x1100 slots) and ray-tracing memory (device flag 0x200
-/// only; DK's device flags are 0).
 u64 InternalQueueMemorySize(Call& c, u64 builder) {
     const u32 flags = c.Load<u32>(builder + QbFlags);
     const bool large = (c.runtime.device.flags.load(std::memory_order_relaxed) & DeviceFlagsLargeQueue) != 0;
@@ -87,14 +69,9 @@ u64 InternalQueueMemorySize(Call& c, u64 builder) {
         SizeOrDefault(c, builder, QbComputeSet, QbComputeSize, DefaultComputeSize));
     const u64 slots = compute / (large ? 0x1700 : 0x1100);
     total = AlignUp(total, 0x100) + slots * 0x700 + (slots << (large ? 11 : 9)) + slots * 0x800;
-    // [INFERENCE] device flag 0x200 creates the ray-tracing state (sdk+0x5f31b0); the HLE does not
-    // keep a ray-tracing memory size (DK never sets the flag), so none is added.
     return AlignUp(total, 0x100);
 }
 
-/// nvnQueueBuilderGetQueueMemorySize (3.2.0 sdk+0x5e6fa0, 1.0.0 sdk+0x5c2e30): command + control
-/// + the internal block rounded to 4 KiB (none with flag 0x10). The compute memory is inside the
-/// internal block, as compute slots.
 u64 QueueMemorySize(Call& c, u64 builder) {
     const s64 command = SizeOrDefault(c, builder, QbCommandSet, QbCommandSize, DefaultCommandSize);
     const s64 control = SizeOrDefault(c, builder, QbControlSet, QbControlSize, DefaultControlSize);
@@ -104,10 +81,6 @@ u64 QueueMemorySize(Call& c, u64 builder) {
     return static_cast<u64>(command + control) + internal;
 }
 
-/// The builder checks of nvnQueueInitialize (3.2.0 sdk+0x5e6d80, 1.0.0 the same): every size the
-/// game set must respect the device's granularity and minimum (items 0x50/0x51, 0x5D/0x5B and a
-/// power of two, 0x53/0x54), the queue memory must be 4 KiB aligned and large enough, and a set
-/// flush threshold must lie in [item 0x56, command size].
 bool ValidQueueBuilder(Call& c, u64 builder) {
     const auto multiple = [](s64 value, u64 granularity) {
         return static_cast<u64>(value) % granularity == 0;
@@ -255,10 +228,6 @@ void nvnQueueBuilderGetMemory(Call& c) {
     c.ret.SetU64(c.Load<u64>(c.args.NextPointer() + QbMemory));
 }
 
-/// Newer interfaces without a prototype. nvnQueueBuilderSetPrimaryQueue (3.2.0 sdk+0x5e7100) only
-/// stores the queue for nvnQueueInitialize, which makes a queue with flag 0x4 share the primary
-/// queue's GPU context and fails when the primary lacks flag 0x8: the host has one Vulkan queue
-/// behind the replay thread, so the pairing has nothing to set up.
 void nvnQueueBuilderNoOp(Call& c) {
     static_cast<void>(c);
 }
@@ -287,8 +256,6 @@ void nvnQueueSetDebugLabel(Call& c) {
     static_cast<void>(c);
 }
 
-/// 0 = NVN_QUEUE_GET_ERROR_RESULT_GPU_NO_ERROR. The error info struct is left untouched (its size
-/// is not documented).
 void nvnQueueGetError(Call& c) {
     c.ret.SetU32(0);
 }
@@ -300,21 +267,23 @@ void nvnQueueSubmitCommands(Call& c) {
     c.rec.QueueSubmitCommands(queue, count, handles);
 }
 
-/// Submissions go to the replay immediately, so a flush has nothing left to push.
 void nvnQueueFlush(Call& c) {
     static_cast<void>(c);
 }
 
-/// Blocks the guest thread until every submission on the queue completed and its guest writes
-/// landed. The thread sleeps in the kernel; the core runs other guest threads meanwhile.
 void nvnQueueFinish(Call& c) {
     const u64 queue = c.args.NextPointer();
     const u64 seq = c.rec.QueueLastSeq(queue);
     if (seq == 0) {
         return;
     }
-    VideoCommon::Nvn::Recorder& rec = c.rec;
-    c.WaitUntil([&rec, seq] { return rec.CompletedSeq() >= seq; }, std::chrono::nanoseconds{-1});
+    if (c.rec.RequestQueueFinish(seq)) {
+        c.runtime.WaitUntil(c.system, [&] { return c.rec.QueueFinishReady(seq); },
+                            std::chrono::nanoseconds{-1}, std::source_location::current(), seq);
+    } else {
+        VideoCommon::Nvn::Recorder& rec = c.rec;
+        c.WaitUntil([&rec, seq] { return rec.CompletedSeq() >= seq; }, std::chrono::nanoseconds{-1});
+    }
 }
 
 void nvnQueueFenceSync(Call& c) {
@@ -325,9 +294,6 @@ void nvnQueueFenceSync(Call& c) {
     c.rec.QueueFenceSync(queue, sync, condition, flags);
 }
 
-/// A sync that nobody fenced (the acquire syncs the window hands out: the texture is free by the
-/// time AcquireTexture returns) has nothing to wait for. A GPU-side wait on it would park the
-/// replay until its timeout.
 void nvnQueueWaitSync(Call& c) {
     const u64 queue = c.args.NextPointer();
     const u64 sync = c.args.NextPointer();
@@ -342,7 +308,7 @@ void nvnQueueGetTotalMemoryUsed(Call& c) {
     c.ret.SetU64(0);
 }
 
-} // namespace
+}
 
 void RegisterQueueFunctions(Registry& registry) {
     NVN_HLE(registry, nvnQueueBuilderSetDefaults);
@@ -384,4 +350,4 @@ void RegisterQueueFunctions(Registry& registry) {
     registry.Add<&nvnQueueBuilderNoOp>("nvnQueueResetMemoryUsageCounts");
 }
 
-} // namespace Core::NvnHle::Hle
+}

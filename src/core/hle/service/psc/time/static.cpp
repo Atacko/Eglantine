@@ -31,7 +31,7 @@ constexpr Result GetTimeFromTimePointAndContext(s64* out_time, SteadyClockTimePo
     *out_time = context.offset + time_point.time_point;
     R_SUCCEED();
 }
-} // namespace
+}
 
 StaticService::StaticService(Core::System& system_, StaticServiceSetupInfo setup_info,
                              std::shared_ptr<TimeManager> time, const char* name)
@@ -342,4 +342,4 @@ Result StaticService::GetClockSnapshotImpl(OutClockSnapshot out_snapshot,
     R_SUCCEED();
 }
 
-} // namespace Service::PSC::Time
+}

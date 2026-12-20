@@ -64,7 +64,6 @@ public:
         return ContinuousSizeInternal(new_address, use_cache);
     }
 
-    /// Calls func(start, value) for every range, in address order.
     template <typename Func>
     void ForEachRange(Func&& func) const {
         for (const auto& [key, value] : container) {
@@ -124,7 +123,7 @@ private:
         if (it == container.begin()) {
             return it->second;
         }
-        if (it == container.end()) [[unlikely]] { // this would be a bug
+        if (it == container.end()) [[unlikely]] {
             return null_value;
         }
         --it;
@@ -136,7 +135,7 @@ private:
         if (it == container.end()) {
             return null_value;
         }
-        if (it == container.begin()) [[unlikely]] { // this would be a bug
+        if (it == container.begin()) [[unlikely]] {
             return it->second;
         }
         --it;
@@ -166,4 +165,4 @@ private:
     KeyT cached_end{};
 };
 
-} // namespace Common
+}

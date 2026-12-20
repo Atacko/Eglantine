@@ -52,7 +52,7 @@ std::optional<OutAttr> OutputAttrPointer(EmitContext& ctx, IR::Attribute attr) {
         const u32 element{IR::GenericAttributeElement(attr)};
         const GenericElementInfo& info{ctx.output_generics.at(index).at(element)};
         if (!Sirit::ValidId(info.id)) {
-            return std::nullopt; // output pruned, nothing downstream reads it
+            return std::nullopt;
         }
         if (info.num_components == 1) {
             return info.id;
@@ -129,7 +129,6 @@ Id GetCbuf(EmitContext& ctx, Id result_type, Id UniformDefinitions::*member_ptr,
     Id buffer_offset;
     const Id uniform_type{ctx.uniform_types.*member_ptr};
     if (offset.IsImmediate()) {
-        // Hardware been proved to read the aligned offset (e.g. LDC.U32 at 6 will read offset 4)
         const Id imm_offset{ctx.Const(offset.U32() / element_size)};
         buffer_offset = imm_offset;
     } else if (element_size > 1) {
@@ -178,7 +177,7 @@ Id GetCbufElement(EmitContext& ctx, Id vector, const IR::Value& offset, u32 inde
     }
     return ctx.OpVectorExtractDynamic(ctx.U32[1], vector, element);
 }
-} // Anonymous namespace
+}
 
 void EmitGetRegister(EmitContext&) {
     throw LogicError("Unreachable instruction");
@@ -285,6 +284,14 @@ Id EmitGetCbufS16(EmitContext& ctx, const IR::Value& binding, const IR::Value& o
 }
 
 Id EmitGetCbufU32(EmitContext& ctx, const IR::Value& binding, const IR::Value& offset) {
+    if (ctx.nvn_num_workgroups.value && binding.IsImmediate() && binding.U32() == 0 &&
+        offset.IsImmediate()) {
+        const u32 byte = offset.U32();
+        if (byte >= 4 && byte <= 12 && byte % 4 == 0) {
+            return ctx.OpCompositeExtract(ctx.U32[1], ctx.OpLoad(ctx.U32[3], ctx.nvn_num_workgroups),
+                                          byte / 4 - 1);
+        }
+    }
     if (ctx.profile.support_descriptor_aliasing) {
         return GetCbufU32(ctx, binding, offset);
     } else {
@@ -320,7 +327,6 @@ Id EmitGetAttribute(EmitContext& ctx, IR::Attribute attr, Id vertex) {
         const u32 index{IR::GenericAttributeIndex(attr)};
         const auto& generic{ctx.input_generics.at(index)};
         if (!ValidId(generic.id)) {
-            // Attribute is disabled or varying component is not written
             return ctx.Const(element == 3 ? 1.0f : 0.0f);
         }
         const Id pointer{
@@ -328,8 +334,6 @@ Id EmitGetAttribute(EmitContext& ctx, IR::Attribute attr, Id vertex) {
         const Id value{ctx.OpLoad(generic.component_type, pointer)};
         if (ctx.stage == Stage::Fragment && ctx.runtime_info.screen_linear_generics.test(index) &&
             generic.load_op == InputGenericLoadOp::None) {
-            // Written times w by the last vertex stage: interpolated perspective-correct, this
-            // gives the screen-linear value even where the host clipped the primitive.
             const Id frag_coord{ctx.OpLoad(ctx.F32[4], ctx.input_position)};
             return ctx.OpFMul(ctx.F32[1], value, ctx.OpCompositeExtract(ctx.F32[1], frag_coord, 3u));
         }
@@ -504,7 +508,7 @@ Id PatchPointer(EmitContext& ctx, IR::Patch patch, bool output) {
     return ctx.OpAccessChain(type, ctx.patches.at(IR::GenericPatchIndex(patch)),
                              ctx.Const(IR::GenericPatchElement(patch)));
 }
-} // namespace
+}
 
 Id EmitGetPatch(EmitContext& ctx, IR::Patch patch) {
     const Id pointer{PatchPointer(ctx, patch, ctx.stage == Stage::TessellationControl)};
@@ -529,7 +533,6 @@ void EmitSetFragColor(EmitContext& ctx, u32 index, u32 component, Id value) {
         const Id pointer{ctx.OpAccessChain(output_s32, ctx.frag_color.at(index), component_id)};
         ctx.OpStore(pointer, ctx.OpBitcast(ctx.S32[1], value));
     } else {
-        // Disabled or unknown, treat as float
         const Id pointer{ctx.OpAccessChain(ctx.output_f32, ctx.frag_color.at(index), component_id)};
         ctx.OpStore(pointer, value);
     }
@@ -586,8 +589,6 @@ void EmitSetOFlag(EmitContext& ctx) {
 
 Id EmitWorkgroupId(EmitContext& ctx) {
     if (Sirit::ValidId(ctx.mesh_group_index)) {
-        // Mesh emulation with a task: a mesh workgroup's index is within its task's, as in a
-        // mesh shader launched by a task shader.
         const Id zero{ctx.u32_zero_value};
         return ctx.OpCompositeConstruct(ctx.U32[3], ctx.OpLoad(ctx.U32[1], ctx.mesh_group_index),
                                         zero, zero);
@@ -663,12 +664,10 @@ Id EmitRenderArea(EmitContext& ctx) {
 
 namespace {
 Id LocalMemoryPointer(EmitContext& ctx, Id word_offset) {
-    // The offset can come from guest data: an access past the array is undefined in SPIR-V and
-    // hangs the GPU on RADV, where the array lives in scratch memory.
     const Id index{ctx.OpUMin(ctx.U32[1], word_offset, ctx.local_memory_spare)};
     return ctx.OpAccessChain(ctx.private_u32, ctx.local_memory, index, ctx.Const(0U));
 }
-} // Anonymous namespace
+}
 
 Id EmitLoadLocal(EmitContext& ctx, Id word_offset) {
     return ctx.OpLoad(ctx.U32[1], LocalMemoryPointer(ctx, word_offset));
@@ -678,4 +677,4 @@ void EmitWriteLocal(EmitContext& ctx, Id word_offset, Id value) {
     ctx.OpStore(LocalMemoryPointer(ctx, word_offset), value);
 }
 
-} // namespace Shader::Backend::SPIRV
+}

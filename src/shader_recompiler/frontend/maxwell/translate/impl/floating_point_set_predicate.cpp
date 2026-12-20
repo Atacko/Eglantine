@@ -42,7 +42,7 @@ void FSETP(TranslatorVisitor& v, u64 insn, const IR::F32& src_b) {
     v.ir.SetPred(fsetp.dest_pred_a, result_a);
     v.ir.SetPred(fsetp.dest_pred_b, result_b);
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::FSETP_reg(u64 insn) {
     FSETP(*this, insn, GetFloatReg20(insn));
@@ -56,4 +56,4 @@ void TranslatorVisitor::FSETP_imm(u64 insn) {
     FSETP(*this, insn, GetFloatImm20(insn));
 }
 
-} // namespace Shader::Maxwell
+}

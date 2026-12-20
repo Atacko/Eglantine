@@ -57,7 +57,7 @@ std::optional<u64> TrackIMNMX(Environment& env, Location block_begin, Location& 
         return opcode == Opcode::IMNMX_imm && imnmx.dest_reg == shl_reg;
     });
 }
-} // Anonymous namespace
+}
 
 std::optional<IndirectBranchTableInfo> TrackIndirectBranchTable(Environment& env, Location brx_pos,
                                                                 Location block_begin) {
@@ -104,4 +104,4 @@ std::optional<IndirectBranchTableInfo> TrackIndirectBranchTable(Environment& env
     };
 }
 
-} // namespace Shader::Maxwell
+}

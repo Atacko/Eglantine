@@ -36,4 +36,4 @@ Result IDirectory::GetEntryCount(Out<s64> out_count) {
     R_RETURN(backend->GetEntryCount(out_count));
 }
 
-} // namespace Service::FileSystem
+}

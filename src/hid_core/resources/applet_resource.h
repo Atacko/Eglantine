@@ -17,12 +17,12 @@
 
 namespace Core {
 class System;
-} // namespace Core
+}
 
 namespace Kernel {
 class KEvent;
 class KSharedMemory;
-} // namespace Kernel
+}
 
 namespace Service::HID {
 struct SharedMemoryFormat;
@@ -127,4 +127,4 @@ private:
 
     Core::System& system;
 };
-} // namespace Service::HID
+}

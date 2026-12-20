@@ -21,22 +21,20 @@ using Tegra::Texture::GOB_SIZE_SHIFT;
 using Tegra::Texture::GOB_SIZE_X_SHIFT;
 using Tegra::Texture::GOB_SIZE_Y_SHIFT;
 
-/// The push constant block of block_linear_unswizzle_3d_bcn.comp (std430 offsets in the comments;
-/// `destination` is declared by the shader but not read).
 struct PushConstants {
-    std::array<u32, 3> blocks_dim; // 0
-    u32 bytes_per_block_log2;      // 12
-    std::array<u32, 3> origin;     // 16
-    u32 slice_size;                // 28
-    u32 block_size;                // 32
-    u32 x_shift;                   // 36
-    u32 block_height;              // 40
-    u32 block_height_mask;         // 44
-    u32 block_depth;               // 48
-    u32 block_depth_mask;          // 52
-    u32 native_tiling;             // 56
+    std::array<u32, 3> blocks_dim;
+    u32 bytes_per_block_log2;
+    std::array<u32, 3> origin;
+    u32 slice_size;
+    u32 block_size;
+    u32 x_shift;
+    u32 block_height;
+    u32 block_height_mask;
+    u32 block_depth;
+    u32 block_depth_mask;
+    u32 native_tiling;
     u32 unused_60;
-    std::array<s32, 3> destination; // 64
+    std::array<s32, 3> destination;
     u32 unused_76;
 };
 static_assert(sizeof(PushConstants) == 80);
@@ -46,7 +44,6 @@ static_assert(offsetof(PushConstants, destination) == 64);
 constexpr u32 BINDING_INPUT = 0;
 constexpr u32 BINDING_OUTPUT = 1;
 
-/// The shader's workgroup (local_size 8 x 8 x 4).
 constexpr u32 GROUP_X = 8;
 constexpr u32 GROUP_Y = 8;
 constexpr u32 GROUP_Z = 4;
@@ -60,7 +57,7 @@ u64 Align(u64 value, u64 alignment) {
     return (value + alignment - 1) / alignment * alignment;
 }
 
-} // Anonymous namespace
+}
 
 bool UntileGpu::Supported(const Device& device) {
     static const bool disabled = [] {
@@ -88,12 +85,10 @@ bool UntileGpu::Fits(const Piece& piece) {
         piece.bytes_per_block > 16 || piece.tile_height > 5 || piece.tile_depth > 5) {
         return false;
     }
-    // Byte offsets into the input are 32-bit, and so are the output indices.
     constexpr u64 LIMIT = u64{1} << 32;
     if (InputSize(piece) >= LIMIT || OutputSize(piece) >= LIMIT) {
         return false;
     }
-    // Group counts within the minimum maxComputeWorkGroupCount every device has.
     constexpr u32 MAX_GROUPS = 65535;
     const Params params = MakeParams(piece);
     return (params.elements_x + GROUP_X - 1) / GROUP_X <= MAX_GROUPS &&
@@ -188,8 +183,6 @@ UntileGpu::UntileGpu(const Device& device_) : device{device_} {
             .basePipelineHandle = {},
             .basePipelineIndex = 0,
         },
-        // Built on a worker while the replay creates its own pipelines: the externally
-        // synchronized shared cache is not used (see AstcGpuDecoder).
         VK_NULL_HANDLE);
 }
 
@@ -200,7 +193,6 @@ void UntileGpu::Record(vk::CommandBuffer cmd, VkBuffer input, VkBuffer output,
     cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline);
     for (const Piece& piece : pieces) {
         const Params params = MakeParams(piece);
-        // The u128 / u32 views of the bindings cover whole elements.
         const VkDescriptorBufferInfo input_info{
             .buffer = input,
             .offset = piece.input_offset,
@@ -249,7 +241,7 @@ void UntileGpu::Record(vk::CommandBuffer cmd, VkBuffer input, VkBuffer output,
             .block_height_mask = (1u << piece.tile_height) - 1u,
             .block_depth = piece.tile_depth,
             .block_depth_mask = (1u << piece.tile_depth) - 1u,
-            .native_tiling = 1,
+            .native_tiling = piece.native_tiling ? 1u : 0u,
             .unused_60 = 0,
             .destination = {0, 0, 0},
             .unused_76 = 0,
@@ -261,4 +253,4 @@ void UntileGpu::Record(vk::CommandBuffer cmd, VkBuffer input, VkBuffer output,
     }
 }
 
-} // namespace Vulkan::Nvn
+}

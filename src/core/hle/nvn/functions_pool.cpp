@@ -20,20 +20,8 @@
 #include "core/hle/nvn/hle_call.h"
 #include "core/hle/nvn/hle_runtime.h"
 
-// Pool family: NVNmemoryPool and its builder, NVNtexturePool, NVNsamplerPool. Behaviour ported from
-// nxnative hle_nvn.c ("Memory pools" and "Descriptor pools"). The guest objects only carry the
-// Recorder's tag; pool address, size and flags live in the Recorder.
 namespace Core::NvnHle::Hle {
 
-// ---- Pool table shared with functions_buffer.cpp and functions_event.cpp -----------------------------
-//
-// The Recorder identifies a pool by serial and answers its queries by guest VA of the NVNmemoryPool
-// object. A buffer, an event or a descriptor pool only knows the serial of its pool, yet NVN returns
-// the pool's guest pointer (`BufferGetMemoryPool`, ...) and `BufferMap` needs the pool flags. This
-// table maps serial -> {guest VA, address, flags}. It is written at MemoryPoolInitialize/Finalize
-// only; readers take the mutex briefly (the hot path of the game, MemoryPoolGetFlags, bypasses it).
-// [INFERENCE] Obsolete as soon as the Recorder's BufferInfo / DescriptorPoolInfo carry the pool's VA
-// and flags.
 namespace {
 
 struct PoolEntry {
@@ -47,8 +35,6 @@ class PoolTable {
 public:
     void Insert(u64 serial, const PoolEntry& entry) {
         std::lock_guard lock{mutex};
-        // The object at this VA was initialized again (or belongs to an earlier recorder in unit
-        // tests): its old entry is stale.
         for (auto it = entries.begin(); it != entries.end();) {
             it = it->second.va == entry.va ? entries.erase(it) : std::next(it);
         }
@@ -73,7 +59,6 @@ public:
         out = it->second;
         return true;
     }
-    /// Calls `visit(serial, entry)` for every entry until it returns true.
     template <typename Visitor>
     void ForEach(Visitor&& visit) {
         std::lock_guard lock{mutex};
@@ -90,18 +75,16 @@ private:
 };
 
 PoolTable& Table() {
-    // Leaked on purpose: a late guest call must not meet a destroyed table at process exit.
     static PoolTable* const table = new PoolTable;
     return *table;
 }
 
-} // namespace
+}
 
 bool FindMemoryPoolBySerial(u64 serial, u64& pool_va, u32& flags);
 bool FindMemoryPoolByAddress(VideoCommon::Nvn::Recorder& rec, u64 address, u64& pool_va,
                              u64& offset);
 
-/// Guest VA and flags of the memory pool with `serial`. False when the pool is not tracked.
 bool FindMemoryPoolBySerial(u64 serial, u64& pool_va, u32& flags) {
     PoolEntry entry{};
     if (!Table().FindBySerial(serial, entry)) {
@@ -112,9 +95,6 @@ bool FindMemoryPoolBySerial(u64 serial, u64& pool_va, u32& flags) {
     return true;
 }
 
-/// The memory pool whose storage contains the GPU address `address`: guest VA of the pool object
-/// and the offset of `address` in it. `rec` validates every candidate (the table may hold stale
-/// entries of an earlier recorder in unit tests).
 bool FindMemoryPoolByAddress(VideoCommon::Nvn::Recorder& rec, u64 address, u64& pool_va,
                              u64& offset) {
     bool found = false;
@@ -134,26 +114,39 @@ bool FindMemoryPoolByAddress(VideoCommon::Nvn::Recorder& rec, u64 address, u64& 
     return found;
 }
 
-/// Forgets every pool: serials restart with the next Recorder.
 void ClearPoolTable() {
     Table().Clear();
 }
 
+std::vector<PoolTableEntry> SnapshotPoolTable() {
+    std::vector<PoolTableEntry> out;
+    Table().ForEach([&out](u64 serial, const PoolEntry& entry) {
+        out.push_back({serial, entry.va, entry.address, entry.size, entry.flags, 0});
+        return false;
+    });
+    std::sort(out.begin(), out.end(),
+              [](const PoolTableEntry& a, const PoolTableEntry& b) { return a.serial < b.serial; });
+    return out;
+}
+
+void RestorePoolTable(const std::vector<PoolTableEntry>& entries) {
+    Table().Clear();
+    for (const PoolTableEntry& entry : entries) {
+        Table().Insert(entry.serial, PoolEntry{entry.va, entry.address, entry.size, entry.flags});
+    }
+}
+
 namespace {
 
-// NVNmemoryPoolBuilder in place (nxnative pool_builder_t, 0x20 of the builder's 0x40 bytes).
 constexpr u64 PbDevice = 0x00;
 constexpr u64 PbMemory = 0x08;
 constexpr u64 PbSize = 0x10;
 constexpr u64 PbFlags = 0x18;
 constexpr u64 PbNativeHandle = 0x20;
 
-// NVNmappingRequest (0x28 bytes): {pool, physical offset, virtual offset, size, storage class}.
 constexpr u64 MapRequestStride = 0x28;
-/// Requests per kernel call in the SDK's MapVirtual (3.2.0 sdk+0x5f1620).
 constexpr s32 MapRequestBatch = 512;
 
-// NVNmemoryPoolFlags (nvn.h).
 constexpr u32 PoolCpuNoAccess = 0x1;
 constexpr u32 PoolCpuUncached = 0x2;
 constexpr u32 PoolCpuCached = 0x4;
@@ -162,28 +155,16 @@ constexpr u32 PoolGpuUncached = 0x10;
 constexpr u32 PoolGpuCached = 0x20;
 constexpr u32 PoolPhysical = 0x100;
 constexpr u32 PoolVirtual = 0x200;
-constexpr u32 PoolBuilderDefaultFlags = 0x21; // CPU_NO_ACCESS | GPU_CACHED
+constexpr u32 PoolBuilderDefaultFlags = 0x21;
 
-/// nvnMemoryPoolGetFlags masks the stored flags with 0x1fffff (3.2.0 sdk+0x5e1200); the 1.0.0
-/// SDK (sdk+0x5bd330) with 0x3fffff.
 constexpr u32 PoolGetFlagsMask = 0x1fffff;
 constexpr u32 PoolGetFlagsMaskOlderSdk = 0x3fffff;
 
-/// Storage of a non-virtual pool: address aligned and size a multiple of 4 KiB (3.2.0
-/// sdk+0x5f0cb8, 1.0.0 sdk+0x5ccdc0).
 constexpr u64 PoolStorageAlignment = 0x1000;
-/// The device's pool page (device +0xd8, NVN_DEVICE_INFO_MEMORY_POOL_PAGE_SIZE, 65536 in
-/// functions_device.cpp): size of PHYSICAL and VIRTUAL pools and every MapVirtual offset/size.
 constexpr u64 PoolPageSize = 0x10000;
 
-/// Device flag bit 15 (device +0x8, the builder's flags): CPU-uncached pools become CPU-cached.
 constexpr u32 DeviceFlagUpgradeCpuUncached = 0x8000;
 
-/// The flags MemoryPoolInitialize stores (3.2.0 sdk+0x5e0ea0, 1.0.0 sdk+0x5bcef0): one CPU mode
-/// (UNCACHED over CACHED over NO_ACCESS, UNCACHED when none is set, CACHED instead of UNCACHED on
-/// a device with flag bit 15), one GPU mode (CACHED over UNCACHED over NO_ACCESS, CACHED when none
-/// is set); a PHYSICAL pool has no GPU access and a VIRTUAL pool no CPU access. Bits 6 and up are
-/// kept as given.
 u32 StoredPoolFlags(u32 flags, u32 device_flags) {
     u32 cpu;
     bool uncached;
@@ -222,8 +203,6 @@ u32 StoredPoolFlags(u32 flags, u32 device_flags) {
     return cpu | (flags & ~u32{0x3f}) | gpu;
 }
 
-/// SDK: storage, size and flags are reset, flags to CPU_NO_ACCESS | GPU_CACHED (0x21); the device
-/// is left as it was.
 void nvnMemoryPoolBuilderSetDefaults(Call& c) {
     const u64 builder = c.args.NextPointer();
     c.Store<u64>(builder + PbMemory, 0);
@@ -275,14 +254,6 @@ void nvnMemoryPoolBuilderGetFlags(Call& c) {
     c.ret.SetU32(c.Load<u32>(c.args.NextPointer() + PbFlags));
 }
 
-/// A pool's GPU address is the guest VA of its storage. A virtual pool (flags & 0x200) has no
-/// storage until MapVirtual: the Recorder gives it an address range of its own (see MapVirtual).
-///
-/// SDK (3.2.0 sdk+0x5e0ea0 -> +0x5f0c30 / +0x5f1440, 1.0.0 sdk+0x5bcef0 -> +0x5ccd38 / +0x5cd560)
-/// fails a non-virtual pool whose storage is null or not 4 KiB aligned, whose size is 0 or not a
-/// multiple of 4 KiB, a PHYSICAL pool whose size is not a multiple of the pool page; a VIRTUAL
-/// pool fails with storage, with size 0 or not a multiple of the pool page. The flags it stores
-/// (and GetFlags returns) are normalized, see StoredPoolFlags.
 void nvnMemoryPoolInitialize(Call& c) {
     const u64 pool = c.args.NextPointer();
     const u64 builder = c.args.NextPointer();
@@ -328,23 +299,19 @@ void nvnMemoryPoolFinalize(Call& c) {
     c.rec.MemoryPoolFinalize(pool);
 }
 
-/// Debug labels are for NVN's debugging tools only.
 void nvnPoolSetDebugLabel(Call& c) {
     static_cast<void>(c);
 }
 
-} // namespace
+}
 
 namespace {
 
-/// EDEN_NX2_DIAG_INVALIDATE=1 (measurement only): one log line per Flush/InvalidateMappedRange,
-/// with the first raw words the CPU sees at the range start and where the GPU stands.
 bool DiagMappedRanges() {
     static const bool on = SwitchOn("EDEN_NX2_DIAG_INVALIDATE");
     return on;
 }
 
-/// EDEN_NX2_DIAG_INVALIDATE_WORDS=<n>: how many words those lines show (default 16, at most 64).
 size_t DiagMappedRangeWords() {
     static const size_t count = [] {
         const char* text = std::getenv("EDEN_NX2_DIAG_INVALIDATE_WORDS");
@@ -375,7 +342,7 @@ void LogMappedRange(Call& c, const char* what, u64 address, u64 size, const std:
              c.rec.LastSeq(), c.rec.CompletedSeq(), hex, note);
 }
 
-} // namespace
+}
 
 void NoteMappedRangeWritten(Call& c, u64 address, u64 size) {
     c.rec.NotifyCpuWrite(address, size);
@@ -384,11 +351,6 @@ void NoteMappedRangeWritten(Call& c, u64 address, u64 size) {
     }
 }
 
-/// The CPU is about to read GPU results from [address, address + size) (an invalidate: on the
-/// console it drops stale CPU cache lines; the GPU's writes are already in memory as far as the
-/// GPU has run). The replay lags the guest, so with EDEN_NX2_TRY_INVALIDATE_WRITEBACK the call
-/// waits, bounded, until the submissions made before it that write the range completed on the
-/// host GPU: what the GPU would have written by then on the console (DESIGN.md "Invalidate").
 void InvalidateMappedRange(Call& c, u64 address, u64 size) {
     std::string note;
     const u64 last_seq = c.rec.LastSeq();
@@ -413,7 +375,6 @@ void InvalidateMappedRange(Call& c, u64 address, u64 size) {
         };
         bool done = ready();
         if (!done) {
-            // Slices: the replay reaching the marker wakes nobody, the GPU's completions do.
             while (!done) {
                 const auto waited = std::chrono::steady_clock::now() - begin;
                 if (waited >= std::chrono::milliseconds{limit_ms} || c.runtime.HasFailed()) {
@@ -458,11 +419,6 @@ void InvalidateMappedRange(Call& c, u64 address, u64 size) {
 
 namespace {
 
-/// The CPU side of a pool is guest memory itself: the replay reads it from there (zero-copy import
-/// or the mirror upload). A flush tells the replay which bytes the CPU wrote, so textures stored
-/// there are looked at again on their next use. The GPU's writes reach guest memory when the
-/// GPU runs the write-back (imported pools: the end of the command buffer) or when the submission
-/// completes (mirror pools); an invalidate waits for them with EDEN_NX2_TRY_INVALIDATE_WRITEBACK.
 void nvnMemoryPoolFlushMappedRange(Call& c) {
     const u64 pool = c.args.NextPointer();
     const s64 offset = c.args.NextS64();
@@ -485,17 +441,11 @@ void nvnMemoryPoolInvalidateMappedRange(Call& c) {
     }
 }
 
-/// SDK (3.2.0 sdk+0x5e1140, 1.0.0 sdk+0x5bd260): the storage pointer, NULL when the stored flags
-/// have CPU_NO_ACCESS (always for a virtual pool). EA FC's renderer takes a buffer's GPU address
-/// as GetAddress + (data pointer - Map), with a null data pointer for such a buffer.
 void nvnMemoryPoolMap(Call& c) {
     const auto info = c.rec.QueryMemoryPool(c.args.NextPointer());
     c.ret.SetU64(info && (info->flags & (PoolCpuNoAccess | PoolVirtual)) == 0 ? info->address : 0);
 }
 
-/// SDK (3.2.0 sdk+0x5e1180, 1.0.0 sdk+0x5bd2a0): the pool's GPU address, which a PHYSICAL pool
-/// does not have (it is only reachable through virtual pools; Initialize leaves it 0, 3.2.0
-/// sdk+0x5f1140). The Recorder keeps the physical storage address for MapVirtual.
 void nvnMemoryPoolGetBufferAddress(Call& c) {
     const auto info = c.rec.QueryMemoryPool(c.args.NextPointer());
     c.ret.SetU64(info && (info->flags & PoolPhysical) == 0 ? info->address : 0);
@@ -506,21 +456,22 @@ void nvnMemoryPoolGetSize(Call& c) {
     c.ret.SetU64(info ? info->size : 0);
 }
 
-/// 854 calls per frame: one tag read and a lock-free slab lookup, no allocation.
+bool TryMemoryPoolGetFlags(VideoCommon::Nvn::Recorder& rec, u64& x0, const std::array<u64, 4>&) {
+    const auto flags = rec.TryMemoryPoolFlags(x0);
+    if (!flags) {
+        return false;
+    }
+    const bool older = Runtime::Instance().device.OlderSdk();
+    x0 = *flags & (older ? PoolGetFlagsMaskOlderSdk : PoolGetFlagsMask);
+    return true;
+}
+
 void nvnMemoryPoolGetFlags(Call& c) {
     const auto info = c.rec.QueryMemoryPool(c.args.NextPointer());
     const u32 mask = c.runtime.device.OlderSdk() ? PoolGetFlagsMaskOlderSdk : PoolGetFlagsMask;
     c.ret.SetU32(info ? info->flags & mask : 0);
 }
 
-/// nvnMemoryPoolMapVirtual(pool, count, requests): maps ranges of physical pools into a virtual
-/// pool; the replay keeps the mapping table and resolves the virtual pool's GPU addresses through
-/// it. SDK (3.2.0 sdk+0x5e1190 -> +0x5f1620, 1.0.0 sdk+0x5bd2b0 -> +0x5cd730): fails on a pool
-/// that is not virtual, succeeds with nothing to do for count <= 0, fails a request whose physical
-/// offset, virtual offset or size is not a multiple of the pool page; the kernel refuses ranges
-/// outside the pools (checked here). The SDK hands the requests to the kernel in batches of up
-/// to 512 and stops at the first failing batch, leaving the earlier batches mapped: so does the
-/// HLE (a request array the guest cannot read fails its batch).
 void nvnMemoryPoolMapVirtual(Call& c) {
     const u64 pool = c.args.NextPointer();
     const s32 count = c.args.NextS32();
@@ -558,7 +509,6 @@ void nvnMemoryPoolMapVirtual(Call& c) {
                 return;
             }
             if (r.physical_pool == 0) {
-                // Unmapping: only the virtual range has to be valid.
                 if (r.virtual_offset < 0 || r.size > info->size ||
                     static_cast<u64>(r.virtual_offset) > info->size - r.size) {
                     c.ret.SetBool(false);
@@ -594,11 +544,7 @@ void nvnMemoryPoolMapVirtual(Call& c) {
     c.ret.SetBool(true);
 }
 
-// ---- Texture and sampler pools ---------------------------------------------------------------------------
 
-/// The SDK (3.2.0 sdk+0x5eebe0, 1.0.0 sdk+0x5cad10) writes one reserved descriptor, id 0: a null
-/// texture (block-linear 1D header with address 0). The replay answers an id nothing was
-/// registered at with no texture (DrawContext::TextureOfId), the same null binding.
 void nvnTexturePoolInitialize(Call& c) {
     const u64 texture_pool = c.args.NextPointer();
     const u64 memory_pool = c.args.NextPointer();
@@ -611,8 +557,6 @@ void nvnTexturePoolFinalize(Call& c) {
     c.rec.TexturePoolFinalize(c.args.NextPointer());
 }
 
-/// 46,000 calls in a Donkey Kong Bananza run: the Recorder resolves the texture and the optional
-/// view (16 bytes of GuestTextureView) and stores the host serial in its descriptor table.
 void nvnTexturePoolRegisterTexture(Call& c) {
     const u64 pool = c.args.NextPointer();
     const s32 id = c.args.NextS32();
@@ -621,8 +565,6 @@ void nvnTexturePoolRegisterTexture(Call& c) {
     c.rec.RegisterTexture(pool, id, texture, view);
 }
 
-/// Image descriptors share the texture pool's id space (nxnative: Hyrule Warriors registers the
-/// images its compute shaders write).
 void nvnTexturePoolRegisterImage(Call& c) {
     const u64 pool = c.args.NextPointer();
     const s32 id = c.args.NextS32();
@@ -652,12 +594,6 @@ void nvnTexturePoolGetSize(Call& c) {
     c.ret.SetU32(info ? info->count : 0);
 }
 
-/// The SDK (3.2.0 sdk+0x5ea8d0, 1.0.0 sdk+0x5c6690) writes three reserved sampler descriptors
-/// into the pool, ids 0..2, from builders that differ from SamplerBuilderSetDefaults: wrap
-/// CLAMP_TO_EDGE on all axes, LOD clamp [0, 1000], bias 0, border 0, compare off (func LESS),
-/// reduction AVERAGE; id 0 linear/linear anisotropy 1, id 1 linear/linear anisotropy 2, id 2
-/// nearest/nearest anisotropy 2. The replay resolves sampler ids through the Recorder's table,
-/// so the same samplers are registered there (ids the pool holds; the SDK writes all three).
 VideoCommon::Nvn::SamplerDesc ReservedSampler(u8 filter, f32 max_anisotropy) {
     constexpr u8 WrapClampToEdge = 7;
     constexpr u8 CompareFuncLess = 2;
@@ -680,8 +616,8 @@ void nvnSamplerPoolInitialize(Call& c) {
         c.ret.SetBool(false);
         return;
     }
-    constexpr u8 FilterNearest = 0; // NVN_MIN_FILTER_NEAREST / NVN_MAG_FILTER_NEAREST
-    constexpr u8 FilterLinear = 1;  // NVN_MIN_FILTER_LINEAR / NVN_MAG_FILTER_LINEAR
+    constexpr u8 FilterNearest = 0;
+    constexpr u8 FilterLinear = 1;
     const VideoCommon::Nvn::SamplerDesc reserved[] = {
         ReservedSampler(FilterLinear, 1.0f),
         ReservedSampler(FilterLinear, 2.0f),
@@ -719,7 +655,7 @@ void nvnSamplerPoolGetSize(Call& c) {
     c.ret.SetU32(info ? info->count : 0);
 }
 
-} // namespace
+}
 
 void RegisterPoolFunctions(Registry& registry) {
     NVN_HLE(registry, nvnMemoryPoolBuilderSetDefaults);
@@ -736,7 +672,7 @@ void RegisterPoolFunctions(Registry& registry) {
     NVN_HLE(registry, nvnMemoryPoolMap);
     NVN_HLE(registry, nvnMemoryPoolGetBufferAddress);
     NVN_HLE(registry, nvnMemoryPoolGetSize);
-    NVN_HLE(registry, nvnMemoryPoolGetFlags);
+    registry.Add<&nvnMemoryPoolGetFlags>("nvnMemoryPoolGetFlags", &TryMemoryPoolGetFlags);
     NVN_HLE(registry, nvnMemoryPoolMapVirtual);
     NVN_HLE(registry, nvnMemoryPoolFlushMappedRange);
     NVN_HLE(registry, nvnMemoryPoolInvalidateMappedRange);
@@ -760,4 +696,4 @@ void RegisterPoolFunctions(Registry& registry) {
     registry.Add<&nvnPoolSetDebugLabel>("nvnSamplerPoolSetDebugLabel");
 }
 
-} // namespace Core::NvnHle::Hle
+}

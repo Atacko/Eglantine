@@ -230,7 +230,6 @@ class GamePropertiesFragment : Fragment() {
 
                 var hasError = false
 
-                // normally cant be above 9999
                 if (hoursValue < 0 || hoursValue > 9999) {
                     hoursLayout.error = getString(R.string.hours_must_be_between_0_and_9999)
                     hasError = true
@@ -651,10 +650,6 @@ class GamePropertiesFragment : Fragment() {
             .show()
     }
 
-    /**
-     * Unpacks every package next to the archive, one folder per archive name. The archive itself
-     * is left untouched.
-     */
     private fun extractNup(archive: String) {
         val output = NupTools.defaultExtractPath(archive)
         ProgressDialogFragment.newInstance(
@@ -674,7 +669,6 @@ class GamePropertiesFragment : Fragment() {
         }.show(parentFragmentManager, ProgressDialogFragment.TAG)
     }
 
-    /** Writes the title, publisher and display version the game list reads from the archive. */
     private fun editNupMetadata(archive: String) {
         val metadata = NupTools.probeArchiveMetadata(archive) ?: return
         val dialogView = layoutInflater.inflate(R.layout.dialog_nup_edit, null)
@@ -728,7 +722,6 @@ class GamePropertiesFragment : Fragment() {
         dialog.show()
     }
 
-    /** Packs the dump folder picked here into a .nup next to it. */
     private val nupPackSource =
         registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             if (uri == null) {
@@ -832,10 +825,6 @@ class GamePropertiesFragment : Fragment() {
             }.show(parentFragmentManager, ProgressDialogFragment.TAG)
         }
 
-    /**
-     * Exports the save file located in the given folder path by creating a zip file and opening a
-     * file picker to save.
-     */
     private val exportSaves = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
     ) { result ->
@@ -862,9 +851,6 @@ class GamePropertiesFragment : Fragment() {
         }.show(parentFragmentManager, ProgressDialogFragment.TAG)
     }
 
-    /**
-     * Imports an ini file from external storage to internal app directory and override per-game config
-     */
     private val importConfig = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { result ->
@@ -894,9 +880,6 @@ class GamePropertiesFragment : Fragment() {
         }
     }
 
-    /**
-     * Exports game's config ini to the specified location in external storage
-     */
     private val exportConfig = registerForActivityResult(
         ActivityResultContracts.CreateDocument("text/ini")
     ) { result ->

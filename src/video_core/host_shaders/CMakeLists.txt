@@ -24,6 +24,7 @@ set(SHADER_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/bc_encoder.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/astc_bc.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_bc_copy.comp
+    ${CMAKE_CURRENT_SOURCE_DIR}/nvn_scaled_copy.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/bc7_encoder.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/blit_color_float.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_blit_color_point.frag
@@ -59,6 +60,8 @@ set(SHADER_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_alias_transfer.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_counter.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_mesh_indirect.comp
+    ${CMAKE_CURRENT_SOURCE_DIR}/nvn_mesh_indirect.vert
+    ${CMAKE_CURRENT_SOURCE_DIR}/nvn_mesh_indirect.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_quad_indirect.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_vertex_stage.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_wb_merge.comp
@@ -104,6 +107,7 @@ set(SHADER_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_fidelityfx_fsr_rcas_fp32.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_present.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_present.vert
+    ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_present_area_aligned.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_present_scaleforce_fp16.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_present_scaleforce_fp32.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_quad_indexed.comp
@@ -111,7 +115,6 @@ set(SHADER_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_uint8.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_vertex_repack.comp
 
-    # Snapdragon Game Super Resolution
     ${CMAKE_CURRENT_SOURCE_DIR}/sgsr1_shader.vert
     ${CMAKE_CURRENT_SOURCE_DIR}/sgsr1_shader_mobile.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/sgsr1_shader_mobile_edge_direction.frag
@@ -122,10 +125,8 @@ set(SHADER_FILES
 )
 
 if (HAIKUOS)
-    # glslangValidator WILL crash, glslang will not
     set(GLSLANGVALIDATOR "glslang")
 else()
-    # Normal sane platform who doesn't have a CRASHING glslangValidator
     find_program(GLSLANGVALIDATOR "glslangValidator")
 endif()
 
@@ -144,14 +145,11 @@ set(HOST_SHADERS_INCLUDE ${SHADER_INCLUDE} PARENT_SCOPE)
 set(INPUT_FILE ${CMAKE_CURRENT_SOURCE_DIR}/source_shader.h.in)
 set(HEADER_GENERATOR ${CMAKE_CURRENT_SOURCE_DIR}/StringShaderHeader.cmake)
 
-# Check if `--quiet` is available on host's glslangValidator version
-# glslangValidator prints to STDERR iff an unrecognized flag is passed to it
 execute_process(
     COMMAND
         ${GLSLANGVALIDATOR} ${QUIET_FLAG}
     ERROR_VARIABLE
         GLSLANG_ERROR
-    # STDOUT variable defined to silence unnecessary output during CMake configuration
     OUTPUT_VARIABLE
         GLSLANG_OUTPUT
 )
@@ -164,7 +162,6 @@ endif()
 foreach(SOURCE_FILE IN ITEMS ${SHADER_FILES})
     get_filename_component(FILENAME ${SOURCE_FILE} NAME)
     string(REPLACE "." "_" SHADER_NAME ${FILENAME})
-    # Skip generating source headers on Vulkan exclusive files
     if (NOT ${FILENAME} MATCHES "vulkan.*")
         set(SOURCE_HEADER_FILE ${SHADER_DIR}/${SHADER_NAME}.h)
         add_custom_command(
@@ -176,11 +173,9 @@ foreach(SOURCE_FILE IN ITEMS ${SHADER_FILES})
                 ${SOURCE_FILE}
             DEPENDS
                 ${INPUT_FILE}
-                # HEADER_GENERATOR should be included here but msbuild seems to assume it's always modified
         )
         set(SHADER_HEADERS ${SHADER_HEADERS} ${SOURCE_HEADER_FILE})
     endif()
-    # Skip compiling to SPIR-V OpenGL exclusive files
     if (NOT ${FILENAME} MATCHES "opengl.*")
         set(SPIRV_DEPENDS)
         if (FILENAME STREQUAL "astc_bc.comp")
@@ -206,8 +201,36 @@ foreach(SOURCE_FILE IN ITEMS ${SHADER_FILES})
     endif()
 endforeach()
 
-# Integer variants of the MSAA conversion shaders. They only differ from the float
-# source in the sampler and output types, so they are generated from it via defines.
+set(NVN_WB_MERGE_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/nvn_wb_merge.comp)
+set(NVN_WB_MERGE_SUBGROUP_HEADER ${SHADER_DIR}/nvn_wb_merge_subgroup_comp_spv.h)
+add_custom_command(
+    OUTPUT ${NVN_WB_MERGE_SUBGROUP_HEADER}
+    COMMAND
+        ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} ${GLSL_FLAGS} -DNVN_WB_SUBGROUP=1
+        --variable-name NVN_WB_MERGE_SUBGROUP_COMP_SPV -o ${NVN_WB_MERGE_SUBGROUP_HEADER}
+        ${NVN_WB_MERGE_SOURCE} --target-env ${SPIR_V_VERSION}
+    DEPENDS ${NVN_WB_MERGE_SOURCE}
+)
+list(APPEND SHADER_HEADERS ${NVN_WB_MERGE_SUBGROUP_HEADER})
+
+foreach(FILENAME IN ITEMS astc_decoder.comp astc_bc.comp)
+    string(REPLACE "." "_" SHADER_NAME "nvn_${FILENAME}")
+    string(TOUPPER "${SHADER_NAME}_SPV" SPIRV_VARIABLE_NAME)
+    set(SPIRV_HEADER_FILE ${SHADER_DIR}/${SHADER_NAME}_spv.h)
+    set(SPIRV_DEPENDS)
+    if (FILENAME STREQUAL "astc_bc.comp")
+        set(SPIRV_DEPENDS astc_decode.glsl astc_bc.glsl bcn_encode.glsl)
+    endif()
+    add_custom_command(
+        OUTPUT ${SPIRV_HEADER_FILE}
+        COMMAND ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} ${GLSL_FLAGS} -DNVN_ASTC=1
+            --variable-name ${SPIRV_VARIABLE_NAME} -o ${SPIRV_HEADER_FILE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/${FILENAME} --target-env ${SPIR_V_VERSION}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${FILENAME} ${SPIRV_DEPENDS}
+    )
+    list(APPEND SHADER_HEADERS ${SPIRV_HEADER_FILE})
+endforeach()
+
 set(SHADER_TYPE_VARIANTS
     "convert_msaa_to_non_msaa.frag|sint|isampler2DMS|ivec4"
     "convert_msaa_to_non_msaa.frag|uint|usampler2DMS|uvec4"
@@ -244,9 +267,6 @@ foreach(VARIANT IN ITEMS ${SHADER_TYPE_VARIANTS})
     set(SHADER_HEADERS ${SHADER_HEADERS} ${VARIANT_HEADER_FILE})
 endforeach()
 
-# AMD FidelityFX Super Resolution 3.1 upscaler (externals/FidelityFX-SDK, unmodified): the SDK's
-# Vulkan pass files, compiled with one set of options (render-size motion vectors, reversed depth,
-# HDR colour, reference Lanczos), plus the sharpening and the no-wave-operation SPD variants.
 set(FSR3_GPU_DIR ${CMAKE_SOURCE_DIR}/externals/FidelityFX-SDK/include/FidelityFX/gpu)
 set(FSR3_PASS_DIR ${CMAKE_SOURCE_DIR}/externals/FidelityFX-SDK/shaders/fsr3upscaler)
 file(GLOB FSR3_GPU_FILES ${FSR3_GPU_DIR}/*.h ${FSR3_GPU_DIR}/fsr1/*.h ${FSR3_GPU_DIR}/spd/*.h
@@ -260,10 +280,8 @@ set(FSR3_FLAGS
     -DFFX_FSR3UPSCALER_OPTION_POSTPROCESSLOCKSTATUS_SAMPLERS_USE_DATA_HALF=0
     -DFFX_FSR3UPSCALER_OPTION_UPSAMPLE_USE_LANCZOS_TYPE=2
     -DFFX_FSR3UPSCALER_OPTION_REPROJECT_USE_LANCZOS_TYPE=0
-    -DFFX_FSR3UPSCALER_OPTION_HDR_COLOR_INPUT=1
     -DFFX_FSR3UPSCALER_OPTION_LOW_RESOLUTION_MOTION_VECTORS=1
     -DFFX_FSR3UPSCALER_OPTION_JITTERED_MOTION_VECTORS=0
-    -DFFX_FSR3UPSCALER_OPTION_INVERTED_DEPTH=1
 )
 set(FSR3_VARIANTS
     "prepare_inputs|prepare_inputs|none"
@@ -279,6 +297,7 @@ set(FSR3_VARIANTS
     "rcas|rcas|none"
 )
 
+foreach(FSR3_PROFILE IN ITEMS hdr ldr)
 foreach(VARIANT IN ITEMS ${FSR3_VARIANTS})
     string(REPLACE "|" ";" VARIANT_PARTS "${VARIANT}")
     list(GET VARIANT_PARTS 0 FSR3_NAME)
@@ -291,6 +310,14 @@ foreach(VARIANT IN ITEMS ${FSR3_VARIANTS})
         list(APPEND FSR3_DEFINE -DFFX_FSR3UPSCALER_OPTION_APPLY_SHARPENING=0)
     endif()
     set(FSR3_SOURCE ${FSR3_PASS_DIR}/ffx_fsr3upscaler_${FSR3_PASS}_pass.glsl)
+    if (FSR3_PROFILE STREQUAL "ldr")
+        set(FSR3_PROFILE_FLAGS -DFFX_FSR3UPSCALER_OPTION_HDR_COLOR_INPUT=0
+                               -DFFX_FSR3UPSCALER_OPTION_INVERTED_DEPTH=0)
+        string(APPEND FSR3_NAME "_ldr")
+    else()
+        set(FSR3_PROFILE_FLAGS -DFFX_FSR3UPSCALER_OPTION_HDR_COLOR_INPUT=1
+                               -DFFX_FSR3UPSCALER_OPTION_INVERTED_DEPTH=1)
+    endif()
     string(TOUPPER fsr3_upscaler_${FSR3_NAME}_comp_spv FSR3_VARIABLE_NAME)
     set(FSR3_HEADER_FILE ${SHADER_DIR}/fsr3_upscaler_${FSR3_NAME}_comp_spv.h)
     add_custom_command(
@@ -298,7 +325,7 @@ foreach(VARIANT IN ITEMS ${FSR3_VARIANTS})
             ${FSR3_HEADER_FILE}
         COMMAND
             ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} -S comp -I"${FSR3_GPU_DIR}"
-            -I"${FSR3_GPU_DIR}/fsr3upscaler" ${FSR3_FLAGS} ${FSR3_DEFINE}
+            -I"${FSR3_GPU_DIR}/fsr3upscaler" ${FSR3_FLAGS} ${FSR3_PROFILE_FLAGS} ${FSR3_DEFINE}
             --variable-name ${FSR3_VARIABLE_NAME} -o ${FSR3_HEADER_FILE} ${FSR3_SOURCE}
             --target-env ${SPIR_V_VERSION}
         MAIN_DEPENDENCY
@@ -307,6 +334,7 @@ foreach(VARIANT IN ITEMS ${FSR3_VARIANTS})
             ${FSR3_GPU_FILES}
     )
     set(SHADER_HEADERS ${SHADER_HEADERS} ${FSR3_HEADER_FILE})
+endforeach()
 endforeach()
 
 foreach(FILEPATH IN ITEMS ${FIDELITYFX_FILES})
@@ -323,7 +351,6 @@ foreach(FILEPATH IN ITEMS ${FIDELITYFX_FILES})
             ${SOURCE_FILE}
         DEPENDS
             ${INPUT_FILE}
-            # HEADER_GENERATOR should be included here but msbuild seems to assume it's always modified
     )
     set(SHADER_HEADERS ${SHADER_HEADERS} ${SOURCE_HEADER_FILE})
 endforeach()

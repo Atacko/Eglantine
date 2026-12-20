@@ -64,7 +64,7 @@ void HADD2(TranslatorVisitor& v, u64 insn, bool sat, bool abs_b, bool neg_b, Swi
     HADD2(v, insn, hadd2.merge, hadd2.ftz != 0, sat, hadd2.abs_a != 0, hadd2.neg_a != 0,
           hadd2.swizzle_a, abs_b, neg_b, swizzle_b, src_b);
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::HADD2_reg(u64 insn) {
     union {
@@ -121,4 +121,4 @@ void TranslatorVisitor::HADD2_32I(u64 insn) {
     HADD2(*this, insn, Merge::H1_H0, hadd2.ftz != 0, hadd2.sat != 0, false, hadd2.neg_a != 0,
           hadd2.swizzle_a, false, false, Swizzle::H1_H0, ir.Imm32(imm));
 }
-} // namespace Shader::Maxwell
+}

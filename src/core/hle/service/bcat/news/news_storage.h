@@ -97,4 +97,4 @@ private:
     size_t open_counter{};
 };
 
-} // namespace Service::News
+}

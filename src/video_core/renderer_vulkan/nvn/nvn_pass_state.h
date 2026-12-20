@@ -1,20 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// What the draw path has already recorded into the OPEN render pass of a command buffer, so a draw
-// that would record the same thing again records nothing (tests: src/tests/nvn/pass_state.cpp).
-//
-// The state is valid between a pass begin and its end only: every other recorder (compute, copies,
-// masked clears, present blits, the start of a command buffer) works outside a pass, so it can have
-// disturbed anything and `Reset` runs at every pass begin, every pass end and every command buffer
-// start. Inside the pass only draws record commands, so the Vulkan state is exactly what this
-// class remembers. Vulkan rules relied on (spec "Pipeline Layout Compatibility"):
-//  - Vertex and index buffer bindings and push descriptor contents survive a pipeline bind; a
-//    different pipeline layout object disturbs the push descriptor set, so descriptors are only
-//    skipped while the bound layout is the very same object (identity, not compatibility).
-//  - Push constants survive a pipeline bind whose layout has identical push constant ranges; every
-//    graphics layout of the replay that uses push constants has the same single range, one without
-//    them disturbs the values.
 
 #pragma once
 
@@ -32,7 +18,6 @@
 
 namespace Vulkan::Nvn {
 
-/// Preserve exact floating-point bits when deciding whether dynamic state changed.
 template <typename T>
 [[nodiscard]] bool ReplaceDynamicState(T& current, const T& value, bool elide) {
     static_assert(std::is_trivially_copyable_v<T>);
@@ -43,24 +28,17 @@ template <typename T>
     return true;
 }
 
-/// Levels and layers of an image (a feedback copy, or what a draw samples).
 struct SubresourceSpan {
     u32 level{0};
     u32 levels{0};
     u32 layer{0};
     u32 layers{0};
-    /// True when every level and layer of `other` is inside this span.
     [[nodiscard]] constexpr bool Covers(const SubresourceSpan& other) const noexcept {
         return other.level >= level && other.level + other.levels <= level + levels &&
                other.layer >= layer && other.layer + other.layers <= layer + layers;
     }
 };
 
-/// The epoch that decides whether the scratch copy of a sampled render target is current. The
-/// scratch holds the source as of the epoch it was copied in; anything the guest can order against
-/// the sampled texture starts a new epoch: a change of the bound render targets (a mip chain: pass
-/// k renders level k, the next target change starts the epoch in which level k is sampled), a game
-/// Barrier, and every pass end except the break of a feedback copy itself (it copies right away).
 struct FeedbackEpoch {
     u64 value{1};
     void OnTargetChange() noexcept {
@@ -76,8 +54,6 @@ struct FeedbackEpoch {
     }
 };
 
-/// What a feedback scratch holds: the source it was copied from, who copied it, in which epoch and
-/// which levels/layers.
 template <typename Source>
 struct FeedbackSnapshot {
     std::weak_ptr<Source> from;
@@ -92,8 +68,6 @@ struct FeedbackSnapshot {
         epoch = now;
         span = copied;
     }
-    /// True when a draw of `context` in epoch `now` that samples `wanted` of `source` can use the
-    /// scratch without copying again.
     [[nodiscard]] bool Serves(const std::shared_ptr<Source>& source, const void* context, u64 now,
                               const SubresourceSpan& wanted) const {
         return by == context && epoch == now && !from.owner_before(source) &&
@@ -101,10 +75,6 @@ struct FeedbackSnapshot {
     }
 };
 
-/// The rescaling words and the down factor of a draw (Resolution scaling; all zero / 1.0 when the
-/// pass is guest-sized): the part of the push constants that changes between draws. Declared
-/// outside PassBoundState: a default argument and a member initializer of the class use it while
-/// the class is incomplete, which a nested type with default member initializers does not allow.
 struct PassPushWords {
     std::array<u32, 6> words{};
     float down_factor{1.0f};
@@ -115,7 +85,6 @@ class PassBoundState {
 public:
     static constexpr u32 MAX_STREAMS = 32;
 
-    /// One write of a descriptor set, as the replay builds them: binding, type, array size.
     struct WriteSig {
         u32 binding;
         u32 type;
@@ -140,8 +109,6 @@ public:
         index_valid_ = false;
     }
 
-    /// A graphics pipeline with `layout` is bound (its first draw in the pass, or a change).
-    /// `uses_push_constants`: the layout has the push constant range.
     void OnPipelineBind(VkPipelineLayout layout, bool uses_push_constants) noexcept {
         if (layout == layout_) {
             return;
@@ -158,8 +125,6 @@ public:
 
     using PushWords = PassPushWords;
 
-    /// True when the push constants (rescaling words, down factor and, with `needs_area`, the
-    /// render area) the draw would push are already in place; otherwise marks them pushed.
     [[nodiscard]] bool TakePushConstants(bool needs_area, const PushWords& pushed = {}) noexcept {
         if (constants_ && (!needs_area || area_) && pushed == words_) {
             return true;
@@ -170,8 +135,6 @@ public:
         return false;
     }
 
-    /// True when the descriptor writes (`writes`, flat `buffers` and `images` of all of them) are
-    /// exactly what is bound for `layout` already. Otherwise remembers them as bound.
     [[nodiscard]] bool TakeDescriptors(VkPipelineLayout layout, const std::vector<WriteSig>& writes,
                                        const std::vector<VkDescriptorBufferInfo>& buffers,
                                        const std::vector<ImageSig>& images) {
@@ -186,8 +149,6 @@ public:
         template_descriptors_ = false;
         return false;
     }
-    /// Fast path when `layout` uses a fixed DescriptorUpdateTemplate shape: skips building
-    /// WriteSig / ImageSig vectors and compares only the bound buffer and image infos.
     [[nodiscard]] bool TakeTemplateDescriptors(VkPipelineLayout layout,
                                                std::span<const VkDescriptorBufferInfo> buffers,
                                                std::span<const VkDescriptorImageInfo> images) {
@@ -201,13 +162,11 @@ public:
         descriptors_ = false;
         return false;
     }
-    /// The next descriptor push is not comparable (a write carries texel buffer views).
     void ForgetDescriptors() noexcept {
         descriptors_ = false;
         template_descriptors_ = false;
     }
 
-    /// True when the bindless descriptor set for `layout` is already bound in this pass.
     [[nodiscard]] bool TakeBindlessSet(VkPipelineLayout layout, VkDescriptorSet set) noexcept {
         if (layout == layout_ && set != VK_NULL_HANDLE && bindless_set_ == set) {
             return true;
@@ -219,8 +178,6 @@ public:
         bindless_set_ = VK_NULL_HANDLE;
     }
 
-    /// True when vertex stream `stream` already has this buffer and offset bound; otherwise
-    /// remembers it as bound.
     [[nodiscard]] bool TakeStream(u32 stream, VkBuffer buffer, VkDeviceSize offset) noexcept {
         if (stream >= MAX_STREAMS) {
             return false;
@@ -248,7 +205,6 @@ public:
         index_type_ = type;
         return false;
     }
-    /// An index buffer was bound outside TakeIndexBuffer (generated indices).
     void ForgetIndexBuffer() noexcept {
         index_valid_ = false;
     }
@@ -293,10 +249,13 @@ private:
     VkIndexType index_type_{VK_INDEX_TYPE_UINT16};
 };
 
-/// Images that flip between attachment and sampled use, with the layout they are sampled in
-/// (DrawContext::flip_targets, moved to it when a pass begins). Learned from layout breaks, at
-/// most CAPACITY; a full list replaces the entry used longest ago, so it keeps learning the
-/// targets of the scene in use (the images of earlier scenes stay alive in the storage cache).
+[[nodiscard]] constexpr bool IsFlipTargetLayout(VkImageLayout layout) {
+    return layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ||
+           layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL ||
+           layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL ||
+           layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+}
+
 template <typename T>
 class FlipTargetList {
 public:
@@ -304,35 +263,39 @@ public:
     struct Entry {
         std::weak_ptr<T> target;
         VkImageLayout sampled_layout;
-        u64 used; ///< clock at the last Note or Touch
+        u64 used;
+        std::shared_ptr<const VkImageLayout> hint;
+
+        [[nodiscard]] bool MayNeedFlip() const {
+            return !hint || IsFlipTargetLayout(*hint);
+        }
     };
 
-    /// A layout break of `target`, sampled in `layout`. True when a full list replaced an entry.
-    bool Note(const std::shared_ptr<T>& target, VkImageLayout layout) {
+    bool Note(const std::shared_ptr<T>& target, VkImageLayout layout,
+              const std::shared_ptr<const VkImageLayout>& hint = {}) {
         ++clock;
         for (Entry& entry : entries) {
             if (!entry.target.owner_before(target) && !target.owner_before(entry.target)) {
                 entry.sampled_layout = layout;
+                entry.hint = hint;
                 entry.used = clock;
                 return false;
             }
         }
         if (entries.size() < CAPACITY) {
-            entries.push_back({target, layout, clock});
+            entries.push_back({target, layout, clock, hint});
             return false;
         }
         Entry* oldest = &entries.front();
         for (Entry& entry : entries) {
             oldest = entry.used < oldest->used ? &entry : oldest;
         }
-        *oldest = {target, layout, clock};
+        *oldest = {target, layout, clock, hint};
         return true;
     }
-    /// Entry `index` was found rendered to when a pass began: still in use.
     void Touch(size_t index) {
         entries[index].used = ++clock;
     }
-    /// Forgets entry `index` (its image is gone); the last entry takes its place.
     void Erase(size_t index) {
         entries[index] = std::move(entries.back());
         entries.pop_back();
@@ -349,4 +312,4 @@ private:
     u64 clock{0};
 };
 
-} // namespace Vulkan::Nvn
+}

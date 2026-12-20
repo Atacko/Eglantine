@@ -14,24 +14,19 @@
 #include "core/hle/nvn/hle_call.h"
 #include "core/hle/nvn/hle_runtime.h"
 
-// Sync family: NVNsync. `nvnQueueFenceSync` and `nvnQueueWaitSync` live in functions_queue.cpp (the
-// Recorder fences the sync with the sequence number of the submission).
 namespace Core::NvnHle::Hle {
 namespace {
 
-// NVNsyncWaitResult.
 constexpr u32 SyncAlreadySignaled = 0;
 constexpr u32 SyncConditionSatisfied = 1;
 constexpr u32 SyncTimeoutExpired = 2;
 constexpr u32 SyncFailed = 3;
 
-/// NVN's "wait forever" is ~0ULL; anything beyond a year is treated as infinite as well (and keeps
-/// the deadline arithmetic of the waits away from overflow).
 constexpr u64 InfiniteTimeoutNs = u64{365} * 24 * 3600 * 1'000'000'000ULL;
 
 void nvnSyncInitialize(Call& c) {
     const u64 sync = c.args.NextPointer();
-    static_cast<void>(c.args.NextPointer()); // device
+    static_cast<void>(c.args.NextPointer());
     c.ret.SetBool(c.rec.SyncInitialize(sync));
 }
 
@@ -43,16 +38,6 @@ void nvnSyncSetDebugLabel(Call& c) {
     static_cast<void>(c);
 }
 
-/// BLOCKING. SDK (3.2.0 sdk+0x5ec180, 1.0.0 sdk+0x5c8300), in this order: a sync that was only
-/// initialized (nothing fenced or signalled it) FAILS; a signalled sync (a completed fence, or the
-/// sync nvnWindowAcquireTexture hands back, Recorder::SyncSetSignaled) is ALREADY_SIGNALED,
-/// whatever the timeout; otherwise the wait runs to a deadline of timeout / 1000 microseconds
-/// (~0 waits forever), so a timeout below 1000 ns polls once and expires at once, and a fence
-/// that completes before the deadline is CONDITION_SATISFIED.
-///
-/// A fenced sync is signaled once the GPU completed the submission that carried the fence. A
-/// waiting guest thread sleeps in the kernel until the Recorder's completion callback wakes it
-/// (Runtime::WakeWaiters), so the physical core keeps running other guest threads meanwhile.
 void nvnSyncWait(Call& c) {
     const u64 sync = c.args.NextPointer();
     const u64 timeout = c.args.NextU64();
@@ -91,14 +76,13 @@ void nvnSyncWait(Call& c) {
                               fmt::format("completed={}", rec.CompletedSeq()));
     }
     {
-        signaled = c.WaitUntil([&rec, fence] { return rec.CompletedSeq() >= fence; }, wait);
+        signaled = c.runtime.WaitUntil(c.system, [&rec, fence] { return rec.CompletedSeq() >= fence; },
+                                       wait, std::source_location::current(), 0, fence);
     }
     if (timeline) {
         Runtime::TimelineNote("guest_wait_end", fence);
     }
     if (stats) {
-        // Which fence the game waits for and how deep the queue is (Phase 4 diagnosis of the serial
-        // CPU/GPU frame): fence == last means the game waits for everything it submitted.
         static Common::BootCounter logged;
         const auto waited_us = std::chrono::duration_cast<std::chrono::microseconds>(
                                    std::chrono::steady_clock::now() - begin)
@@ -120,9 +104,9 @@ void nvnSyncWait(Call& c) {
 constexpr s32 SyncInteropUnavailable = 4;
 
 void nvnSyncInitializeFromFencedGLSync(Call& c) {
-    static_cast<void>(c.args.NextPointer()); // sync
-    static_cast<void>(c.args.NextPointer()); // device
-    static_cast<void>(c.args.NextU64());     // GL sync
+    static_cast<void>(c.args.NextPointer());
+    static_cast<void>(c.args.NextPointer());
+    static_cast<void>(c.args.NextU64());
     if (const u64 result = c.args.NextPointer()) {
         c.Store<s32>(result, SyncInteropUnavailable);
     }
@@ -133,7 +117,7 @@ void nvnSyncCreateGLSync(Call& c) {
     c.ret.SetU32(SyncInteropUnavailable);
 }
 
-} // namespace
+}
 
 void RegisterSyncFunctions(Registry& registry) {
     NVN_HLE(registry, nvnSyncInitialize);
@@ -144,4 +128,4 @@ void RegisterSyncFunctions(Registry& registry) {
     NVN_HLE(registry, nvnSyncCreateGLSync);
 }
 
-} // namespace Core::NvnHle::Hle
+}

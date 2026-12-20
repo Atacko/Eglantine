@@ -12,7 +12,6 @@
 
 namespace Common {
 
-/// A string-based key-value container supporting serializing to and deserializing from a string
 class ParamPackage {
 public:
     using DataType = ::Common::unordered_map<std::string, std::string>;
@@ -41,4 +40,4 @@ private:
     DataType data;
 };
 
-} // namespace Common
+}

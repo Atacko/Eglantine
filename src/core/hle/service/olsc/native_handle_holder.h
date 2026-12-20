@@ -30,4 +30,4 @@ private:
     Kernel::KEvent* event{};
 };
 
-} // namespace Service::OLSC
+}

@@ -47,4 +47,4 @@ public:
     Result GetDocumentInterface(Out<SharedPointer<IDocumentInterface>> out_interface);
 };
 
-} // namespace Service::NS
+}

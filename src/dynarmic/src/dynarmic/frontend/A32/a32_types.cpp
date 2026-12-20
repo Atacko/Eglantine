@@ -60,4 +60,4 @@ std::string RegListToString(RegList reg_list) {
     return ret;
 }
 
-}  // namespace Dynarmic::A32
+}

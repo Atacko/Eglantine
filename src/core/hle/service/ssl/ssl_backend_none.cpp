@@ -16,4 +16,4 @@ Result CreateSSLConnectionBackend(std::unique_ptr<SSLConnectionBackend>* out_bac
     return ResultInternalError;
 }
 
-} // namespace Service::SSL
+}

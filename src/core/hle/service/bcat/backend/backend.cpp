@@ -117,4 +117,4 @@ std::optional<std::vector<u8>> NullBcatBackend::GetLaunchParameter(Kernel::Kerne
     return std::nullopt;
 }
 
-} // namespace Service::BCAT
+}

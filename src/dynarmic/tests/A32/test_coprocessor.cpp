@@ -21,9 +21,9 @@ using namespace Dynarmic;
 struct CP15State {
     u32 cp15_thread_uprw = 0;
     u32 cp15_thread_uro = 0;
-    u32 cp15_flush_prefetch_buffer = 0;  ///< dummy value
-    u32 cp15_data_sync_barrier = 0;      ///< dummy value
-    u32 cp15_data_memory_barrier = 0;    ///< dummy value
+    u32 cp15_flush_prefetch_buffer = 0;
+    u32 cp15_data_sync_barrier = 0;
+    u32 cp15_data_memory_barrier = 0;
 };
 
 class TestCP15 final : public Dynarmic::A32::Coprocessor {
@@ -107,7 +107,6 @@ CallbackOrAccessTwoWords TestCP15::CompileSendTwoWords([[maybe_unused]] bool two
 }
 
 CallbackOrAccessOneWord TestCP15::CompileGetOneWord(bool two, unsigned opc1, CoprocReg CRn, CoprocReg CRm, unsigned opc2) {
-    // TODO(merry): Privileged CP15 registers
 
     if (!two && CRn == CoprocReg::C13 && opc1 == 0 && CRm == CoprocReg::C0) {
         switch (opc2) {
@@ -153,11 +152,11 @@ TEST_CASE("arm: Test coprocessor (Read TPIDRURO)", "[arm][A32]") {
     jit.Regs()[0] = 0xaaaa;
 
     test_env.code_mem = {
-        0xee1d1f70,  // mrc p15, 0, r1, c13, c0, 3 (Read TPIDRURO into R1)
-        0xeafffffe,  // b +#0
+        0xee1d1f70,
+        0xeafffffe,
     };
 
-    jit.SetCpsr(0x000001d0);  // User-mode
+    jit.SetCpsr(0x000001d0);
 
     test_env.ticks_left = 2;
     CheckedRun([&]() { jit.Run(); });
@@ -175,11 +174,11 @@ TEST_CASE("arm: Test coprocessor (Read TPIDRURW)", "[arm][A32]") {
     jit.Regs()[0] = 0xaaaa;
 
     test_env.code_mem = {
-        0xee1d1f50,  // mrc p15, 0, r1, c13, c0, 2 (Read TPIDRURW into R1)
-        0xeafffffe,  // b +#0
+        0xee1d1f50,
+        0xeafffffe,
     };
 
-    jit.SetCpsr(0x000001d0);  // User-mode
+    jit.SetCpsr(0x000001d0);
 
     test_env.ticks_left = 2;
     CheckedRun([&]() { jit.Run(); });
@@ -197,11 +196,11 @@ TEST_CASE("arm: Test coprocessor (Write TPIDRURW)", "[arm][A32]") {
     jit.Regs()[0] = 0xaaaa;
 
     test_env.code_mem = {
-        0xee0d0f50,  // mcr p15, 0, r0, c13, c0, 2 (Write R0 into TPIDRURW)
-        0xeafffffe,  // b +#0
+        0xee0d0f50,
+        0xeafffffe,
     };
 
-    jit.SetCpsr(0x000001d0);  // User-mode
+    jit.SetCpsr(0x000001d0);
 
     test_env.ticks_left = 2;
     CheckedRun([&]() { jit.Run(); });
@@ -219,11 +218,11 @@ TEST_CASE("arm: Test coprocessor (DMB)", "[arm][A32]") {
     jit.Regs()[0] = 0xaaaa;
 
     test_env.code_mem = {
-        0xee070fba,  // mcr p15, 0, r0, c7, c10, 5 (Data Memory Barrier)
-        0xeafffffe,  // b +#0
+        0xee070fba,
+        0xeafffffe,
     };
 
-    jit.SetCpsr(0x000001d0);  // User-mode
+    jit.SetCpsr(0x000001d0);
 
     test_env.ticks_left = 2;
     CheckedRun([&]() { jit.Run(); });

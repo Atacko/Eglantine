@@ -16,4 +16,4 @@ namespace Service::VI {
 
 void LoopProcess(Core::System& system, std::stop_token token);
 
-} // namespace Service::VI
+}

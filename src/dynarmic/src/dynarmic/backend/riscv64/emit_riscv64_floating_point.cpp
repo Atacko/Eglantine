@@ -460,4 +460,4 @@ void EmitIR<IR::Opcode::FPFixedS64ToSingle>(biscuit::Assembler&, EmitContext&, I
     ASSERT(false && "Unimplemented instruction");
 }
 
-}  // namespace Dynarmic::Backend::RV64
+}

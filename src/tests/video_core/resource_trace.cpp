@@ -91,8 +91,7 @@ TEST_CASE("Resource recorder saves baseline and acknowledged checkpoints", "[res
     for (unsigned i = 1; i < 128; ++i)
         REQUIRE(Trace::BeginDraw(terrain));
     REQUIRE_FALSE(Trace::BeginDraw(terrain));
-    Trace::TickFrame(); // Pin the first terrain frame before ordinary traffic overflows.
-    // Compute writes can leave first_written_frame at zero. They must still coalesce.
+    Trace::TickFrame();
     for (unsigned i = 0; i < 100; ++i)
         Trace::Image("gpu-write", first, 9);
     Trace::Note("normal-producer", R"("outcome":"submitted")", true);
@@ -123,5 +122,5 @@ TEST_CASE("Resource recorder saves baseline and acknowledged checkpoints", "[res
     std::string line;
     while (std::getline(critical, line))
         ++lines;
-    REQUIRE(lines == 7); // Lifecycle events, first GPU write and distinct producers survive.
+    REQUIRE(lines == 7);
 }

@@ -19,4 +19,4 @@ ProcessHolder::~ProcessHolder() {
     this->UnlinkFromMultiWait();
 }
 
-} // namespace Service::AM
+}

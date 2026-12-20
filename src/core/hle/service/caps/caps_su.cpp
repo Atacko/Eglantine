@@ -82,7 +82,6 @@ void IScreenShotApplicationService::CaptureAndSaveScreenshot(AlbumReportOption r
     renderer.RequestScreenshot(
         image_data.data(),
         [attribute, report_option, this](bool invert_y) {
-            // Convert from BGRA to RGBA
             for (std::size_t i = 0; i < image_data.size(); i += bytes_per_pixel) {
                 const u8 temp = image_data[i];
                 image_data[i] = image_data[i + 2];
@@ -97,4 +96,4 @@ void IScreenShotApplicationService::CaptureAndSaveScreenshot(AlbumReportOption r
         Nvnflinger::LayerStackId::Screenshot);
 }
 
-} // namespace Service::Capture
+}

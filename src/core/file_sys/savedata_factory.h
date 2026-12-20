@@ -26,7 +26,6 @@ constexpr const char* GetSaveDataSizeFileName() {
 
 using ProgramId = u64;
 
-/// File system interface to the SaveData archive
 class SaveDataFactory {
 public:
     explicit SaveDataFactory(Core::System& system_, ProgramId program_id_,
@@ -35,6 +34,7 @@ public:
 
     VirtualDir Create(SaveDataSpaceId space, const SaveDataAttribute& meta) const;
     VirtualDir Open(SaveDataSpaceId space, const SaveDataAttribute& meta) const;
+    bool Exists(SaveDataSpaceId space, const SaveDataAttribute& meta) const;
 
     VirtualDir GetSaveDataSpaceDirectory(SaveDataSpaceId space) const;
 
@@ -56,4 +56,4 @@ private:
     bool auto_create{true};
 };
 
-} // namespace FileSys
+}

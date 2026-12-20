@@ -5,10 +5,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 
 #include "video_core/nx2_debug_control.h"
@@ -19,11 +21,16 @@ namespace {
 struct State {
     std::mutex mutex;
     std::condition_variable changed;
+    u64 next_ticket{1};
     std::deque<CaptureRequest> captures;
+    std::unordered_map<u64, Consumer> active_captures;
     std::unordered_map<u64, CaptureResult> finished;
     std::deque<GpuReadRequest> gpu_reads;
+    std::unordered_map<u64, Consumer> active_reads;
     std::unordered_map<u64, GpuReadResult> gpu_read_results;
     std::deque<AstcFusionRequest> astc_fusion;
+    std::array<u32, 2> registered{};
+    ConsumerResolver resolver{};
     std::vector<u64> rejected;
     u64 reject_generation{};
     u64 applied_generation{};
@@ -37,24 +44,61 @@ std::atomic<bool> pending{};
 std::atomic<bool> any_rejected{};
 std::atomic<u64> unreject_epoch{};
 
+size_t Index(Consumer consumer) {
+    return consumer == Consumer::Nvn ? 1 : 0;
+}
+
+const char* ConsumerName(Consumer consumer) {
+    return consumer == Consumer::Nvn ? "VTX-HLE (NVN)" : "emulated GPU";
+}
+
 void UpdatePending() {
     pending.store(!state.captures.empty() || !state.gpu_reads.empty() || state.reject_pending ||
                       !state.astc_fusion.empty(),
                   std::memory_order_relaxed);
 }
 
-} // Anonymous namespace
+std::optional<Consumer> RouteLocked() {
+    const Consumer preferred = state.resolver ? state.resolver() : Consumer::EmulatedGpu;
+    if (state.registered[Index(preferred)] != 0) {
+        return preferred;
+    }
+    const Consumer other =
+        preferred == Consumer::Nvn ? Consumer::EmulatedGpu : Consumer::Nvn;
+    if (state.registered[Index(other)] != 0) {
+        return other;
+    }
+    return std::nullopt;
+}
+
+std::string SubmitErrorLocked() {
+    if (!state.open) {
+        return "the debug session is closed";
+    }
+    if (!RouteLocked()) {
+        return "no Vulkan renderer is running to service the request";
+    }
+    return {};
+}
+
+void ClearRequestsLocked() {
+    state.captures.clear();
+    state.active_captures.clear();
+    state.finished.clear();
+    state.gpu_reads.clear();
+    state.active_reads.clear();
+    state.gpu_read_results.clear();
+    state.astc_fusion.clear();
+    state.reject_pending = false;
+    state.unrejected = false;
+}
+
+}
 
 void BeginSession() {
     std::scoped_lock lock{state.mutex};
-    state.captures.clear();
-    state.finished.clear();
-    state.gpu_reads.clear();
-    state.gpu_read_results.clear();
-    state.astc_fusion.clear();
+    ClearRequestsLocked();
     state.rejected.clear();
-    state.reject_pending = false;
-    state.unrejected = false;
     state.applied_generation = state.reject_generation;
     state.open = true;
     any_rejected.store(false, std::memory_order_relaxed);
@@ -65,12 +109,66 @@ void EndSession() {
     {
         std::scoped_lock lock{state.mutex};
         state.open = false;
-        state.captures.clear();
-        state.gpu_reads.clear();
-        state.astc_fusion.clear();
+        ClearRequestsLocked();
         UpdatePending();
     }
     state.changed.notify_all();
+}
+
+void SetConsumerResolver(ConsumerResolver resolver) {
+    std::scoped_lock lock{state.mutex};
+    state.resolver = resolver;
+}
+
+void RegisterConsumer(Consumer consumer) {
+    std::scoped_lock lock{state.mutex};
+    ++state.registered[Index(consumer)];
+}
+
+void UnregisterConsumer(Consumer consumer) {
+    {
+        std::scoped_lock lock{state.mutex};
+        u32& count = state.registered[Index(consumer)];
+        if (count != 0) {
+            --count;
+        }
+        if (count != 0) {
+            return;
+        }
+        const std::string error = std::string{"the "} + ConsumerName(consumer) +
+                                  " renderer stopped before the request finished";
+        for (auto it = state.active_captures.begin(); it != state.active_captures.end();) {
+            if (it->second == consumer) {
+                state.finished.insert_or_assign(it->first,
+                                                CaptureResult{.error = error, .consumer = consumer});
+                it = state.active_captures.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (auto it = state.active_reads.begin(); it != state.active_reads.end();) {
+            if (it->second == consumer) {
+                GpuReadResult result{};
+                result.error = error;
+                result.consumer = consumer;
+                state.gpu_read_results.insert_or_assign(it->first, std::move(result));
+                it = state.active_reads.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    state.changed.notify_all();
+}
+
+std::optional<Consumer> RoutedConsumer() {
+    std::scoped_lock lock{state.mutex};
+    return RouteLocked();
+}
+
+bool ConsumerRegistered(Consumer consumer) {
+    std::scoped_lock lock{state.mutex};
+    return state.registered[Index(consumer)] != 0;
 }
 
 bool HasRequests() noexcept {
@@ -99,25 +197,36 @@ std::optional<AstcFusionRequest> TakeAstcFusion() {
     return request;
 }
 
-void RequestCapture(CaptureRequest request) {
+Submission RequestCapture(CaptureRequest request) {
     std::scoped_lock lock{state.mutex};
+    if (std::string error = SubmitErrorLocked(); !error.empty()) {
+        return {.error = std::move(error)};
+    }
+    if (!state.captures.empty() || !state.active_captures.empty()) {
+        return {.error = "another capture is in progress"};
+    }
+    request.ticket = state.next_ticket++;
+    const u64 ticket = request.ticket;
     state.captures.push_back(std::move(request));
     UpdatePending();
+    return {.ticket = ticket};
 }
 
-void CancelCapture(u64 id) {
+void CancelCapture(u64 ticket) {
     std::scoped_lock lock{state.mutex};
-    std::erase_if(state.captures, [id](const CaptureRequest& request) { return request.id == id; });
-    state.finished.erase(id);
+    std::erase_if(state.captures,
+                  [ticket](const CaptureRequest& request) { return request.ticket == ticket; });
+    state.active_captures.erase(ticket);
+    state.finished.erase(ticket);
     UpdatePending();
 }
 
-std::optional<CaptureResult> WaitCapture(u64 id, std::chrono::milliseconds timeout) {
+std::optional<CaptureResult> WaitCapture(u64 ticket, std::chrono::milliseconds timeout) {
     std::unique_lock lock{state.mutex};
     state.changed.wait_for(lock, timeout,
-                           [id] { return !state.open || state.finished.contains(id); });
-    const auto it = state.finished.find(id);
-    if (it == state.finished.end()) {
+                           [ticket] { return !state.open || state.finished.contains(ticket); });
+    const auto it = state.finished.find(ticket);
+    if (!state.open || it == state.finished.end()) {
         return std::nullopt;
     }
     CaptureResult result = std::move(it->second);
@@ -125,48 +234,64 @@ std::optional<CaptureResult> WaitCapture(u64 id, std::chrono::milliseconds timeo
     return result;
 }
 
-std::optional<CaptureRequest> TakeCapture() {
+std::optional<CaptureRequest> TakeCapture(Consumer consumer) {
     std::scoped_lock lock{state.mutex};
-    if (state.captures.empty()) {
+    if (!state.open || state.captures.empty() || RouteLocked() != consumer) {
         return std::nullopt;
     }
     CaptureRequest request = std::move(state.captures.front());
     state.captures.pop_front();
+    state.active_captures.insert_or_assign(request.ticket, consumer);
     UpdatePending();
     return request;
 }
 
-void FinishCapture(u64 id, CaptureResult result) {
+bool CaptureLive(u64 ticket) {
+    std::scoped_lock lock{state.mutex};
+    return state.open && state.active_captures.contains(ticket);
+}
+
+void FinishCapture(u64 ticket, CaptureResult result) {
     {
         std::scoped_lock lock{state.mutex};
-        if (!state.open) {
+        const auto it = state.active_captures.find(ticket);
+        if (!state.open || it == state.active_captures.end()) {
             return;
         }
-        state.finished.insert_or_assign(id, std::move(result));
+        result.consumer = it->second;
+        state.active_captures.erase(it);
+        state.finished.insert_or_assign(ticket, std::move(result));
     }
     state.changed.notify_all();
 }
 
-void RequestGpuRead(GpuReadRequest request) {
+Submission RequestGpuRead(GpuReadRequest request) {
     std::scoped_lock lock{state.mutex};
+    if (std::string error = SubmitErrorLocked(); !error.empty()) {
+        return {.error = std::move(error)};
+    }
+    request.ticket = state.next_ticket++;
     state.gpu_reads.push_back(request);
     UpdatePending();
+    return {.ticket = request.ticket};
 }
 
-void CancelGpuRead(u64 id) {
+void CancelGpuRead(u64 ticket) {
     std::scoped_lock lock{state.mutex};
     std::erase_if(state.gpu_reads,
-                  [id](const GpuReadRequest& request) { return request.id == id; });
-    state.gpu_read_results.erase(id);
+                  [ticket](const GpuReadRequest& request) { return request.ticket == ticket; });
+    state.active_reads.erase(ticket);
+    state.gpu_read_results.erase(ticket);
     UpdatePending();
 }
 
-std::optional<GpuReadResult> WaitGpuRead(u64 id, std::chrono::milliseconds timeout) {
+std::optional<GpuReadResult> WaitGpuRead(u64 ticket, std::chrono::milliseconds timeout) {
     std::unique_lock lock{state.mutex};
-    state.changed.wait_for(lock, timeout,
-                           [id] { return !state.open || state.gpu_read_results.contains(id); });
-    const auto it = state.gpu_read_results.find(id);
-    if (it == state.gpu_read_results.end()) {
+    state.changed.wait_for(lock, timeout, [ticket] {
+        return !state.open || state.gpu_read_results.contains(ticket);
+    });
+    const auto it = state.gpu_read_results.find(ticket);
+    if (!state.open || it == state.gpu_read_results.end()) {
         return std::nullopt;
     }
     GpuReadResult result = std::move(it->second);
@@ -174,24 +299,28 @@ std::optional<GpuReadResult> WaitGpuRead(u64 id, std::chrono::milliseconds timeo
     return result;
 }
 
-std::optional<GpuReadRequest> TakeGpuRead() {
+std::optional<GpuReadRequest> TakeGpuRead(Consumer consumer) {
     std::scoped_lock lock{state.mutex};
-    if (state.gpu_reads.empty()) {
+    if (!state.open || state.gpu_reads.empty() || RouteLocked() != consumer) {
         return std::nullopt;
     }
     const GpuReadRequest request = state.gpu_reads.front();
     state.gpu_reads.pop_front();
+    state.active_reads.insert_or_assign(request.ticket, consumer);
     UpdatePending();
     return request;
 }
 
-void FinishGpuRead(u64 id, GpuReadResult result) {
+void FinishGpuRead(u64 ticket, GpuReadResult result) {
     {
         std::scoped_lock lock{state.mutex};
-        if (!state.open) {
+        const auto it = state.active_reads.find(ticket);
+        if (!state.open || it == state.active_reads.end()) {
             return;
         }
-        state.gpu_read_results.insert_or_assign(id, std::move(result));
+        result.consumer = it->second;
+        state.active_reads.erase(it);
+        state.gpu_read_results.insert_or_assign(ticket, std::move(result));
     }
     state.changed.notify_all();
 }
@@ -272,4 +401,4 @@ bool WaitRejectApplied(u64 generation, std::chrono::milliseconds timeout) {
     }) && state.applied_generation >= generation;
 }
 
-} // namespace VideoCore::Nx2Debug
+}

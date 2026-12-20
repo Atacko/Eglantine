@@ -8,8 +8,6 @@
 
 namespace Core::Crypto {
 
-// Basically non-functional class that implements all of the methods that are irrelevant to an
-// EncryptionLayer. Reduces duplicate code.
 class EncryptionLayer : public FileSys::VfsFile {
 public:
     explicit EncryptionLayer(FileSys::VirtualFile base);
@@ -29,4 +27,4 @@ protected:
     FileSys::VirtualFile base;
 };
 
-} // namespace Core::Crypto
+}

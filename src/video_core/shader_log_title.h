@@ -8,10 +8,6 @@
 
 namespace VideoCommon::ShaderLog {
 
-/// Tells the shader log which title it is logging. The log (`Start()`) can exist before the game
-/// is known, so the first hooks that run with the log on call this until the core has set the
-/// program id; after that it is two relaxed loads. Call it before the first Submit of a path, and
-/// from a per-frame hook as a backstop.
 inline void UpdateTitle() {
     if (!Enabled() || TitleKnown()) {
         return;
@@ -23,4 +19,4 @@ inline void UpdateTitle() {
     SetTitle(title_id, {});
 }
 
-} // namespace VideoCommon::ShaderLog
+}

@@ -71,4 +71,4 @@ private:
     Scheduler& scheduler;
 };
 
-} // namespace Vulkan
+}

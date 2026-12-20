@@ -92,11 +92,7 @@ struct RuntimeInfo {
     std::array<u32, 2> clip_distance_locations{~0U, ~0U};
     bool clip_distance_varying_input{};
     bool clip_distance_varying_output{};
-    /// Fragment stage after a mesh program: generic inputs it writes per primitive.
     std::bitset<32> per_primitive_generics{};
-    /// Screen-linear generics the fragment stage reads: the last vertex stage writes them times
-    /// w, the fragment stage reads them perspective-correct times FragCoord.w (see
-    /// ScreenLinearGenerics in vk_pipeline_cache.cpp).
     std::bitset<32> screen_linear_generics{};
     std::map<IR::Attribute, IR::Attribute> previous_stage_legacy_stores_mapping;
 
@@ -115,41 +111,27 @@ struct RuntimeInfo {
     std::optional<CompareFunction> alpha_test_func;
     float alpha_test_reference{};
 
-    /// Static Y negate value
     bool y_negate{};
-    /// Use storage buffers instead of global pointers on GLASM
     bool glasm_use_storage_buffers{};
 
-    /// Transform feedback state for each varying
     std::array<TransformFeedbackVarying, 256> xfb_varyings{};
     u32 xfb_count{0};
 
-    /// Output types for each color attachment
     std::array<AttributeType, 8> color_output_types{};
 
-    /// Dual source blending
     bool dual_source_blend{};
 
-    /// Saturate, clamp and FMNMX return the operand that isn't NaN, as on the guest GPU
-    /// (SPIR-V NMin/NMax instead of FClamp/FMin/FMax, whose result is undefined for NaN).
     bool nan_safe_min_max{};
+    bool strict_fp_contraction{};
     bool compute_global_load_output_parameters{};
 
-    /// Mesh program on a device without VK_EXT_mesh_shader: emit it as a compute shader that
-    /// writes its vertices and primitives to the storage buffer at mesh_output_binding (see
-    /// EmitMeshEmulationVertex for the layout), for a vertex shader to draw them.
     bool mesh_as_compute{};
     u32 mesh_output_binding{};
-    /// Mesh emulation with a task program (mesh_as_compute on both). The task's compute shader
-    /// writes its payload (count at word 1) to the payload buffer, task_payload_words words per
-    /// task workgroup. Each mesh workgroup finds its task by a binary search of the offsets
-    /// buffer (first mesh workgroup of each task) and copies that task's payload. The arguments
-    /// buffer holds the draw's output base and task count (MESH_EMULATION_ARGS_*). ~0 when there
-    /// is no task program.
     u32 mesh_task_payload_binding{~0U};
     u32 mesh_task_offsets_binding{~0U};
     u32 mesh_task_args_binding{~0U};
-    u32 mesh_task_payload_stride{}; ///< payload buffer words per task workgroup
+    u32 mesh_task_payload_stride{};
+    bool mesh_has_task{};
 };
 
-} // namespace Shader
+}

@@ -42,4 +42,4 @@ void Stream::WriteByte(u8 byte) {
     }
 }
 
-} // namespace Common
+}

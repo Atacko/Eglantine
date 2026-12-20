@@ -1,0 +1,195 @@
+---
+sidebar_label: NVN verification
+---
+
+# NVN verification
+
+Eglantine's NVN path has three implementation layers and one Catch2 test
+target. The map for verifying a change in this area lives at
+`.claude/skills/verify-eglantine-nvn/`.
+
+- `src/core/hle/nvn/` intercepts guest NVN calls, decodes SDK layouts and
+  forwards work through a sink.
+- `src/video_core/nvn/` defines the record contract, recorder, queue sync,
+  sink gate, uniform snapshot and shared guest layouts.
+- `src/video_core/renderer_vulkan/nvn/` replays records on Vulkan for draws,
+  compute, textures, memory pools, sparse residency, present, debug and
+  profiling. Its architecture notes are in
+  `src/video_core/renderer_vulkan/nvn/DESIGN.md`.
+- `src/tests/nvn/` contains the NVN tests compiled into the `tests` target.
+
+The NVN HLE is opt-in. It runs when `EDEN_NX2_NVN_HLE` is set to anything
+except `0`, or when `graphics_path` is `Hle` for a Switch 2 program. The
+default for Switch 2 is the emulated GPU. Switch 1 programs use the emulated
+GPU regardless of the setting.
+
+## Build and run
+
+Reuse the configured build directory when it enables tests:
+
+```sh
+ninja -C build -j"$(nproc)" tests
+```
+
+Configure a test build if one does not exist:
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_TESTING=ON -DYUZU_TESTS=ON
+ninja -C build -j"$(nproc)" tests
+```
+
+Windows release builds use the Visual Studio LLVM component's `clang-cl`
+against the MSVC ABI, as described in [Build](../Build):
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_TESTING=ON -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+cmake --build build --target tests --parallel
+```
+
+Run the public NVN tests or a focused tag:
+
+```sh
+./build/bin/tests "[nvn]"
+./build/bin/tests "[nvn][bridge]"
+./build/bin/tests "[nvn][state]"
+./build/bin/tests "[nvn][dlss]"
+./build/bin/tests "[nvn][compute]"
+./build/bin/tests "[nvn][shaders]"
+./build/bin/tests "[nvn][tessellation]"
+./build/bin/tests "[nvn][present]"
+./build/bin/tests "[nvn][memory]"
+./build/bin/tests "[nvn][sparse]"
+./build/bin/tests "[nvn][recorder]"
+./build/bin/tests "[nvn][gpu-conversion]"
+```
+
+For texture binding changes, run `[nvn][compute]`, `[nvn][shaders]` and
+`[nvn][shader-refresh]`. These cover separate texture and sampler tables,
+samplerless fetches and compute cache keys. The draw tests also cover
+cubemap views that specify one cube.
+
+The tessellation tests check how the evaluation program selects its domain,
+spacing and winding. They also check texture selection when an effect
+shader reuses a register under a condition. The sampler must follow the
+same branch as the texture, including when the sample requires a second
+condition. The Vulkan case builds a patch pipeline with both
+tessellation stages and checks that changing the winding selects a different
+pipeline. It skips when the device lacks tessellation support.
+
+List tests and tags without running them:
+
+```sh
+./build/bin/tests --list-tests "[nvn]"
+./build/bin/tests --list-tags
+```
+
+CTest registers the whole `tests` executable, not individual tags:
+
+```sh
+ctest --test-dir build --output-on-failure
+```
+
+Hidden tests use tags that begin with `.` and only run when named explicitly,
+for example `[.compute-census]`, `[.coverage]`, `[.coverage-worker]` and
+`[.write-back-bench]`.
+
+The test process creates and removes a private shader-cache directory under
+the system temporary directory and clears an inherited `EDEN_NX2_NVN_CACHE_DIR`
+while it owns the process. Tests that set an explicit cache directory keep
+using it. A killed test process can leave its private directory behind.
+
+## Feature map and status
+
+The verification procedure and per-subsystem feature map live in
+`.claude/skills/verify-eglantine-nvn/`. The map index,
+`features/README.md`, lists one file per area (HLE IPC, recorder and queue
+sync, replay draws, memory and textures, compute and shaders, pipelines, and
+platform capabilities). Each file holds the area's source paths, tests and
+tags, prerequisites, a coverage status table and the evidence a run needs.
+
+Coverage rows use five states: `verified` (passed on a named local device,
+with evidence), `cpu-only`, `skipped` (every recorded run skips it), `gap` (no
+test) and `broken` (known failure with an issue). The index also lists the
+open gaps, such as Streamline DLSS evaluation on Linux builds and the
+diagnostic modules.
+
+`scripts/nvn-verify.py` is one Python 3 helper for Linux and Windows
+(`python3` on Linux, `py -3` on Windows). `nvn-verify.py doctor` prints the
+build options, the `[nvn]` test count and every Vulkan device on the machine.
+`nvn-verify.py test <tags>` runs a tag expression and keeps the command,
+environment, log, exit code and skip summary outside the checkout, in the
+system temporary directory unless `--run-dir` or `EGLANTINE_NVN_RUN_DIR` says
+otherwise.
+
+## Local hardware and skips
+
+Verification runs on the developer's own machine, on its OS, against every
+Vulkan device it exposes. Linux is the primary platform; Windows (`clang-cl`)
+and macOS (MoltenVK) developers run the same steps there. A pass on one device
+or driver says nothing about another.
+
+The shared headless Vulkan fixture in `src/tests/nvn/vulkan_fixture.*`
+selects the device through environment variables. `EDEN_TEST_VK_DEVICE`
+accepts a decimal index, a case-insensitive `deviceName` substring such as
+`radv` or `nvidia`, or `vendor:0x10de` / `vendor:0x1002`; unset selects index
+0, and an explicit selector that matches nothing fails the test.
+`EDEN_TEST_REQUIRE_GPU=1` turns a missing Vulkan device into a failure instead
+of a skip. When `EDEN_TEST_VK_REPORT` is set, the first device creation in the
+process writes a JSON report with the device and driver properties and enabled
+device extensions, and prints
+`nvn-test-device: <name> (<driverName> <driverInfo>)` to stderr.
+
+Every NVN GPU test file uses the shared fixture; only
+`src/tests/nvn/vulkan_fixture.cpp` enumerates physical devices. Its
+`HeadlessVulkanOptions` sets `nvn_hle`, `graphics_path` and
+`nvn_pipeline_library` for a device, saving and restoring the settings and
+`EDEN_NX2_NVN_HLE` when the device is destroyed. Tests that need raw-global,
+buffer device address or host import pass `.nvn_hle = true`, so they run in a
+plain `[nvn]` invocation without an environment variable.
+
+To run one tag expression on every local device:
+
+```sh
+python3 .claude/skills/verify-eglantine-nvn/scripts/nvn-verify.py all-devices "[nvn][pass_state]"
+```
+
+It enumerates `GPU<n>` lines from `vulkaninfo --summary`, runs the `test`
+command in a separate directory per device with
+`EDEN_TEST_VK_DEVICE=<n>` and `EDEN_TEST_VK_REPORT` pointing into that run's
+`evidence` directory, prints a status/skip summary per device, and exits
+non-zero if any device fails.
+
+A Catch2 `SKIP` exits successfully. Tests skip when no Vulkan device can be
+created or a capability such as mesh shaders, host query reset, conditional
+rendering, pipeline library, sparse residency, host memory import or native BCn
+is missing. Read the skip lines before claiming coverage, and record the OS,
+compiler, git head, device, driver, tag expression and pass/fail/skip summary
+with every run.
+
+## Keep the map current
+
+When you add, rename or delete an NVN test, update the owning feature file's
+test list, tags, commands, prerequisites and coverage status in the same
+commit. When you add a capability gate or environment variable, update the
+feature file and `features/platform-capabilities.md`. Run the doctor, the focused
+test tag, `python3 -I tools/comment-lint.py --check` and `git diff --check`
+before handing off.
+
+## Amberlith runs
+
+Amberlith's graphics family (the NRO, on the emulated GPU) and its NVN family
+(the Switch 2 ExeFS, on VTX-HLE) run through
+`.claude/skills/amberlith-testing/`. `scripts/fetch-nightly.py` downloads
+upstream's nightly builds and checks their sums; nothing is built locally.
+`scripts/run-amberlith.py` runs one build in an isolated, hidden `eden-cli`
+under a memory cap, with one run at a time on the machine, and writes
+`summary.json`. Both scripts run on Linux and on Windows: on Windows the run
+uses a portable copy of `eden-cli.exe` and a job object memory limit, and on
+both a run stops when free memory runs low. Record the Amberlith commit with
+every score.
+
+For general test setup and other verification targets, see
+[Development](../Development). For Qt Widgets verification, see
+[Qt UI verification](./qt-ui-verification).

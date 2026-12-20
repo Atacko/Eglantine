@@ -25,4 +25,4 @@ void MultiWaitHolder::UnlinkFromMultiWait() {
     }
 }
 
-} // namespace Service
+}

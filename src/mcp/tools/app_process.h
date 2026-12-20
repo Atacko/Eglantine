@@ -11,13 +11,9 @@
 
 namespace Mcp {
 
-/// Error shown when a tool needs the guest process but it doesn't exist (yet / any more).
 inline constexpr const char* kNoApplicationProcess =
     "no application process (still booting or shutting down)";
 
-/// The application process, kept alive (kernel reference) while the tool uses its memory.
-/// `ToolContext::GameRunning()` is true before the process exists and while it shuts down, and
-/// `System::ApplicationMemory()` dereferences the process unchecked: always go through this.
 class AppProcessRef {
 public:
     explicit AppProcessRef(Core::System& system) : kernel{system.Kernel()} {
@@ -55,4 +51,4 @@ private:
     Kernel::KProcess* process = nullptr;
 };
 
-} // namespace Mcp
+}

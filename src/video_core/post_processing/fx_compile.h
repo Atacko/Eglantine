@@ -26,4 +26,4 @@ struct FxCompileResult {
 FxCompileResult CompileFxEffect(const std::filesystem::path& path, u32 width, u32 height,
                                 u32 color_bit_depth);
 
-} // namespace VideoCore
+}

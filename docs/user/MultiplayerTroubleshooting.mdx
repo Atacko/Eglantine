@@ -3,8 +3,8 @@ title: Multiplayer Troubleshooting
 sidebar_label: Multiplayer Troubleshooting
 ---
 
-import Tabs from '@theme/Tabs';
-import TabItem from '@theme/TabItem';
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
 
 # Multiplayer Troubleshooting
 
@@ -12,11 +12,11 @@ Use this page when a room connection or in-game local multiplayer is not working
 
 ## Choose the right connection
 
-| Method | What it does | When to use it |
-| --- | --- | --- |
-| Public room | Room is announced in the public browser; game traffic still connects to its host. | Joining a listed room. A listing does not prove that its room port is reachable. |
-| Direct connect | Connects to a room using its address and port, whether listed or unlisted. | Private rooms, or when a host shares connection details. |
-| LAN / local wireless | Uses a reachable room on the same local network, or virtual LAN. | Players on the same home network, or a VPN that provides peer-to-peer LAN reachability. |
+| Method               | What it does                                                                      | When to use it                                                                          |
+| -------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Public room          | Room is announced in the public browser; game traffic still connects to its host. | Joining a listed room. A listing does not prove that its room port is reachable.        |
+| Direct connect       | Connects to a room using its address and port, whether listed or unlisted.        | Private rooms, or when a host shares connection details.                                |
+| LAN / local wireless | Uses a reachable room on the same local network, or virtual LAN.                  | Players on the same home network, or a VPN that provides peer-to-peer LAN reachability. |
 
 The default room port is **24872/UDP** (`src/network/room.h`). If the host selected another port, use that one instead. The client must enter the host's reachable address and matching port.
 
@@ -75,7 +75,7 @@ For the issue reported in [#131](https://github.com/Eglantine-Community/Eglantin
 
 ## What to include in a report
 
-Attach the `eden_log.txt` from the emulator's `log` directory; see [How to Access Logs](./HowToAccessLogs.mdx). Include:
+Attach the `eglantine_log.txt` from the emulator's `log` directory; see [How to Access Logs](./HowToAccessLogs.mdx). Include:
 
 - Eglantine version/build and operating system.
 - Game title, game version, and whether updates/DLC are installed (do not attach game files).

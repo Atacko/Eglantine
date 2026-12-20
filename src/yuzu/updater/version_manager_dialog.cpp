@@ -61,7 +61,6 @@ struct RowBadges {
     bool built{};
 };
 
-// Subject, badges, hash and date on the first line; the start of the description under it.
 QWidget* CommitRow(const Common::Net::Commit& commit, const RowBadges& badges, QWidget* parent) {
     auto* row = new QWidget(parent);
     row->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -142,8 +141,6 @@ QString Rgba(QColor color, qreal alpha) {
         .arg(color.alphaF());
 }
 
-// The selected row sits on the highlight colour, so everything on it switches to the highlighted
-// text colour; the current-build badge, itself highlight coloured, is drawn inverted there.
 void StyleRow(QWidget* row, bool selected) {
     const QPalette& palette = row->palette();
     const QColor text = palette.color(selected ? QPalette::HighlightedText : QPalette::Text);
@@ -163,7 +160,7 @@ void StyleRow(QWidget* row, bool selected) {
                  Rgba(text, 0.5)));
 }
 
-} // namespace
+}
 
 VersionManagerDialog::VersionManagerDialog(QWidget* parent) : QDialog(parent) {
     setWindowTitle(tr("Version Manager"));
@@ -303,7 +300,6 @@ void VersionManagerDialog::Reload() {
         }
         return m_branches.emplace_back(Branch{source, {}});
     };
-    // The current build's branch first, then the followed one, then the rest by newest build.
     for (const auto& install : installs) {
         if (!m_state.current_install.empty() &&
             TesterBuild::PathFromUtf8(m_state.current_install) == install.dir) {
@@ -324,7 +320,6 @@ void VersionManagerDialog::Reload() {
     for (const auto& source : m_saved) {
         branch_of(source);
     }
-    // Unknown sources last.
     std::ranges::stable_partition(m_branches, [](const Branch& branch) {
         return branch.source.has_value();
     });
@@ -402,7 +397,6 @@ void VersionManagerDialog::FillBranches(const std::string& keep) {
         }
     }
     if (row == previous_row) {
-        // Same row, new contents: currentRowChanged would not fire.
         m_branch_list->setCurrentRow(row);
         OnBranchSelected();
     } else {
@@ -447,8 +441,6 @@ void VersionManagerDialog::OnBranchSelected() {
     m_status->setText(tr("Reading the commits of %1...").arg(Q(branch->source->DisplayName())));
     UpdateButtons();
 
-    // The checkout's refs/tester/head is the last source fetched; for another one, the history of
-    // its newest install.
     std::string local_ref;
     if (branch->source == m_state.source) {
         local_ref = "refs/tester/head";
@@ -496,7 +488,6 @@ void VersionManagerDialog::ShowCommits(const CommitList& list) {
     }
 
     m_shown = list.commits;
-    // Installs older than the commits listed still get a row.
     for (const auto& install : branch->installs) {
         if (std::ranges::none_of(m_shown, [&](const auto& c) { return Matches(install, c.sha); })) {
             m_shown.push_back({.sha = install.sha,
@@ -504,8 +495,6 @@ void VersionManagerDialog::ShowCommits(const CommitList& list) {
                                .time = static_cast<u64>(install.built_at)});
         }
     }
-    // The release row has no source: it is not a fetched branch and has no commit list to be
-    // latest in.
     m_first_is_latest = !list.local && !list.commits.empty() && branch->source.has_value();
 
     int current_row = -1;
@@ -823,7 +812,6 @@ void VersionManagerDialog::BuildSelected() {
     if (!branch || !branch->source || !commit) {
         return;
     }
-    // The newest commit goes without --commit, so a CI build of it can be used.
     const bool newest = m_first_is_latest && m_commit_list->currentRow() == 0;
     const auto exe = TesterLauncher::BuilderExe(m_state);
     if (!TesterLauncher::StartBuilder(exe, SelectedInstall() != nullptr,
@@ -878,7 +866,6 @@ void VersionManagerDialog::LaunchRelease() {
     if (main_window && !main_window->close()) {
         return;
     }
-    // --release makes the release the build to start from now on.
     if (!TesterLauncher::StartDetached(m_release_exe, {QStringLiteral("--release")})) {
         QMessageBox::warning(nullptr, tr("Launch"), tr("Could not start %1.").arg(m_release_exe));
     }

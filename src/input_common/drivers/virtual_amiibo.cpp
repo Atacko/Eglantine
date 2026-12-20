@@ -126,7 +126,6 @@ Common::Input::NfcState VirtualAmiibo::ReadMifareData(const PadIdentifier& ident
             return Common::Input::NfcState::WriteFailed;
         }
 
-        // Ignore the sector key as we don't support it
         memcpy(out_data.data[i].data.data(), nfc_data.data() + sector_index,
                sizeof(Common::Input::MifareData::data));
     }
@@ -156,7 +155,6 @@ Common::Input::NfcState VirtualAmiibo::WriteMifareData(
             return Common::Input::NfcState::WriteFailed;
         }
 
-        // Ignore the sector key as we don't support it
         memcpy(nfc_data.data() + sector_index, request.data[i].data.data(),
                sizeof(Common::Input::MifareData::data));
     }
@@ -257,4 +255,4 @@ std::string VirtualAmiibo::GetLastFilePath() const {
     return file_path;
 }
 
-} // namespace InputCommon
+}

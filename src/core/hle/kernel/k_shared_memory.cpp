@@ -24,7 +24,6 @@ KSharedMemory::~KSharedMemory() = default;
 Result KSharedMemory::Initialize(KernelCore& kernel, Core::DeviceMemory& device_memory, KProcess* owner_process,
                                  Svc::MemoryPermission owner_permission,
                                  Svc::MemoryPermission user_permission, std::size_t size) {
-    // Set members.
     m_owner_process = owner_process;
     m_device_memory = std::addressof(device_memory);
     m_owner_permission = owner_permission;
@@ -33,36 +32,27 @@ Result KSharedMemory::Initialize(KernelCore& kernel, Core::DeviceMemory& device_
 
     const size_t num_pages = Common::DivideUp(size, PageSize);
 
-    // Get the resource limit.
     KResourceLimit* reslimit = kernel.GetSystemResourceLimit();
 
-    // Reserve memory for ourselves.
     KScopedResourceReservation memory_reservation(kernel, reslimit, LimitableResource::PhysicalMemoryMax, size);
     R_UNLESS(memory_reservation.Succeeded(), ResultLimitReached);
 
-    // Allocate the memory.
 
-    //! HACK: Open continuous mapping from sysmodule pool.
     auto option = KMemoryManager::EncodeOption(KMemoryManager::Pool::Secure,
                                                KMemoryManager::Direction::FromBack);
     m_physical_address = kernel.MemoryManager().AllocateAndOpenContinuous(num_pages, 1, option);
     R_UNLESS(m_physical_address != 0, ResultOutOfMemory);
 
-    //! Insert the result into our page group.
     m_page_group.emplace(kernel, std::addressof(kernel.GetSystemSystemResource().GetBlockInfoManager()));
     m_page_group->AddBlock(m_physical_address, num_pages);
 
-    // Commit our reservation.
     memory_reservation.Commit();
 
-    // Set our resource limit.
     m_resource_limit = reslimit;
     m_resource_limit->Open(kernel);
 
-    // Mark initialized.
     m_is_initialized = true;
 
-    // Clear all pages in the memory (pages still zero are skipped).
     for (const auto& block : *m_page_group) {
         m_device_memory->buffer.ClearBackingRegion(
             GetInteger(block.GetAddress()) - Core::DramMemoryMap::Base, block.GetSize(), 0);
@@ -72,21 +62,17 @@ Result KSharedMemory::Initialize(KernelCore& kernel, Core::DeviceMemory& device_
 }
 
 void KSharedMemory::Finalize(KernelCore& kernel) {
-    // Close and finalize the page group.
     m_page_group->Close(kernel);
     m_page_group->Finalize();
 
-    // Release the memory reservation.
     m_resource_limit->Release(kernel, LimitableResource::PhysicalMemoryMax, m_size);
     m_resource_limit->Close(kernel);
 }
 
 Result KSharedMemory::Map(KProcess& target_process, KProcessAddress address, std::size_t map_size,
                           Svc::MemoryPermission map_perm) {
-    // Validate the size.
     R_UNLESS(m_size == map_size, ResultInvalidSize);
 
-    // Validate the permission.
     const Svc::MemoryPermission test_perm =
         std::addressof(target_process) == m_owner_process ? m_owner_permission : m_user_permission;
     if (test_perm == Svc::MemoryPermission::DontCare) {
@@ -101,11 +87,10 @@ Result KSharedMemory::Map(KProcess& target_process, KProcessAddress address, std
 
 Result KSharedMemory::Unmap(KProcess& target_process, KProcessAddress address,
                             std::size_t unmap_size) {
-    // Validate the size.
     R_UNLESS(m_size == unmap_size, ResultInvalidSize);
 
     R_RETURN(
         target_process.GetPageTable().UnmapPageGroup(address, *m_page_group, KMemoryState::Shared));
 }
 
-} // namespace Kernel
+}

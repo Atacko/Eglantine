@@ -15,7 +15,7 @@ constexpr int Margin = 12;
 constexpr int PaddingX = 10;
 constexpr int PaddingY = 6;
 constexpr int PanelGap = 8;
-} // namespace
+}
 
 ShaderStatusOverlay::ShaderStatusOverlay(QWidget* render_window_)
     : QWidget(render_window_), render_window{render_window_},

@@ -84,9 +84,24 @@
     <property name="title">
      <string>&amp;Emulation</string>
     </property>
+    <widget class="QMenu" name="menu_Save_State_Slot">
+     <property name="title">
+      <string>Save State Slo&amp;t</string>
+     </property>
+     <addaction name="action_Prev_Save_Slot"/>
+     <addaction name="action_Next_Save_Slot"/>
+     <addaction name="action_Delete_Save_Slot"/>
+     <addaction name="separator"/>
+    </widget>
     <addaction name="action_Pause"/>
     <addaction name="action_Stop"/>
     <addaction name="action_Restart"/>
+    <addaction name="separator"/>
+    <addaction name="action_Save_State"/>
+    <addaction name="action_Load_State"/>
+    <addaction name="menu_Save_State_Slot"/>
+    <addaction name="action_Save_State_As"/>
+    <addaction name="action_Load_State_From_File"/>
     <addaction name="separator"/>
     <addaction name="action_Configure"/>
     <addaction name="action_Configure_Current_Game"/>
@@ -134,6 +149,22 @@
       <string>Reset Window Size to 900p</string>
      </property>
     </action>
+    <action name="action_Reset_Window_Size_1440">
+     <property name="text">
+      <string>Reset Window Size to &amp;1440p</string>
+     </property>
+     <property name="iconText">
+      <string>Reset Window Size to 1440p</string>
+     </property>
+    </action>
+    <action name="action_Reset_Window_Size_2160">
+     <property name="text">
+      <string>Reset Window Size to &amp;4K</string>
+     </property>
+     <property name="iconText">
+      <string>Reset Window Size to 4K</string>
+     </property>
+    </action>
     <action name="action_Reset_Window_Size_1080">
      <property name="text">
       <string>Reset Window Size to &amp;1080p</string>
@@ -143,6 +174,7 @@
      </property>
     </action>
     <addaction name="action_Fullscreen"/>
+    <addaction name="action_Fill_Display_In_Fullscreen"/>
     <addaction name="action_Single_Window_Mode"/>
     <addaction name="action_Enable_Overlay_Applet"/>
     <addaction name="action_Show_Filter_Bar"/>
@@ -234,7 +266,6 @@
     <property name="title">
      <string>&amp;Help</string>
     </property>
-    <addaction name="action_Report_Compatibility"/>
     <addaction name="action_Open_Mods_Page"/>
     <addaction name="action_Open_UserHandbook"/>
     <addaction name="separator"/>
@@ -310,7 +341,7 @@
   </action>
   <action name="action_Configure">
    <property name="text">
-    <string>Con&amp;figure...</string>
+    <string>&amp;Configure...</string>
    </property>
    <property name="shortcut">
     <string>Ctrl+,</string>
@@ -396,6 +427,14 @@
     <string>F&amp;ullscreen</string>
    </property>
   </action>
+  <action name="action_Fill_Display_In_Fullscreen">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Fill Display in Fullscreen</string>
+   </property>
+  </action>
   <action name="action_Restart">
    <property name="enabled">
     <bool>false</bool>
@@ -419,7 +458,7 @@
   </action>
   <action name="action_Check_For_Updates">
    <property name="text">
-    <string>Check for &amp;Updates</string>
+    <string>Check for U&amp;pdates</string>
    </property>
   </action>
   <action name="action_Version_Manager">
@@ -445,7 +484,7 @@
     <bool>false</bool>
    </property>
    <property name="text">
-    <string>&amp;Capture Screenshot</string>
+    <string>Capture &amp;Screenshot</string>
    </property>
   </action>
   <action name="action_Launch_PhotoViewer">
@@ -643,7 +682,7 @@
   </action>
   <action name="action_Post_Processing_Shaders">
    <property name="text">
-    <string>Post-Processing &amp;Shaders...</string>
+    <string>Post-Processing S&amp;haders...</string>
    </property>
   </action>
   <action name="action_Carousel_View">
@@ -652,6 +691,53 @@
    </property>
    <property name="text">
     <string>&amp;Carousel View</string>
+   </property>
+  </action>
+  <action name="action_Save_State">
+   <property name="enabled">
+    <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>Sa&amp;ve State</string>
+   </property>
+  </action>
+  <action name="action_Load_State">
+   <property name="enabled">
+    <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>&amp;Load State</string>
+   </property>
+  </action>
+  <action name="action_Save_State_As">
+   <property name="enabled">
+    <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>Save State &amp;As...</string>
+   </property>
+  </action>
+  <action name="action_Load_State_From_File">
+   <property name="text">
+    <string>Load State &amp;From File...</string>
+   </property>
+  </action>
+  <action name="action_Prev_Save_Slot">
+   <property name="text">
+    <string>&amp;Previous Slot</string>
+   </property>
+  </action>
+  <action name="action_Next_Save_Slot">
+   <property name="text">
+    <string>&amp;Next Slot</string>
+   </property>
+  </action>
+  <action name="action_Delete_Save_Slot">
+   <property name="enabled">
+    <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>&amp;Delete State in Current Slot</string>
    </property>
   </action>
  </widget>

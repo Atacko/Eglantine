@@ -7,6 +7,8 @@
 // SPDX-FileCopyrightText: 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <limits>
+
 #include "video_core/host1x/syncpoint_manager.h"
 
 namespace Tegra {
@@ -40,10 +42,6 @@ void SyncpointManager::DeregisterAction(std::list<RegisteredAction>& action_stor
                                         const ActionHandle& handle) {
     std::scoped_lock lk(guard);
 
-    // We want to ensure the iterator still exists prior to erasing it
-    // Otherwise, if an invalid iterator was passed in then it could lead to UB
-    // It is important to avoid UB in that case since the deregister isn't called from a locked
-    // context
     for (auto it = action_storage.begin(); it != action_storage.end(); it++) {
         if (it == handle) {
             action_storage.erase(it);
@@ -70,6 +68,73 @@ void SyncpointManager::SetGuestMirror(GuestMirror mirror) {
     guest_mirror = std::move(mirror);
 }
 
+void SyncpointManager::SetGuestValueForSaveState(u32 syncpoint_id, u32 value) {
+    std::scoped_lock lk(guard);
+    if (guest_mirror) {
+        guest_mirror(syncpoint_id, value);
+    }
+    syncpoints_guest[syncpoint_id].store(value, std::memory_order_release);
+}
+
+void SyncpointManager::RewindForSaveState(u32 syncpoint_id, u32 guest_value, u32 host_value) {
+    std::scoped_lock lk(guard);
+    const auto rewind = [](std::atomic<u32>& syncpoint, std::list<RegisteredAction>& actions,
+                           u32 value) {
+        const u32 back = syncpoint.load(std::memory_order_relaxed) - value;
+        for (auto& action : actions) {
+            action.expected_value -= back;
+        }
+        syncpoint.store(value, std::memory_order_release);
+    };
+    if (guest_mirror) {
+        guest_mirror(syncpoint_id, guest_value);
+    }
+    rewind(syncpoints_guest[syncpoint_id], guest_action_storage[syncpoint_id], guest_value);
+    rewind(syncpoints_host[syncpoint_id], host_action_storage[syncpoint_id], host_value);
+}
+
+bool SyncpointManager::HasPendingHostActions(u32 syncpoint_id) const {
+    std::scoped_lock lk(guard);
+    return !host_action_storage[syncpoint_id].empty();
+}
+
+void SyncpointManager::AdvanceForSaveState(u32 syncpoint_id, u32 guest_value, u32 host_value) {
+    std::scoped_lock lk(guard);
+    const auto run_due = [](std::list<RegisteredAction>& actions, u32 value) {
+        auto it = actions.begin();
+        while (it != actions.end() && it->expected_value <= value) {
+            it->action();
+            it = actions.erase(it);
+        }
+    };
+    const auto advance = [&](std::atomic<u32>& syncpoint, std::condition_variable& wait_cv,
+                             std::list<RegisteredAction>& actions, u32 value,
+                             std::optional<u32> mirrored_id) {
+        const u32 from = syncpoint.load(std::memory_order_relaxed);
+        if (from == value) {
+            return;
+        }
+        if (value < from) {
+            constexpr u32 PreWrap = std::numeric_limits<u32>::max();
+            if (mirrored_id && guest_mirror) {
+                guest_mirror(*mirrored_id, PreWrap);
+            }
+            syncpoint.store(PreWrap, std::memory_order_release);
+            run_due(actions, PreWrap);
+        }
+        if (mirrored_id && guest_mirror) {
+            guest_mirror(*mirrored_id, value);
+        }
+        syncpoint.store(value, std::memory_order_release);
+        run_due(actions, value);
+        wait_cv.notify_all();
+    };
+    advance(syncpoints_guest[syncpoint_id], wait_guest_cv, guest_action_storage[syncpoint_id],
+            guest_value, syncpoint_id);
+    advance(syncpoints_host[syncpoint_id], wait_host_cv, host_action_storage[syncpoint_id],
+            host_value, std::nullopt);
+}
+
 void SyncpointManager::IncrementHost(u32 syncpoint_id) {
     Increment(syncpoints_host[syncpoint_id], wait_host_cv, host_action_storage[syncpoint_id]);
 }
@@ -87,8 +152,6 @@ void SyncpointManager::Increment(std::atomic<u32>& syncpoint, std::condition_var
                                  std::optional<u32> mirrored_id) {
     std::scoped_lock lk(guard);
     if (mirrored_id && guest_mirror) {
-        // Before the value is published: the lock-free ready checks in RegisterAction and Wait
-        // must not see it ahead of the page.
         guest_mirror(*mirrored_id, syncpoint.load(std::memory_order_relaxed) + 1);
     }
     const u32 new_value{syncpoint.fetch_add(1, std::memory_order_acq_rel) + 1};
@@ -114,6 +177,6 @@ void SyncpointManager::Wait(std::atomic<u32>& syncpoint, std::condition_variable
     wait_cv.wait(lk, pred);
 }
 
-} // namespace Host1x
+}
 
-} // namespace Tegra
+}

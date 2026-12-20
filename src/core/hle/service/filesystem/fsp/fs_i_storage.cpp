@@ -18,10 +18,12 @@
 
 #include "common/hex_util.h"
 #include "core/core.h"
+#include "core/det_mode.h"
 #include "core/file_sys/errors.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/filesystem/fsp/fs_i_storage.h"
+#include "core/hle/service/filesystem/fsp/fs_read_timing.h"
 
 namespace Service::FileSystem {
 
@@ -46,34 +48,26 @@ Result IStorage::Read(
     R_UNLESS(length >= 0, FileSys::ResultInvalidSize);
     R_UNLESS(offset >= 0, FileSys::ResultInvalidOffset);
 
-    // Custom (EDEN_NX2_FS_READ_MBPS=<n>): the emulated storage speed in MB/s for this read
-    // throttle. 0 turns it off. Default: 40 MB/s (a Switch 1 card), 100 MB/s for Switch 2 titles.
-    // Ocarina of Time streams its opening video with hundreds of 64 KiB reads a second on the
-    // thread that also returns decoder images, so at 40 MB/s that thread sleeps most of the time
-    // and the video falls seconds behind its audio (at 100 MB/s it drops about as many late frames
-    // as with no throttle). Reads that complete with no delay at all break Hyrule Warriors: Age of
-    // Imprisonment at boot: it follows null and wild pointers from ~8 s on and never leaves its
-    // first loading screen (it boots at 100 and 200 MB/s, not at 300 or 400).
-    static const s64 forced_bytes_per_second = [] {
+    static const s64 override_mbps = [] {
         const char* value = std::getenv("EDEN_NX2_FS_READ_MBPS");
-        return value != nullptr ? std::strtoll(value, nullptr, 10) * 1'000'000 : s64{-1};
+        return value ? static_cast<s64>(std::strtoll(value, nullptr, 10)) : s64{-1};
     }();
     const Kernel::KProcess* const process = system.ApplicationProcess();
-    const s64 bytes_per_second =
-        forced_bytes_per_second >= 0 ? forced_bytes_per_second
-        : process != nullptr && process->IsSwitch2() ? Switch2ReadBytesPerSecond
-                                                     : ReadBytesPerSecond;
-    if (bytes_per_second > 0) {
-        const auto now = std::chrono::steady_clock::now();
-        if (now < next_read_tick) {
-            std::this_thread::sleep_for(next_read_tick - now);
+    const auto timing = StorageReadTiming::For(process && process->IsSwitch2(),
+                                               process ? process->GetProgramId() : 0, override_mbps);
+    if (timing.megabytes_per_second > 0) {
+        const s64 requested = (std::min)(length, static_cast<s64>(out_bytes.size()));
+        const auto delay = timing.Delay(requested);
+        if (!Core::Det::ModeActive() ||
+            !Core::Det::PaceCurrentReply(det_next_free_ns, delay.count())) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now < next_read_tick) {
+                std::this_thread::sleep_until(next_read_tick);
+            }
+            next_read_tick = std::chrono::steady_clock::now() + delay;
         }
-        next_read_tick = std::chrono::steady_clock::now() +
-                         std::chrono::nanoseconds{std::min(length, MaxChargedReadSize) *
-                                                  1'000'000'000 / bytes_per_second};
     }
 
-    // Read the data from the Storage backend
     const auto returned = backend->Read(out_bytes.data(), length, offset);
     static const s64 trace_size = [] {
         const char* value = std::getenv("EDEN_FS_TRACE_READ_SIZE");
@@ -115,4 +109,4 @@ Result IStorage::GetSize(Out<u64> out_size) {
     R_SUCCEED();
 }
 
-} // namespace Service::FileSystem
+}

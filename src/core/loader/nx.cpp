@@ -46,7 +46,6 @@ namespace {
 
 constexpr std::size_t MaxBlockBytes = 1024 * 1024;
 
-// Decoder contexts belong to the mounted archive, not to the calling threads.
 class DecoderPool {
     struct Slot {
         ZSTD_DCtx* context = nullptr;
@@ -109,7 +108,6 @@ private:
     std::condition_variable available;
 };
 
-// Decodes one block: a single Zstandard frame without dictionary, at most 1 MiB.
 bool Decode(void* opaque, const u8* frame, std::size_t size, u8* output, std::size_t capacity,
             std::size_t* written, std::size_t* consumed) {
     if (size < 6 || capacity > MaxBlockBytes || std::memcmp(frame, "\x28\xb5\x2f\xfd", 4) != 0 ||
@@ -163,7 +161,6 @@ public:
     DecoderPool decoder;
 };
 
-// Reads through the VFS, for files without a host path (Android content URIs, memory).
 class VfsSource final : public nx::RandomAccessSource {
 public:
     explicit VfsSource(VirtualFile file_) : file{std::move(file_)}, file_size{file->GetSize()} {}
@@ -216,9 +213,6 @@ public:
         length = static_cast<std::size_t>(std::min<u64>(length, info.size - offset));
         std::size_t done = 0;
         while (done < length) {
-            // read() commits each verified block straight into the output, so a read may span
-            // blocks; only the session's max_read_bytes() splits it. On failure, `bytes` is the
-            // verified prefix, which is all this returns.
             const auto part =
                 static_cast<std::size_t>(std::min<u64>(length - done, session->max_read_bytes()));
             const auto result =
@@ -264,7 +258,6 @@ public:
         : session{std::move(session_)}, handle{handle_}, name{std::move(name_)},
           parent{std::move(parent_)} {}
 
-    // lookup() is a binary search over the directory's sorted entries.
     VirtualFile GetFile(std::string_view file_name) const override {
         const auto entry = session->archive().lookup(handle, file_name);
         if (!entry || entry.value->type != nx::EntryType::file) {
@@ -330,8 +323,6 @@ private:
     VirtualDir parent;
 };
 
-// Opens a mounted NX archive. A host path, when given, is read through a pinned read-only
-// handle; otherwise reads go through the VFS file.
 nx::Result<std::shared_ptr<nx::Session>> OpenNxSession(VirtualFile file, std::string_view host_path,
                                                        nx::SessionOptions options = {}) {
     using SessionResult = nx::Result<std::shared_ptr<nx::Session>>;
@@ -346,10 +337,6 @@ nx::Result<std::shared_ptr<nx::Session>> OpenNxSession(VirtualFile file, std::st
         std::shared_ptr<nx::RandomAccessSource> source;
         if (!host_path.empty() && !host_path.starts_with("content://")) {
             const auto path = std::filesystem::path(Common::FS::ToU8String(host_path));
-            // Positional reads, not open_mapped(): mapped views were 17-43 % slower cold and
-            // 2-4x slower warm (first touch of each page faults), and they remap constantly
-            // once a game is larger than the 1 GiB of views. On Windows open() still denies
-            // writers, so the RAW verification cache stays on.
             auto pinned = nx::DiskSource::open(path);
             if (!pinned) {
                 return SessionResult::failure(pinned.error.code, pinned.error.message);
@@ -370,7 +357,6 @@ nx::Result<std::shared_ptr<nx::Session>> OpenNxSession(VirtualFile file, std::st
     }
 }
 
-// The header and Catalog only: no Manifest mount and no prefetch thread, enough to list a game.
 struct NxCatalog {
     std::shared_ptr<nx::RandomAccessSource> source;
     nx::Archive archive;
@@ -392,7 +378,6 @@ std::optional<NxCatalog> OpenNxCatalog(VirtualFile file) try {
     return std::nullopt;
 }
 
-// Read-only view of one snapshot. Every file and directory keeps the session alive.
 VirtualDir NxSnapshotDirectory(std::shared_ptr<nx::Session> session, u32 snapshot) {
     auto root = session->archive().root_directory(snapshot);
     if (!root) {
@@ -401,9 +386,9 @@ VirtualDir NxSnapshotDirectory(std::shared_ptr<nx::Session> session, u32 snapsho
     return std::make_shared<NxDirectory>(std::move(session), *root.value, "nx");
 }
 
-} // namespace
+}
 
-} // namespace FileSys
+}
 
 namespace Loader {
 
@@ -411,14 +396,12 @@ namespace {
 
 constexpr u32 Absent = 0xffffffffu;
 
-// A standalone update (as added from an update folder) depends on no base snapshot.
 enum SnapshotType : u8 { Base = 0, Update = 1, AddOn = 2, StandaloneUpdate = 3 };
 
 bool IsUpdate(u8 type) {
     return type == Update || type == StandaloneUpdate;
 }
 
-// The Catalog language tag for the configured system language.
 std::string_view PreferredLanguageTag() {
     switch (Settings::values.language_index.GetValue()) {
     case Settings::Language::EnglishBritish:
@@ -489,7 +472,7 @@ void CopyText(std::span<char> out, std::string_view text) {
     out[length] = '\0';
 }
 
-} // namespace
+}
 
 struct AppLoader_NX::Impl {
     Core::System* system = nullptr;
@@ -500,7 +483,6 @@ struct AppLoader_NX::Impl {
     u64 program_id = 0;
     std::vector<u64> program_ids;
 
-    // An extracted-tree snapshot (exefs/ and romfs/ at its root).
     bool tree = false;
     FileSys::VirtualDir tree_romfs_dir;
     FileSys::VirtualFile tree_romfs;
@@ -508,8 +490,6 @@ struct AppLoader_NX::Impl {
     std::unique_ptr<AppLoader_DeconstructedRomDirectory> tree_executable;
     std::unique_ptr<FileSys::NACP> nacp;
 
-    // Native NCA content: the base snapshot seen as an NSP; updates and add-ons are given to
-    // the content provider, as separate update files would be.
     std::unique_ptr<AppLoader_NSP> native;
     std::vector<FileSys::VirtualFile> native_extras;
 
@@ -527,7 +507,6 @@ struct AppLoader_NX::Impl {
         return root != nullptr && root->GetSubdirectory("exefs") != nullptr;
     }
 
-    // The snapshot the program starts from: its newest enabled update, else its base.
     u32 Latest(u32 pi) const {
         u32 found = Absent;
         const auto id = Archive().programs()[pi].id;
@@ -549,7 +528,6 @@ struct AppLoader_NX::Impl {
         return found;
     }
 
-    // The base snapshot an update depends on.
     u32 BaseOf(u32 si) const {
         if (Archive().snapshots()[si].type == Base) {
             return si;
@@ -570,8 +548,6 @@ struct AppLoader_NX::Impl {
         return result;
     }
 
-    // The display version of a snapshot. An update added from a bare folder records none:
-    // its version number is shown instead.
     std::string DisplayVersion(u32 si) const {
         std::string version{Archive().snapshot_display_version(si)};
         const auto& s = Archive().snapshots()[si];
@@ -595,7 +571,6 @@ struct AppLoader_NX::Impl {
                 std::make_shared<FileSys::VectorVfsFile>(std::move(*bytes.value), "control.nacp"));
             return;
         }
-        // No native NACP: describe the title from the Catalog, as the NUP loader does.
         nacp = std::make_unique<FileSys::NACP>();
         auto& raw = nacp->raw;
         CopyText(raw.language_entries.language_entries[0].application_name, Archive().title(app));
@@ -635,7 +610,6 @@ struct AppLoader_NX::Impl {
             status = ResultStatus::ErrorBadNPDMHeader;
             return;
         }
-        // Built on first use: listing the game needs only its metadata.
         tree_romfs_dir = root->GetSubdirectory("romfs");
         LoadNacp(selected);
         tree_executable = std::make_unique<AppLoader_DeconstructedRomDirectory>(
@@ -649,8 +623,6 @@ struct AppLoader_NX::Impl {
         if (root == nullptr) {
             return nullptr;
         }
-        // Native snapshots hold decrypted NCAs: their tickets and certificates are left out so
-        // no title key is imported.
         auto files = root->GetFiles();
         std::erase_if(files, [](const FileSys::VirtualFile& entry) {
             const auto name = entry->GetName();
@@ -670,7 +642,6 @@ struct AppLoader_NX::Impl {
         if (package == nullptr) {
             return;
         }
-        // RomFS updates also need the base NCA in the content provider.
         native_extras.push_back(package);
         native = std::make_unique<AppLoader_NSP>(
             std::move(package), system->GetFileSystemController(), system->GetContentProvider(),
@@ -679,7 +650,6 @@ struct AppLoader_NX::Impl {
         for (u32 si = owner.first_snapshot; si < owner.first_snapshot + owner.snapshot_count;
              ++si) {
             const auto type = Archive().snapshots()[si].type;
-            // Other programs' bases too: OpenDataStorageWithProgramIndex finds them here.
             const bool other_base = type == Base && si != base && !IsTree(si);
             if ((type == Update || type == AddOn || other_base) &&
                 !Archive().snapshots()[si].addon_title_id()) {
@@ -735,8 +705,6 @@ struct AppLoader_NX::Impl {
             status = ResultStatus::ErrorNSPMissingProgramNCA;
             return;
         }
-        // A program with its own snapshots is selected here; a native snapshot holding every
-        // program leaves the index to the NSP.
         if (program_index != 0) {
             const u64 target = a.programs()[pi].id + program_index;
             for (u32 p = owner.first_program;
@@ -774,7 +742,6 @@ AppLoader_NX::AppLoader_NX(Core::System& system, FileSys::VirtualFile file_, u64
 AppLoader_NX::~AppLoader_NX() = default;
 
 FileType AppLoader_NX::IdentifyType(const FileSys::VirtualFile& nx_file) {
-    // Two 4 KiB header slots; the reader recovers an archive whose first slot is damaged.
     constexpr std::size_t PageSize = 4096;
     if (nx_file == nullptr || nx_file->GetSize() < 2 * PageSize) {
         return FileType::Error;
@@ -841,8 +808,6 @@ std::shared_ptr<FileSys::ManualContentProvider> AppLoader_NX::CreateArchiveConte
     for (const auto& extra : impl->native_extras) {
         provider->AddEntriesFromContainer(extra, false, impl->program_id);
     }
-    // Add-ons converted from NUP packages and extracted dumps have no NCA: their RomFS is
-    // served as one.
     const auto& owner = impl->Archive().applications()[impl->app];
     for (u32 si = owner.first_snapshot; si < owner.first_snapshot + owner.snapshot_count; ++si) {
         const auto title_id = impl->Archive().snapshots()[si].addon_title_id();
@@ -965,13 +930,11 @@ ResultStatus AppLoader_NX::ReadProgramRomFS(u64 program_id, FileSys::VirtualFile
         return ResultStatus::ErrorNSPMissingProgramNCA;
     }
     if (impl->IsTree(si)) {
-        // Like the started program, a tree snapshot is that program's complete updated view.
         const auto root = FileSys::NxSnapshotDirectory(impl->session, si);
         const auto romfs = root != nullptr ? root->GetSubdirectory("romfs") : nullptr;
         out_file = romfs != nullptr ? FileSys::CreateRomFS(romfs) : nullptr;
         return out_file != nullptr ? ResultStatus::Success : ResultStatus::ErrorNoRomFS;
     }
-    // Native content: the program's base NCA with its updates from the content provider.
     const auto package = impl->SnapshotPackage(impl->BaseOf(si));
     if (package == nullptr) {
         return ResultStatus::ErrorNSPMissingProgramNCA;
@@ -997,7 +960,6 @@ ResultStatus AppLoader_NX::ReadUpdateRaw(FileSys::VirtualFile& out_file) {
 }
 
 bool AppLoader_NX::IsRomFSUpdatable() const {
-    // A tree snapshot is already the complete updated view.
     return !impl->tree;
 }
 
@@ -1105,4 +1067,4 @@ ResultStatus AppLoader_NX::ReadNSOModules(Modules& modules) {
                       : impl->native->ReadNSOModules(modules);
 }
 
-} // namespace Loader
+}

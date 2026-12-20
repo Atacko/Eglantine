@@ -10,7 +10,7 @@
 namespace Core::NvnHle {
 namespace {
 
-constexpr u32 ModMagic = 0x30444F4D; // "MOD0"
+constexpr u32 ModMagic = 0x30444F4D;
 constexpr u64 SymValueOffset = offsetof(Common::ELF::Elf64_Sym, st_value);
 constexpr u64 SymSize = sizeof(Common::ELF::Elf64_Sym);
 
@@ -23,7 +23,7 @@ bool ReadAt(std::span<const u8> image, u64 offset, T& out) {
     return true;
 }
 
-} // namespace
+}
 
 bool ProbeDynsym(std::span<const u8> image, DynsymLayout& layout) {
     u32 mod_offset{};
@@ -40,7 +40,6 @@ bool ProbeDynsym(std::span<const u8> image, DynsymLayout& layout) {
     layout = {};
     layout.entry_size = SymSize;
     u64 cursor = u64{mod_offset} + dynamic_offset;
-    // The dynamic section is terminated by DT_NULL; cap the walk so a corrupt image cannot spin.
     for (size_t i = 0; i < 4096; ++i, cursor += sizeof(Common::ELF::Elf64_Dyn)) {
         Common::ELF::Elf64_Dyn dyn{};
         if (!ReadAt(image, cursor, dyn)) {
@@ -67,8 +66,6 @@ std::vector<DynsymHit> FindDynsymHits(std::span<const u8> image, bool (*wanted)(
     if (!ProbeDynsym(image, layout)) {
         return hits;
     }
-    // Same result as Core::Symbols::GetSymbols (name-sorted, last entry wins for a repeated name),
-    // but every symbol and string read stays inside the image the probe accepted.
     std::map<std::string, std::pair<u64, u64>, std::less<>> symbols;
     for (u64 entry = layout.symtab; entry + SymSize <= layout.strtab; entry += layout.entry_size) {
         Common::ELF::Elf64_Sym symbol{};
@@ -83,7 +80,7 @@ std::vector<DynsymHit> FindDynsymHits(std::span<const u8> image, bool (*wanted)(
         const size_t max_length = image.size() - name_offset;
         const size_t length = strnlen(begin, max_length);
         if (length == max_length) {
-            continue; // Unterminated name.
+            continue;
         }
         symbols[std::string{begin, length}] = {symbol.st_value, symbol.st_size};
     }
@@ -125,4 +122,4 @@ size_t RewriteSymbolValues(std::span<u8> image,
     return rewritten;
 }
 
-} // namespace Core::NvnHle
+}

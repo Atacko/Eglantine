@@ -111,11 +111,6 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
             .pNext = nullptr,
             .requiredSubgroupSize = GuestWarpSize,
         };
-        // Only warp-level ops observe the subgroup size. Forcing 32 on other shaders makes Intel
-        // compile SIMD32, which can spill a register-heavy kernel for minutes (Mario Kart World).
-        // A shader that lost a conditional barrier counts too: it relies on a whole warp running
-        // in step, and at a smaller subgroup size it reads stale shared memory, which shows as
-        // banding over the image in Mario Kart World on Intel's Windows driver.
         const bool uses_warp_ops = info.UsesWarpOps() || info.uses_cooperative_matrix;
         VkPipelineCreateFlags flags{};
         if (device.IsKhrPipelineExecutablePropertiesEnabled() && Settings::values.renderer_debug.GetValue()) {
@@ -166,7 +161,6 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
             return;
         }
 
-        // Log compute pipeline creation
         if (GPU::Logging::IsActive()) {
             GPU::Logging::GPULogger::GetInstance().LogPipelineStateChange(
                 "ComputePipeline created"
@@ -180,8 +174,6 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
                 LOG_DEBUG(Render_Vulkan, "Compute pipeline statistics failed: {}", exception.what());
             }
         }
-        // Nothing reads the module once the pipeline exists; the driver keeps its SPIR-V while it
-        // lives.
         spv_module.reset();
         ReportPipelineBuild("Compute", shader_hash, queued_at, started_at);
     }};
@@ -193,7 +185,6 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
         build_task_done = false;
         thread_worker->QueueWork([this] {
             RunBuild();
-            // The last access to this pipeline from the worker.
             build_task_done.store(true, std::memory_order::release);
         });
     } else {
@@ -202,8 +193,6 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
 }
 
 void ComputePipeline::RunBuild() {
-    // A draw or dispatch that needs the pipeline builds it on the scheduler thread instead of
-    // waiting for the worker queue, which can hold hundreds of builds, to reach it.
     if (build_claimed.exchange(true)) {
         return;
     }
@@ -248,7 +237,6 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
         const bool via_header_index{qmd.linked_tsc != 0};
         const auto read_handle{[&](const auto& desc, u32 index) {
             if (desc.handle_program != ~0U) {
-                // Read by the shader from a storage buffer: computed for this dispatch.
                 return TexturePair(VideoCommon::EvaluateTextureHandle(
                                        info, desc.handle_program, gpu_memory,
                                        [&](u32 cbuf) -> GPUVAddr {
@@ -258,7 +246,7 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
                                                       ? cbufs[cbuf].Address()
                                                       : GPUVAddr{};
                                        },
-                                       device.GetStorageBufferAlignment()),
+                                       device.GetStorageBufferAlignment(), index),
                                    via_header_index);
             }
             ASSERT(((qmd.const_buffer_enable_mask >> desc.cbuf_index) & 1) != 0);
@@ -269,7 +257,7 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
                           std::is_same_v<decltype(desc), const Shader::TextureBufferDescriptor&>) {
                 if (desc.has_secondary) {
                     ASSERT(((qmd.const_buffer_enable_mask >> desc.secondary_cbuf_index) & 1) != 0);
-                    const u32 secondary_offset{desc.secondary_cbuf_offset + index_offset};
+                    const u32 secondary_offset{desc.secondary_cbuf_offset};
                     const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].Address() +
                                                  secondary_offset};
                     const u32 lhs_raw{gpu_memory.Read<u32>(addr) << desc.shift_left};
@@ -298,7 +286,26 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
         }
         u32 last_sampler_handle = ~0U;
         VideoCommon::SamplerId last_sampler{};
+        const auto cbuf_address = [&](u32 cbuf) -> GPUVAddr {
+            return cbuf < cbufs.size() && ((qmd.const_buffer_enable_mask >> cbuf) & 1) != 0
+                       ? cbufs[cbuf].Address()
+                       : GPUVAddr{};
+        };
         for (const auto& desc : info.texture_descriptors) {
+            if (desc.count > 1 && desc.handle_program != ~0U) {
+                VideoCommon::EvaluateTextureHandles(
+                    info, desc.handle_program, gpu_memory, cbuf_address,
+                    device.GetStorageBufferAlignment(), desc.count, [&](u32, u32 raw) {
+                        const auto handle{TexturePair(raw, via_header_index)};
+                        views.push_back({handle.first});
+                        if (handle.second != last_sampler_handle) {
+                            last_sampler_handle = handle.second;
+                            last_sampler = texture_cache.GetSamplerId(handle.second, true);
+                        }
+                        samplers.push_back(last_sampler);
+                    });
+                continue;
+            }
             for (u32 index = 0; index < desc.count; ++index) {
                 const auto handle{read_handle(desc, index)};
                 views.push_back({handle.first});
@@ -396,7 +403,6 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
     }
 
     if (!IsBuilt()) {
-        // Wait for the pipeline to be built
         scheduler.Record([this](vk::CommandBuffer) {
             const auto begin = std::chrono::steady_clock::now();
             RunBuild();
@@ -409,7 +415,6 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
         });
     }
 
-    // Log compute pipeline binding
     if (GPU::Logging::IsActive() &&
         Settings::values.gpu_log_vulkan_calls.GetValue()) {
         GPU::Logging::GPULogger::GetInstance().LogPipelineBind(true, "compute pipeline");
@@ -498,4 +503,4 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
     return true;
 }
 
-} // namespace Vulkan
+}

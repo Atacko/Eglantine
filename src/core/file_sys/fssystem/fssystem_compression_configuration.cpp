@@ -23,7 +23,7 @@ constexpr DecompressorFunction GetNcaDecompressorFunction(CompressionType type) 
     }
 }
 
-} // namespace
+}
 
 const NcaCompressionConfiguration& GetNcaCompressionConfiguration() {
     static const NcaCompressionConfiguration configuration = {
@@ -33,4 +33,4 @@ const NcaCompressionConfiguration& GetNcaCompressionConfiguration() {
     return configuration;
 }
 
-} // namespace FileSys
+}

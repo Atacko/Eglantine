@@ -204,7 +204,7 @@ void SetupDirtyMisc(Tables& tables) {
     table[OFF(gl_cull_face)] = CullTest;
 }
 
-} // Anonymous namespace
+}
 
 void StateTracker::SetupTables(Tegra::Control::ChannelState& channel_state) {
     auto& tables{channel_state.payload->maxwell_3d.dirty.tables};
@@ -231,6 +231,7 @@ void StateTracker::SetupTables(Tegra::Control::ChannelState& channel_state) {
     SetupDirtyClipControl(tables);
     SetupDirtyDepthClampEnabled(tables);
     SetupDirtyMisc(tables);
+    channel_state.payload->maxwell_3d.dirty.RebuildMethodInfo();
 }
 
 void StateTracker::ChangeChannel(Tegra::Control::ChannelState& channel_state) {
@@ -243,4 +244,4 @@ void StateTracker::InvalidateState() {
 
 StateTracker::StateTracker() : flags{&default_flags} {}
 
-} // namespace OpenGL
+}

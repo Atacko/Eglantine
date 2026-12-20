@@ -40,7 +40,7 @@ void CallConfigureDialog(ConfigureInput& parent, Args&&... args) {
         dialog.ApplyConfiguration();
     }
 }
-} // Anonymous namespace
+}
 
 void OnDockedModeChanged(bool last_state, bool new_state, Core::System& system) {
     if (last_state == new_state) {
@@ -105,20 +105,15 @@ void ConfigureInput::Initialize(InputCommon::InputSubsystem* input_subsystem,
         QHBoxLayout* tab_layout = new QHBoxLayout(player_tabs[i]);
         tab_layout->addWidget(player_controllers[i]);
         connect(player_controllers[i], &ConfigureInputPlayer::Connected, [this, i](bool checked) {
-            // Ensures that connecting a controller changes the number of players
             if (connected_controller_checkboxes[i]->isChecked() != checked) {
-                // Ensures that the players are always connected in sequential order
                 PropagatePlayerNumberChanged(i, checked);
             }
         });
         connect(connected_controller_checkboxes[i], &QCheckBox::clicked, [this, i](bool checked) {
-            // Reconnect current controller if it was the last one checked
-            // (player number was reduced by more than one)
             const bool reconnect_first = !checked &&
                                          i < connected_controller_checkboxes.size() - 1 &&
                                          connected_controller_checkboxes[i + 1]->isChecked();
 
-            // Ensures that the players are always connected in sequential order
             PropagatePlayerNumberChanged(i, checked, reconnect_first);
         });
         connect(player_controllers[i], &ConfigureInputPlayer::RefreshInputDevices, this,
@@ -127,18 +122,15 @@ void ConfigureInput::Initialize(InputCommon::InputSubsystem* input_subsystem,
                 &ConfigureInput::UpdateAllInputProfiles, Qt::QueuedConnection);
         connect(connected_controller_checkboxes[i], &QCheckBox::STATE_CHANGED,
                 [this, i](int state) {
-                    // Keep activated controllers synced with the "Connected Controllers" checkboxes
                     player_controllers[i]->ConnectPlayer(state == Qt::Checked);
                 });
 
-        // Remove/hide all the elements that exceed max_players, if applicable.
         if (i >= max_players) {
             ui->tabWidget->removeTab(static_cast<int>(max_players));
             connected_controller_checkboxes[i]->hide();
             connected_controller_labels[i]->hide();
         }
     }
-    // Only the first player can choose handheld mode so connect the signal just to player 1
     connect(player_controllers[0], &ConfigureInputPlayer::HandheldStateChanged,
             [this](bool is_handheld) { UpdateDockedState(is_handheld); });
 
@@ -185,12 +177,10 @@ void ConfigureInput::PropagatePlayerNumberChanged(size_t player_index, bool chec
     connected_controller_checkboxes[player_index]->setChecked(checked);
 
     if (checked) {
-        // Check all previous buttons when checked
         if (player_index > 0) {
             PropagatePlayerNumberChanged(player_index - 1, checked);
         }
     } else {
-        // Unchecked all following buttons when unchecked
         if (player_index < connected_controller_checkboxes.size() - 1) {
             PropagatePlayerNumberChanged(player_index + 1, checked);
         }
@@ -266,15 +256,11 @@ void ConfigureInput::LoadPlayerControllerIndices() {
 }
 
 void ConfigureInput::ClearAll() {
-    // We don't have a good way to know what tab is active, but we can find out by getting the
-    // parent of the consoleInputSettings
     auto* player_tab = static_cast<ConfigureInputPlayer*>(ui->consoleInputSettings->parent());
     player_tab->ClearAll();
 }
 
 void ConfigureInput::RestoreDefaults() {
-    // We don't have a good way to know what tab is active, but we can find out by getting the
-    // parent of the consoleInputSettings
     auto* player_tab = static_cast<ConfigureInputPlayer*>(ui->consoleInputSettings->parent());
     player_tab->RestoreDefaults();
 
@@ -285,14 +271,12 @@ void ConfigureInput::RestoreDefaults() {
 }
 
 void ConfigureInput::UpdateDockedState(bool is_handheld) {
-    // Disallow changing the console mode if the controller type is handheld.
     ui->radioDocked->setEnabled(!is_handheld);
     ui->radioUndocked->setEnabled(!is_handheld);
 
     ui->radioDocked->setChecked(Settings::IsDockedMode());
     ui->radioUndocked->setChecked(!Settings::IsDockedMode());
 
-    // Also force into undocked mode if the controller type is handheld.
     if (is_handheld) {
         ui->radioUndocked->setChecked(true);
     }

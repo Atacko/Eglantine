@@ -57,4 +57,4 @@ Result IDeliveryCacheStorageService::EnumerateDeliveryCacheDirectory(
     R_SUCCEED();
 }
 
-} // namespace Service::BCAT
+}

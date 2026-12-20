@@ -199,14 +199,12 @@ class GamesFragment : Fragment() {
             val currentViewType = getCurrentViewType()
             val savedViewType = if (isLandscape || currentViewType != GameAdapter.VIEW_TYPE_CAROUSEL) currentViewType else GameAdapter.VIEW_TYPE_GRID
 
-            //This prevents Grid/List views from reusing scaled or otherwise modified ViewHolders left over from the carousel.
             adapter = null
             recycledViewPool.clear()
 
             gameAdapter.setViewType(savedViewType)
             currentFilter = preferences.getInt(PREF_SORT_TYPE, View.NO_ID)
 
-            // Set the correct layout manager
             layoutManager = when (savedViewType) {
                 GameAdapter.VIEW_TYPE_GRID -> {
                     val columns = resources.getInteger(R.integer.game_columns_grid)
@@ -319,15 +317,12 @@ class GamesFragment : Fragment() {
         binding.clearButton.setOnClickListener { binding.searchText.setText("") }
         binding.searchBackground.setOnClickListener { focusSearch() }
 
-        // Setup view button
         binding.viewButton.setOnClickListener { showViewMenu(it) }
 
-        // Setup filter button
         binding.filterButton.setOnClickListener { view ->
             showFilterMenu(view)
         }
 
-        // Setup settings button
         binding.settingsButton.setOnClickListener { navigateToSettings() }
     }
 
@@ -399,7 +394,6 @@ class GamesFragment : Fragment() {
         val popup = PopupMenu(requireContext(), anchor)
         popup.menuInflater.inflate(R.menu.menu_game_filters, popup.menu)
 
-        // Set checked state based on current filter
         when (currentFilter) {
             R.id.alphabetical -> popup.menu.findItem(R.id.alphabetical).isChecked = true
             R.id.filter_recently_played -> popup.menu.findItem(R.id.filter_recently_played).isChecked =
@@ -419,7 +413,6 @@ class GamesFragment : Fragment() {
         popup.show()
     }
 
-    // Track current filter
     private var currentFilter = View.NO_ID
 
     private fun filterAndSearch(baseList: List<Game> = gamesViewModel.games.value) {
@@ -548,14 +541,12 @@ class GamesFragment : Fragment() {
 
             val mlpHeader = binding.header.layoutParams as ViewGroup.MarginLayoutParams
 
-            // Store original margins only once
             if (originalHeaderTopMargin == null) {
                 originalHeaderTopMargin = mlpHeader.topMargin
                 originalHeaderRightMargin = mlpHeader.rightMargin
                 originalHeaderLeftMargin = mlpHeader.leftMargin
             }
 
-            // Always set margin as original + insets
             mlpHeader.leftMargin = (originalHeaderLeftMargin ?: 0) + leftInset
             mlpHeader.rightMargin = (originalHeaderRightMargin ?: 0) + rightInset
             mlpHeader.topMargin = (originalHeaderTopMargin ?: 0) + topInset + resources.getDimensionPixelSize(

@@ -8,10 +8,10 @@
 
 namespace Core {
 class System;
-} // namespace Core
+}
 
 namespace Service::Glue {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::Glue
+}

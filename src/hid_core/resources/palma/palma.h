@@ -15,7 +15,7 @@
 namespace Kernel {
 class KEvent;
 class KReadableEvent;
-} // namespace Kernel
+}
 
 namespace Service::KernelHelpers {
 class ServiceContext;
@@ -23,7 +23,7 @@ class ServiceContext;
 
 namespace Core::HID {
 class EmulatedController;
-} // namespace Core::HID
+}
 
 namespace Service::HID {
 class Palma final : public ControllerBase {
@@ -32,7 +32,6 @@ public:
     using PalmaApplicationSection = std::array<u8, 0x100>;
     using Address = std::array<u8, 0x6>;
 
-    // This is nn::hid::PalmaOperationType
     enum class PalmaOperationType : u64 {
         PlayActivity,
         SetFrModeType,
@@ -73,14 +72,12 @@ public:
         ResetPlayLog,
     };
 
-    // This is nn::hid::PalmaWaveSet
     enum class PalmaWaveSet : u64 {
         Small,
         Medium,
         Large,
     };
 
-    // This is nn::hid::PalmaFrModeType
     enum class PalmaFrModeType : u64 {
         Off,
         B01,
@@ -89,7 +86,6 @@ public:
         Downloaded,
     };
 
-    // This is nn::hid::PalmaFeature
     enum class PalmaFeature : u64 {
         FrMode,
         RumbleFeedback,
@@ -97,7 +93,6 @@ public:
         MuteSwitch,
     };
 
-    // This is nn::hid::PalmaOperationInfo
     struct PalmaOperationInfo {
         PackedPalmaOperationType operation{};
         Result result{PalmaResultSuccess};
@@ -105,7 +100,6 @@ public:
     };
     static_assert(sizeof(PalmaOperationInfo) == 0x148, "PalmaOperationInfo is an invalid size");
 
-    // This is nn::hid::PalmaActivityEntry
     struct PalmaActivityEntry {
         u32 rgb_led_pattern_index;
         INSERT_PADDING_BYTES(2);
@@ -124,13 +118,10 @@ public:
     explicit Palma(Core::HID::HIDCore& hid_core_, KernelHelpers::ServiceContext& service_context_);
     ~Palma() override;
 
-    // Called when the controller is initialized
     void OnInit() override;
 
-    // When the controller is released
     void OnRelease() override;
 
-    // When the controller is requesting an update for the shared memory
     void OnUpdate(const Core::Timing::CoreTiming& core_timing) override;
 
     Result GetPalmaConnectionHandle(Core::HID::NpadIdType npad_id, PalmaConnectionHandle& handle);
@@ -182,4 +173,4 @@ private:
     KernelHelpers::ServiceContext& service_context;
 };
 
-} // namespace Service::HID
+}

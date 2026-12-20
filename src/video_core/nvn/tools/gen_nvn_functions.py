@@ -23,18 +23,11 @@ import os
 import re
 import sys
 
-# nxnative header bugs, corrected here. Key: function name. Value: (return type, params) after the fix.
-# Each override is checked against what the headers contain, so an upstream fix makes the script complain.
 OVERRIDES = {
-    # returned void in nvn_protos.h
     "nvnMemoryPoolBuilderGetMemory": ("void*", "const NVNmemoryPoolBuilder*"),
-    # nvn_protos.h has uint32_t for the last parameter, nvn.h has NVNboolean (the PFN one is kept anyway)
-    # nvn.h and nvn_protos.h return NVNmemoryPool by value (NVN_NOPROTO in nxnative); the getter returns a pointer
     "nvnBufferBuilderGetMemoryPool": ("NVNmemoryPool*", "const NVNbufferBuilder*"),
     "nvnTextureBuilderGetMemoryPool": ("NVNmemoryPool*", "const NVNtextureBuilder*"),
-    # non-const this in the header
     "nvnMultisampleStateGetRasterSamples": ("int", "const NVNmultisampleState*"),
-    # returns the callback's void* user data, not void
     "nvnCommandBufferGetMemoryCallbackData": ("void*", "const NVNcommandBuffer*"),
 }
 
@@ -112,7 +105,6 @@ def emit_enum(name, sentinel_prefix, members):
     prefix = sentinel_prefix
     if not all(k.startswith(prefix) for k in keys):
         prefix = common_word_prefix(keys)
-    # An enumerator must start with a letter once the prefix is stripped.
     stripped = []
     for k in keys:
         s = k[len(prefix):]
@@ -153,7 +145,7 @@ def main():
         if p is None and f is None:
             continue
         if f is not None:
-            chosen = f  # keeps NVNboolean
+            chosen = f
             if p is not None:
                 strip = lambda s: (norm_ret(s[0]).replace("NVNboolean", "uint32_t"), norm_params(s[1]).replace("NVNboolean", "uint32_t"))
                 if strip(p) != strip(f):

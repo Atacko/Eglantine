@@ -24,7 +24,7 @@ class System;
 namespace Service::PSC::Time {
 class ServiceManager;
 class StaticService;
-} // namespace Service::PSC::Time
+}
 
 namespace Service::Glue::Time {
 class TimeManager {
@@ -45,4 +45,4 @@ private:
     Result SetupStandardSteadyClockCore();
     Result SetupTimeZoneServiceCore();
 };
-} // namespace Service::Glue::Time
+}

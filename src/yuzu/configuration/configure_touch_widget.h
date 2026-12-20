@@ -11,7 +11,6 @@
 
 class QLabel;
 
-// Widget for representing touchscreen coordinates
 class TouchScreenPreview : public QFrame {
     Q_OBJECT
     Q_PROPERTY(QColor dotHighlightColor MEMBER dot_highlight_color)

@@ -7,7 +7,6 @@
 
 namespace QtCommon::Meta {
 
-//
 void RegisterMetaTypes();
 
-} // namespace QtCommon::Meta
+}

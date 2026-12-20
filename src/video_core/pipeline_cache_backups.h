@@ -7,7 +7,6 @@
 
 namespace VideoCommon {
 
-/// Deletes the caches of other versions LoadPipelines set aside for `file` (<file>.v<version>).
 void RemovePipelineCacheVersionBackups(const std::filesystem::path& file);
 
-} // namespace VideoCommon
+}

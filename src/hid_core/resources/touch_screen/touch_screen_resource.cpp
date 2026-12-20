@@ -17,7 +17,7 @@
 #include "hid_core/resources/touch_screen/touch_screen_resource.h"
 
 namespace Service::HID {
-constexpr auto GestureUpdatePeriod = std::chrono::nanoseconds{4 * 1000 * 1000}; // (4ms, 1000Hz)
+constexpr auto GestureUpdatePeriod = std::chrono::nanoseconds{4 * 1000 * 1000};
 
 TouchResource::TouchResource(Core::System& system_) : system{system_} {
     m_set_sys = system.ServiceManager().GetService<Service::Set::ISystemSettingsServer>("set:sys");
@@ -99,7 +99,6 @@ Result TouchResource::ActivateGesture() {
         return ResultGestureOverflow;
     }
 
-    // Initialize first instance
     if (global_ref_counter == 0) {
         const auto result = touch_driver->StartTouchSensor();
         if (result.IsError()) {
@@ -410,10 +409,8 @@ void TouchResource::StorePreviousTouchState(TouchScreenState& out_previous_touch
     }
 
     if (!is_touch_enabled && out_finger_map.finger_count > 0 && current_touch.entry_count > 0) {
-        // TODO
     }
 
-    // Zero out unused entries
     for (std::size_t i = finger_count; i < MaxFingers; i++) {
         out_finger_map.finger_ids[i] = 0;
         out_previous_touch.states[i] = {};
@@ -578,4 +575,4 @@ void TouchResource::SanitizeInput(TouchScreenState& state) const {
     }
 }
 
-} // namespace Service::HID
+}

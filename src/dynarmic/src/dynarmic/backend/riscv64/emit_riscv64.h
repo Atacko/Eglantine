@@ -15,14 +15,14 @@
 
 namespace biscuit {
 class Assembler;
-}  // namespace biscuit
+}
 
 namespace Dynarmic::IR {
 class Block;
 class Inst;
 enum class Cond;
 enum class Opcode;
-}  // namespace Dynarmic::IR
+}
 
 namespace Dynarmic::Backend::RV64 {
 
@@ -58,4 +58,4 @@ void EmitRelocation(biscuit::Assembler& as, EmitContext& ctx, LinkTarget link_ta
 void EmitA32Cond(biscuit::Assembler& as, EmitContext& ctx, IR::Cond cond, biscuit::Label* label);
 void EmitA32Terminal(biscuit::Assembler& as, EmitContext& ctx);
 
-}  // namespace Dynarmic::Backend::RV64
+}

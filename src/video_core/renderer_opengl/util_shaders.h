@@ -60,4 +60,4 @@ private:
 
 GLenum StoreFormat(u32 bytes_per_block);
 
-} // namespace OpenGL
+}

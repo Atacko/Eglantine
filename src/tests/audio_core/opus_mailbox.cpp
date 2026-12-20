@@ -9,11 +9,12 @@
 #include "core/core.h"
 
 TEST_CASE("Opus clients share requests and replies without overwriting each other", "[audio_core]") {
-    using namespace AudioCore::ADSP;
+    using AudioCore::ADSP::Direction;
+    namespace AdspOpus = AudioCore::ADSP::OpusDecoder;
     Core::System system;
-    OpusDecoder::OpusDecoder decoder{system};
-    decoder.Send(Direction::DSP, OpusDecoder::Start);
-    REQUIRE(decoder.Receive(Direction::Host) == OpusDecoder::StartOK);
+    AdspOpus::OpusDecoder decoder{system};
+    decoder.Send(Direction::DSP, AdspOpus::Start);
+    REQUIRE(decoder.Receive(Direction::Host) == AdspOpus::StartOK);
 
     AudioCore::OpusDecoder::HardwareOpus first{decoder};
     const auto mono_size = first.GetWorkBufferSize(1);

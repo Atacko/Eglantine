@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -18,6 +19,8 @@
 #include "core/core.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_thread.h"
+#include "core/hle/kernel/kernel.h"
+#include "core/hle/kernel/physical_core.h"
 #include "core/hle/nvn/bridge.h"
 #include "core/hle/nvn/hle_running.h"
 #include "core/hle/nvn/dynsym.h"
@@ -33,6 +36,132 @@
 namespace Core::NvnHle {
 namespace {
 
+using VideoCommon::Nvn::BindingQueue;
+using VideoCommon::Nvn::ScalarCommand;
+using VideoCommon::Nvn::StateKind;
+
+struct BindingSpec {
+    ScalarCommand command{};
+    StateKind state{};
+};
+
+constexpr BindingSpec QueuedBinding(std::string_view name) {
+    if (name == "nvnCommandBufferBindTexture") {
+        return {ScalarCommand::BindTexture};
+    }
+    if (name == "nvnCommandBufferBindUniformBuffer") {
+        return {ScalarCommand::BindUniformBuffer};
+    }
+    if (name == "nvnCommandBufferBindStorageBuffer") {
+        return {ScalarCommand::BindStorageBuffer};
+    }
+    if (name == "nvnCommandBufferBindVertexBuffer") {
+        return {ScalarCommand::BindVertexBuffer};
+    }
+    if (name == "nvnCommandBufferDrawElementsInstanced") {
+        return {ScalarCommand::DrawElementsInstanced};
+    }
+    if (name == "nvnCommandBufferCallCommands") {
+        return {ScalarCommand::CallCommands};
+    }
+    if (name == "nvnCommandBufferBindBlendState") {
+        return {ScalarCommand::BindState, StateKind::Blend};
+    }
+    if (name == "nvnCommandBufferBindColorState") {
+        return {ScalarCommand::BindState, StateKind::Color};
+    }
+    if (name == "nvnCommandBufferBindChannelMaskState") {
+        return {ScalarCommand::BindState, StateKind::ChannelMask};
+    }
+    if (name == "nvnCommandBufferBindPolygonState") {
+        return {ScalarCommand::BindState, StateKind::Polygon};
+    }
+    if (name == "nvnCommandBufferBindDepthStencilState") {
+        return {ScalarCommand::BindState, StateKind::DepthStencil};
+    }
+    return {ScalarCommand::None};
+}
+
+constexpr u32 BindingSlots = 8;
+constexpr auto BindingWords(u32 slot, BindingSpec spec) {
+    const auto command = spec.command;
+    using namespace VideoCommon::Nvn;
+    static_assert(GUEST_TAG_MAGIC == 0x564E4445 && static_cast<u32>(ObjectKind::CommandBuffer) == 3);
+    static_assert(BindingQueue::Slots == 256 && BindingQueue::Capacity == 15);
+    static_assert(offsetof(BindingQueue, count) == 8 && offsetof(BindingQueue, entries) == 32);
+    static_assert(offsetof(BindingQueue::Entry, value) == 16);
+    static_assert(Thunk::BindingBytes == BindingQueue::Slots * sizeof(BindingQueue));
+    const u32 distance = Thunk::BindingOffset - Thunk::SlotOffset(slot) - 9 * sizeof(u32);
+    const bool vertex = command == ScalarCommand::BindVertexBuffer;
+    const u32 nop = 0xD503201F;
+    std::array<u32, BindingSlots * 4> code{
+        0xB4000400,
+        0xA9402809,
+        0xD28888AB,
+        0xF2AAC9CB,
+        0xF2C0006B,
+        0xEB0B013F,
+        0x54000341,
+        0x7104015F,
+        0x54000302,
+        0x1000000C | ((distance >> 2) << 5),
+        0x2A0A03EB,
+        0x8B0B258C,
+        0xF9400189,
+        0xEB0A013F,
+        0x54000241,
+        0xB400022A,
+        0xB940098B,
+        0x71003D7F,
+        0x540001C2,
+        0x8B0B158D,
+        0x5280000E | (static_cast<u32>(command) << 5),
+    };
+    auto emit = code.begin() + 21;
+    if (command == ScalarCommand::DrawElementsInstanced) {
+        static_assert(offsetof(BindingQueue::IndexedDraw, index_address) == 16);
+        *emit++ = 0x2A020029;
+        *emit++ = 0x72103D3F;
+        *emit++ = 0x54000121;
+        *emit++ = 0x2A02402A;
+        *emit++ = 0x290429AE;
+        *emit++ = 0x290515A3;
+        *emit++ = 0xF90019A4;
+        *emit++ = 0x29071DA6;
+    } else if (command == ScalarCommand::CallCommands) {
+        *emit++ = 0x7100043F;
+        *emit++ = 0x54000141;
+        *emit++ = 0xB4000122;
+        *emit++ = 0xF240085F;
+        *emit++ = 0x540000E1;
+        *emit++ = 0xF9400049;
+        *emit++ = 0xA9027DAE;
+        *emit++ = 0xA9037DA9;
+    } else if (command == ScalarCommand::BindState) {
+        const u32 kind = static_cast<u32>(spec.state);
+        const bool wide = STATE_OBJECT_SIZES[kind] == 8;
+        *emit++ = 0xB4000161;
+        *emit++ = wide ? 0xF240083F : 0xF240043F;
+        *emit++ = 0x54000121;
+        *emit++ = wide ? 0xF9400029 : 0xB9400029;
+        *emit++ = 0x5280000A | (kind << 5);
+        *emit++ = 0xA90229AE;
+        *emit++ = 0xA9037DA9;
+    } else {
+        *emit++ = vertex ? 0x7100403Fu : 0x7100203Fu;
+        *emit++ = 0x54000142;
+        *emit++ = vertex ? nop : 0x37F80122;
+        *emit++ = vertex ? 0x29047DAEu : 0x290405AEu;
+        *emit++ = vertex ? 0xB90029A1u : 0xB90029A2u;
+        *emit++ = vertex ? 0xA9030DA2u : 0xA90311A3u;
+    }
+    *emit++ = 0x1100056B;
+    *emit++ = 0xB900098B;
+    *emit++ = 0xD65F03C0;
+    std::fill(emit, code.end(), Thunk::Brk0);
+    return code;
+}
+
 constexpr size_t MaxProcNameLength = 256;
 constexpr std::string_view BootstrapName = "nvnBootstrapLoader";
 constexpr std::string_view ProcAddressName = "nvnDeviceGetProcAddress";
@@ -42,7 +171,6 @@ std::atomic<Bridge*>& InstancePointer() {
     return pointer;
 }
 
-/// The renderer exists by the time the guest runs; only the Vulkan one provides a sink.
 bool RendererHostsNvn(Core::System* system) {
     return system != nullptr && system->Renderer().NvnSink() != nullptr;
 }
@@ -51,14 +179,11 @@ bool StartsWith(std::string_view text, std::string_view prefix) {
     return text.substr(0, prefix.size()) == prefix;
 }
 
-/// The sdk dynsym entries the bridge redirects to thunk slots.
 bool IsHookedSymbol(std::string_view name) {
     static constexpr std::array<std::string_view, 8> exact{
         "nvnBootstrapLoader",          "nvnDeviceGetProcAddress",
         "_ZN2nv9InitCheckEv",          "_ZN2nv16FinalizeGraphicsEv",
         "_ZN2nv22DumpGraphicsMemoryInfoEv",
-        // NVN2 native images: SDK code over driver extensions the HLE does not have, so the
-        // HLE answers them (functions_native_image.cpp).
         "_Z24nvnNativeImageInitializeP14NVNnativeImagePK21NVNnativeImageBuilder",
         "_Z22nvnNativeImageFinalizeP14NVNnativeImage",
         "_Z35nvnTextureInitializeFromNativeImageP10NVNtextureP14NVNnativeImage",
@@ -73,7 +198,6 @@ bool IsHookedSymbol(std::string_view name) {
            std::ranges::any_of(prefixes, [&](std::string_view p) { return StartsWith(name, p); });
 }
 
-/// Real port: the halted core's ArmInterface and the process memory.
 class CorePort final : public GuestPort {
 public:
     CorePort(Core::System& system_, Core::ArmInterface& interface_, Core::Memory::Memory& memory_,
@@ -84,11 +208,8 @@ public:
         interface.GetContext(ctx);
     }
     void SetContext(const Kernel::Svc::ThreadContext& ctx) override {
-        // A handler that slept in the kernel can resume on another physical core: the thread's
-        // registers are then loaded into that core's interface (as Svc::Call does for its results).
         Core::ArmInterface* target = interface_of_current_core();
         (target != nullptr ? *target : interface).SetContext(ctx);
-        // Keep the kernel's copy in sync, as the breakpoint path in PhysicalCore does.
         thread->GetContext() = ctx;
     }
     bool ReadBlock(u64 address, void* destination, size_t size) override {
@@ -131,7 +252,6 @@ bool WriteFileAtomically(const std::filesystem::path& path, const std::string& t
     }
     std::filesystem::rename(temporary, path, ec);
     if (ec) {
-        // Some filesystems refuse to replace a file that a reader holds open: write in place.
         std::filesystem::remove(temporary, ec);
         std::ofstream out{path, std::ios::binary | std::ios::trunc};
         out.write(text.data(), static_cast<std::streamsize>(text.size()));
@@ -150,7 +270,6 @@ bool IsIdentifier(std::string_view text) {
            std::ranges::all_of(text, [](char c) { return IsIdentifierChar(static_cast<u8>(c)); });
 }
 
-/// The NUL-terminated string at `offset`; empty when it runs off the image.
 std::string_view CStringAt(std::span<const u8> image, size_t offset) {
     if (offset >= image.size()) {
         return {};
@@ -167,8 +286,6 @@ u32 U32At(std::span<const u8> image, size_t offset) {
     return value;
 }
 
-/// [start, end) of the module's dynamic string table, or {0, 0}. The end is the end of the longest
-/// symbol name (DynsymLayout has no DT_STRSZ); the symbols are the entries before DT_STRTAB.
 std::pair<size_t, size_t> DynstrRange(std::span<const u8> image) {
     DynsymLayout layout;
     if (!ProbeDynsym(image, layout) || layout.entry_size < sizeof(u32) ||
@@ -185,12 +302,10 @@ std::pair<size_t, size_t> DynstrRange(std::span<const u8> image) {
     return {layout.strtab, std::min(end, image.size())};
 }
 
-} // namespace
+}
 
 std::optional<StandaloneBootstrap> FindStandaloneBootstrap(std::span<const u8> image,
                                                            u32 text_offset, u32 text_size) {
-    // A standalone program can take the address of its own export without a dynamic relocation.
-    // Redirect a tail branch at that entry and retain its target for the pass-through path.
     constexpr u32 BranchOpcode = 0x1400'0000;
     constexpr u32 BranchRange = 1u << 27;
     if (image.size() + Thunk::CodeBytes >= BranchRange || text_size < sizeof(u32) ||
@@ -221,8 +336,6 @@ std::optional<StandaloneBootstrap> FindStandaloneBootstrap(std::span<const u8> i
 }
 
 SdkProcNames FindSdkProcNames(std::span<const u8> image) {
-    // 1. The table's string blob: NUL-separated names without the "nvn" prefix in ascending
-    // order. Of the occurrences of one name every NVN SDK has, take the longest sorted run.
     constexpr std::string_view Anchor = "DeviceGetProcAddress";
     const std::string_view text{reinterpret_cast<const char*>(image.data()), image.size()};
     std::string needle{'\0'};
@@ -267,11 +380,6 @@ SdkProcNames FindSdkProcNames(std::span<const u8> image) {
     if (run_count < 2) {
         return result;
     }
-    // 2. The u32 offset table the SDK binary-searches (entry 0 = offset 0 = the blob's start). The
-    // run may include unrelated identifiers before the blob's real first name (anything that sorts
-    // lower and follows a NUL), so try the run's first few names as the table's first name: find
-    // the entry pair that holds that name and the next one (offset 0 for the blob's first name),
-    // and walk back to the zero entry.
     constexpr size_t FirstNameAttempts = 4;
     const size_t words = image.size() / sizeof(u32);
     size_t first_name = run_first;
@@ -311,8 +419,6 @@ SdkProcNames FindSdkProcNames(std::span<const u8> image) {
     if (result.table.empty()) {
         return result;
     }
-    // 3. The names the SDK compares one by one after the table (the NVX extensions): the other
-    // whole "nvn<Upper>..." strings of the image, outside the dynamic string table.
     const auto [dynstr_begin, dynstr_end] = DynstrRange(image);
     std::set<std::string, std::less<>> extras;
     for (size_t pos = text.find("nvn"); pos != std::string_view::npos; pos = text.find("nvn", pos + 1)) {
@@ -363,6 +469,11 @@ bool HleRunning() {
     return bridge != nullptr && bridge->IsActive() && bridge->IsHleActive();
 }
 
+bool HleRenderEntryReady() {
+    const Bridge* const bridge = InstancePointer().load(std::memory_order_acquire);
+    return bridge != nullptr && bridge->IsRenderEntryReady();
+}
+
 void Bridge::SetBackendProbe(BackendProbe probe) {
     backend_probe = probe;
 }
@@ -370,7 +481,6 @@ void Bridge::SetBackendProbe(BackendProbe probe) {
 bool Bridge::ResolveHle(Core::System* system) {
     u8 state = hle_state.load(std::memory_order_acquire);
     if (state == 0) {
-        // The probe is cheap and idempotent, so racing first calls may both run it.
         const bool available = backend_probe != nullptr && backend_probe(system);
         if (available) {
             state = 1;
@@ -395,12 +505,29 @@ void Bridge::SetFunctionNames(std::span<const std::string_view> function_names) 
     }
 }
 
-void Bridge::RegisterHle(u32 function_id, HleFn fn) {
+Bridge::ScalarLocks Bridge::LockScalarCores() {
+    ScalarLocks locks;
+    for (size_t i = 0; i < locks.size(); ++i) {
+        locks[i] = std::unique_lock{scalar_cores[i].mutex};
+    }
+    return locks;
+}
+
+void Bridge::RegisterHle(u32 function_id, HleFn fn, ScalarFn scalar,
+                         std::span<const u32> guest_code) {
     if (function_id >= MaxFunctions) {
         LOG_ERROR(Core, "[nvn] RegisterHle: function id {} out of range", function_id);
         return;
     }
+    const auto locks = LockScalarCores();
     hle_bodies[function_id] = fn;
+    scalar_bodies[function_id] = scalar;
+    if (!guest_code.empty() && guest_code.size_bytes() % Thunk::SlotBytes == 0 &&
+        guest_code.size_bytes() <= Thunk::CodeBytes) {
+        guest_bodies[function_id] = guest_code;
+    } else {
+        guest_bodies.erase(function_id);
+    }
 }
 
 void Bridge::RegisterNvHook(std::string_view mangled_name, HleFn fn) {
@@ -423,13 +550,13 @@ std::string_view Bridge::FunctionName(u32 function_id) const {
     return function_id < names.size() ? names[function_id] : std::string_view{};
 }
 
-s32 Bridge::AllocateSlot() {
+s32 Bridge::AllocateSlot(u32 count) {
     std::scoped_lock lock{alloc_mutex};
     const u32 index = next_slot.load(std::memory_order_relaxed);
-    if (index >= Thunk::ReturnSlot) {
+    if (index >= Thunk::ReturnSlot || count > Thunk::ReturnSlot - index) {
         return -1;
     }
-    next_slot.store(index + 1, std::memory_order_release);
+    next_slot.store(index + count, std::memory_order_release);
     return static_cast<s32>(index);
 }
 
@@ -451,7 +578,10 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
     shut_down.store(false, std::memory_order_release);
     for (u32 i = 0; i < Thunk::SlotCount; ++i) {
         slots[i].calls.store(0, std::memory_order_relaxed);
+        slots[i].scalar_candidate.store(false, std::memory_order_relaxed);
         slots[i].kind.store(static_cast<u8>(SlotKind::Free), std::memory_order_relaxed);
+        slots[i].code = Thunk::SlotWords(i);
+        slots[i].span = 1;
         slots[i].name.clear();
         slots[i].function_id = ~0u;
         slots[i].hle = nullptr;
@@ -459,6 +589,7 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
     next_slot.store(0, std::memory_order_relaxed);
     count_thunks.clear();
     hle_slots.assign(names.size(), -1);
+    binding_queues = false;
     shadow_frames.clear();
     for (auto& counter : unimplemented_calls) {
         counter.store(0, std::memory_order_relaxed);
@@ -472,8 +603,6 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
     hle_state.store(0, std::memory_order_relaxed);
     build_id = std::string{sdk.build_id};
 
-    // The capabilities the game checks (API version, GPU code, ...) are the ones its own SDK's
-    // nvnDeviceGetInteger answers, so they are read from it rather than taken from one fixed table.
     std::shared_ptr<const SdkDeviceInfo> device_info;
     if (hle) {
         if (auto info = SdkDeviceInfo::Read(sdk.image, sdk.standalone.has_value())) {
@@ -497,8 +626,7 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
     LOG_INFO(Core, "[nvn] sdk build id {} load base {:#x} thunk region sdk+{:#x}", build_id,
              sdk.load_base, sdk.region_offset);
 
-    // The names the game's own sdk resolves through GetProcAddress, and its size as the SDK
-    // generation the HLE bodies answer for (nvnDeviceGetInteger).
+    bool plain_texture_handle = false;
     {
         SdkProcNames procs = FindSdkProcNames(sdk.image.first(sdk.region_offset));
         sdk_table_size = static_cast<u32>(procs.table.size());
@@ -514,8 +642,6 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
             LOG_INFO(Core, "[nvn] sdk GetProcAddress table: {} names, {} extension names",
                      sdk_table_size, procs.extras.size());
         }
-        // The SDK's own implementations (its GetProcAddress implementation table) answer what
-        // differs between SDK generations: the DLSS object sizes, the texture handle rule.
         const std::span<const u8> code = sdk.image.first(sdk.region_offset);
         const std::vector<u64> impl_tables =
             hle ? FindSdkImplTables(code, procs.table) : std::vector<u64>{};
@@ -524,8 +650,6 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
                      impl_tables.size() == 1 ? fmt::format("sdk+{:#x}", impl_tables[0])
                                              : fmt::format("{} candidates", impl_tables.size()));
         }
-        // The DLSS objects (builder, network, parameters) are plain data the SDK lays out
-        // differently per generation: take their sizes from its own code.
         DlssLayout dlss = NewestDlssLayout();
         if (hle) {
             if (const std::optional<SdkDlssSizes> sizes =
@@ -551,10 +675,17 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
             }
         }
         Hle::Runtime::Instance().device.SetDlssLayout(dlss);
+        const auto pool_getter =
+            SdkImplOffset(code, procs.table, impl_tables, "nvnBufferGetMemoryPool");
+        const u32 pool_offset = pool_getter ? SdkBufferPoolOffset(code, *pool_getter) : 0;
+        Hle::Runtime::Instance().device.buffer_pool_offset.store(pool_offset,
+                                                                 std::memory_order_relaxed);
+        LOG_INFO(Core, "[nvn] SDK buffer pool field offset {:#x} (zero if unknown)", pool_offset);
         bool texture_zero_null = false;
         if (const std::optional<u64> texture_handle =
                 SdkImplOffset(code, procs.table, impl_tables, "nvnDeviceGetTextureHandle")) {
             texture_zero_null = SdkTextureHandleNullForTextureZero(code, *texture_handle);
+            plain_texture_handle = !texture_zero_null;
             LOG_INFO(Core, "[nvn] sdk nvnDeviceGetTextureHandle sdk+{:#x}: texture id 0 gives {}",
                      *texture_handle,
                      texture_zero_null ? "the null handle" : "id | sampler << 20 like any id");
@@ -575,7 +706,6 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
             break;
         }
         const u32 index = static_cast<u32>(slot);
-        // The slot's pass-through target is the original function.
         const u64 original = sdk.load_base + (sdk.standalone ? sdk.standalone->target : hit.value);
         std::memcpy(region.data() + Thunk::TableEntryOffset(index), &original, sizeof(original));
 
@@ -611,7 +741,65 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
         }
         LOG_INFO(Core, "[nvn] hook {} sdk+{:#x} -> slot {}", hit.name, hit.value, index);
     }
+    if (hle && !count_calls) {
+        for (u32 id = 0; id < hle_slots.size() && id < MaxFunctions; ++id) {
+            if (!hle_bodies[id]) {
+                continue;
+            }
+            std::span<const u32> guest_code;
+            if (const auto it = guest_bodies.find(id); it != guest_bodies.end()) {
+                guest_code = it->second;
+            } else if (plain_texture_handle && scalar_bodies[id] &&
+                       names[id] == "nvnDeviceGetTextureHandle") {
+                guest_code = Thunk::TextureHandleWords;
+            }
+            const u32 count = guest_code.empty() ? 1 : static_cast<u32>(guest_code.size_bytes() /
+                                                                       Thunk::SlotBytes);
+            const auto binding = guest_code.empty() ? QueuedBinding(names[id]) : BindingSpec{};
+            if (guest_code.empty() && !scalar_bodies[id] && binding.command == ScalarCommand::None) {
+                continue;
+            }
+            HleThunkFor(id, binding.command == ScalarCommand::None ? count : BindingSlots + 1);
+            if (hle_slots[id] < 0) {
+                continue;
+            }
+            const auto index = static_cast<u32>(hle_slots[id]);
+            if (binding.command != ScalarCommand::None) {
+                const u32 fallback = index + BindingSlots;
+                const auto entry = BindingWords(index, binding);
+                slots[index].span = BindingSlots;
+                slots[index].scalar_candidate.store(false, std::memory_order_release);
+                for (u32 i = 0; i < BindingSlots; ++i) {
+                    auto& words = slots[index + i].code;
+                    std::copy_n(entry.begin() + i * words.size(), words.size(), words.begin());
+                }
+                std::memcpy(region.data() + Thunk::SlotOffset(index), entry.data(), sizeof(entry));
+                Publish(fallback, SlotKind::Hle, std::string{names[id]}, id, 0, nullptr);
+                slots[fallback].code = Thunk::DirectSlotWords(fallback);
+                slots[fallback].scalar_candidate.store(scalar_bodies[id] != nullptr,
+                                                        std::memory_order_release);
+                std::memcpy(region.data() + Thunk::SlotOffset(fallback), slots[fallback].code.data(),
+                            Thunk::SlotBytes);
+                binding_queues = true;
+                continue;
+            }
+            const auto direct = Thunk::DirectSlotWords(index);
+            if (guest_code.empty()) {
+                guest_code = direct;
+            }
+            slots[index].span = count;
+            for (u32 i = 0; i < count; ++i) {
+                auto& words = slots[index + i].code;
+                std::copy_n(guest_code.begin() + i * words.size(), words.size(), words.begin());
+            }
+            std::memcpy(region.data() + Thunk::SlotOffset(index), guest_code.data(),
+                        guest_code.size_bytes());
+        }
+    }
     const size_t rewritten = RewriteSymbolValues(sdk.image, rewrites);
+    const bool has_entry = rewrites.contains(BootstrapName) || rewrites.contains(ProcAddressName);
+    render_entry_hooked.store(hle && has_entry && (rewritten != 0 || sdk.standalone.has_value()),
+                              std::memory_order_release);
     if (rewritten == 0) {
         LOG_WARNING(Core, "[nvn] no sdk dynsym entries were hooked (build id {})", build_id);
     }
@@ -619,8 +807,12 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
 }
 
 void Bridge::Activate(const void* owner_, u64 base, u64 title) {
-    owner = owner_;
-    region_base = base;
+    {
+        const auto locks = LockScalarCores();
+        owner = owner_;
+        region_base = base;
+        scalar_active = config.hle && !count_calls;
+    }
     title_id = title;
     {
         std::scoped_lock lock{stop_mutex};
@@ -637,7 +829,123 @@ void Bridge::Activate(const void* owner_, u64 base, u64 title) {
     }
 }
 
-bool Bridge::Handle(Core::System& system, Kernel::KThread* thread, Core::ArmInterface& interface,
+Bridge::SaveStateView Bridge::CaptureSaveState() {
+    SaveStateView view;
+    view.region_base = region_base;
+    view.title_id = title_id;
+    view.build_id = build_id;
+    view.hle_state = hle_state.load(std::memory_order_acquire);
+    view.binding_queues = binding_queues;
+    view.sdk_table_size = sdk_table_size;
+    {
+        std::scoped_lock lock{frame_mutex};
+        view.open_wrapped_calls = shadow_frames.size();
+    }
+    std::scoped_lock lock{thunk_mutex};
+    view.next_slot = next_slot.load(std::memory_order_acquire);
+    for (u32 index = 0; index < view.next_slot && index < Thunk::SlotCount; ++index) {
+        const Slot& slot = slots[index];
+        const u8 kind = slot.kind.load(std::memory_order_acquire);
+        if (kind == static_cast<u8>(SlotKind::Free)) {
+            continue;
+        }
+        view.slots.push_back({index, kind, slot.function_id, slot.span, slot.name});
+    }
+    return view;
+}
+
+std::string Bridge::CheckFreshSaveState(u32 saved_next_slot, std::span<const SaveSlot> saved,
+                                        bool saved_binding_queues) {
+    const SaveStateView now = CaptureSaveState();
+    if (now.hle_state != 0) {
+        return fmt::format("the HLE of this boot already ran (state {})", now.hle_state);
+    }
+    if (saved_next_slot > Thunk::ReturnSlot) {
+        return fmt::format("the saved boot took {} thunk slots, past the {} slot limit",
+                           saved_next_slot, Thunk::ReturnSlot);
+    }
+    if (now.next_slot > saved_next_slot) {
+        return fmt::format("this boot's sdk took {} thunk slots at load, the saved boot {} in all",
+                           now.next_slot, saved_next_slot);
+    }
+    if (now.binding_queues != saved_binding_queues) {
+        return fmt::format("binding queues are {} now and were {} in the saved boot",
+                           now.binding_queues ? "on" : "off", saved_binding_queues ? "on" : "off");
+    }
+    size_t i = 0;
+    for (const SaveSlot& live : now.slots) {
+        if (i < saved.size() && saved[i].index < live.index) {
+            return fmt::format("thunk slot {} ({}) of the save is not handed out at load now",
+                               saved[i].index, saved[i].name);
+        }
+        if (i == saved.size() || saved[i].index != live.index || saved[i].kind != live.kind ||
+            saved[i].function_id != live.function_id || saved[i].name != live.name ||
+            saved[i].span != live.span) {
+            return fmt::format("thunk slot {} is {} (kind {}) at load now, {} in the save",
+                               live.index, live.name, live.kind,
+                               i < saved.size() ? saved[i].name : std::string{"free"});
+        }
+        ++i;
+    }
+    for (; i < saved.size(); ++i) {
+        const SaveSlot& slot = saved[i];
+        const auto kind = static_cast<SlotKind>(slot.kind);
+        if (slot.index < now.next_slot) {
+            return fmt::format("thunk slot {} ({}) of the save is free at load now", slot.index,
+                               slot.name);
+        }
+        if (slot.index >= saved_next_slot || slot.index >= Thunk::ReturnSlot) {
+            return fmt::format("thunk slot {} lies past the saved slots", slot.index);
+        }
+        if (kind != SlotKind::Hle && kind != SlotKind::HleProcAddress &&
+            kind != SlotKind::HleBootstrap) {
+            return fmt::format("thunk slot {} ({}) is of kind {}, which a load can't hand out "
+                               "again",
+                               slot.index, slot.name, slot.kind);
+        }
+        if (slot.function_id >= hle_slots.size() || FunctionName(slot.function_id) != slot.name) {
+            return fmt::format("thunk slot {} names function {} ({}), which this build does not "
+                               "know by that id",
+                               slot.index, slot.function_id, slot.name);
+        }
+        if (hle_slots[slot.function_id] >= 0) {
+            return fmt::format("function {} has slot {} at load now, slot {} in the save",
+                               slot.name, hle_slots[slot.function_id], slot.index);
+        }
+    }
+    return {};
+}
+
+bool Bridge::RestoreSaveState(Core::System* system, u32 saved_next_slot,
+                              std::span<const SaveSlot> saved) {
+    if (!ResolveHle(system)) {
+        return false;
+    }
+    std::scoped_lock lock{thunk_mutex};
+    const u32 prepared = next_slot.load(std::memory_order_acquire);
+    for (const SaveSlot& slot : saved) {
+        if (slot.index < prepared) {
+            continue;
+        }
+        const auto kind = static_cast<SlotKind>(slot.kind);
+        Publish(slot.index, kind, slot.name, slot.function_id,
+                kind == SlotKind::HleProcAddress ? u8{1} : u8{0}, nullptr);
+        if (kind == SlotKind::Hle && slot.function_id < MaxFunctions) {
+            const std::shared_lock scalar_lock{scalar_cores.front().mutex};
+            if (scalar_bodies[slot.function_id] != nullptr) {
+                slots[slot.index].scalar_candidate.store(true, std::memory_order_release);
+            }
+        }
+        hle_slots[slot.function_id] = static_cast<s32>(slot.index);
+    }
+    {
+        std::scoped_lock alloc{alloc_mutex};
+        next_slot.store(saved_next_slot, std::memory_order_release);
+    }
+    return true;
+}
+
+bool Bridge::Handle(Core::System& system, Kernel::KThread* thread, Core::ArmInterface& cpu,
                     u32 svc) {
     if (svc < Thunk::SvcBase || svc >= Thunk::SvcBase + Thunk::SlotCount) {
         return false;
@@ -650,25 +958,75 @@ bool Bridge::Handle(Core::System& system, Kernel::KThread* thread, Core::ArmInte
         if (!bridge->shut_down.load(std::memory_order_acquire)) {
             return false;
         }
-        // Threads still running while the process shuts down: every thunk returns 0 to its caller.
         Kernel::Svc::ThreadContext ctx;
-        interface.GetContext(ctx);
+        cpu.GetContext(ctx);
         ctx.r[0] = 0;
         ctx.v[0] = {0, 0};
         ctx.pc = ctx.lr;
-        interface.SetContext(ctx);
+        cpu.SetContext(ctx);
         thread->GetContext() = ctx;
         return true;
     }
     auto* process = thread->GetOwnerProcess();
-    CorePort port{system, interface, process->GetMemory(), thread};
+    CorePort port{system, cpu, process->GetMemory(), thread};
     return bridge->Dispatch(&system, port, process, svc);
+}
+
+bool Bridge::CanRunScalar(Core::System& system, Core::ArmInterface& cpu, Kernel::KThread* thread,
+                          Kernel::KProcess* process, u32 core) {
+    auto& kernel = system.Kernel();
+    return thread && process && !system.DebuggerEnabled() && core < Hardware::NUM_CPU_CORES &&
+           kernel.GetCurrentHostThreadID() == core && !kernel.PhysicalCore(core).IsInterrupted() &&
+           Kernel::GetCurrentThreadPointer(kernel) == thread && !thread->HasDpc() &&
+           thread->GetStepState() == Kernel::StepState::NotStepping &&
+           thread->GetOwnerProcess() == process && process == system.ApplicationProcess() &&
+           process->GetArmInterface(core) == &cpu;
+}
+
+Bridge* Bridge::ScalarCandidate(u32 svc) {
+    if (svc < Thunk::SvcBase || svc >= Thunk::SvcBase + Thunk::SlotCount) {
+        return nullptr;
+    }
+    Bridge* const bridge = InstancePointer().load(std::memory_order_acquire);
+    if (!bridge || !bridge->IsActive() || bridge->count_calls ||
+        !bridge->slots[svc - Thunk::SvcBase].scalar_candidate.load(std::memory_order_acquire)) {
+        return nullptr;
+    }
+    return bridge;
+}
+
+bool Bridge::TryHandleScalar(Core::System& system, const void* process, u32 svc, u64 pc,
+                             u64& x0, const std::array<u64, 4>& values) {
+    auto* const recorder = Hle::Runtime::Instance().ReadyScalarRecorder(system);
+    return recorder && TryDispatchScalar(process, svc, pc, *recorder, x0, values,
+                                          system.Kernel().GetCurrentHostThreadID());
+}
+
+bool Bridge::TryDispatchScalar(const void* process, u32 svc, u64 pc,
+                               VideoCommon::Nvn::Recorder& recorder, u64& x0,
+                               const std::array<u64, 4>& values, u32 core) {
+    if (core >= scalar_cores.size() || svc < Thunk::SvcBase ||
+        svc >= Thunk::SvcBase + Thunk::SlotCount || hle_state.load(std::memory_order_acquire) != 1) {
+        return false;
+    }
+    const std::shared_lock lock{scalar_cores[core].mutex, std::try_to_lock};
+    if (!lock.owns_lock() || !scalar_active || !IsActive() || process != owner) {
+        return false;
+    }
+    const u32 index = svc - Thunk::SvcBase;
+    const Slot& slot = slots[index];
+    if (pc != SlotAddress(index) + sizeof(u32) ||
+        slot.kind.load(std::memory_order_acquire) != static_cast<u8>(SlotKind::Hle) ||
+        slot.function_id >= MaxFunctions || !hle_bodies[slot.function_id]) {
+        return false;
+    }
+    const ScalarFn fn = scalar_bodies[slot.function_id];
+    return fn && fn(recorder, x0, values);
 }
 
 void Bridge::Shutdown() {
     if (Bridge* bridge = InstancePointer().load(std::memory_order_acquire)) {
         bridge->Stop();
-        // After the final reports: nothing may dispatch into a stopped bridge.
         bridge->shut_down.store(true, std::memory_order_release);
         bridge->active.store(false, std::memory_order_release);
         bridge->owner = nullptr;
@@ -683,7 +1041,6 @@ void Bridge::SetUnsupportedProvider(UnsupportedProvider provider) {
 void Bridge::CallHle(Core::System* system, GuestPort& port, Kernel::Svc::ThreadContext& ctx,
                      HleFn fn) {
     fn(*system, ctx);
-    // HLE functions return to their caller directly; the thunk's ldr/br tail never runs.
     ctx.pc = ctx.lr;
     port.SetContext(ctx);
 }
@@ -693,9 +1050,6 @@ void Bridge::CallUnimplemented(GuestPort& port, Kernel::Svc::ThreadContext& ctx,
     if (!unimplemented_logged[function_id].exchange(true, std::memory_order_relaxed)) {
         LOG_WARNING(Core, "[nvn] unimplemented {}", FunctionName(function_id));
     }
-    // Zero what a caller may read as the result: x0 (integers, pointers, small structs), x1 (a
-    // 16-byte struct) and v0 (floats). No NVN function in the signature table returns a composite
-    // through the x8 buffer, so there is no buffer to clear.
     ctx.r[0] = 0;
     ctx.r[1] = 0;
     ctx.v[0] = {0, 0};
@@ -705,13 +1059,11 @@ void Bridge::CallUnimplemented(GuestPort& port, Kernel::Svc::ThreadContext& ctx,
 
 bool Bridge::BeginWrappedProc(GuestPort& port, Kernel::Svc::ThreadContext& ctx, Slot& slot,
                               u32 slot_index) {
-    // The name argument does not survive the call, so read it now.
     std::string name = port.ReadCString(ctx.r[slot.name_arg], MaxProcNameLength);
     {
         std::scoped_lock lock{frame_mutex};
         shadow_frames.push_back({ctx.tpidr, ctx.sp, ctx.lr, slot_index, std::move(name)});
     }
-    // The original function returns into the return trampoline instead of the game.
     ctx.lr = SlotAddress(Thunk::ReturnSlot);
     port.SetContext(ctx);
     return true;
@@ -725,9 +1077,6 @@ bool Bridge::EndWrappedProc(GuestPort& port, Kernel::Svc::ThreadContext& ctx) {
             return f.sp == ctx.sp && f.tpidr == ctx.tpidr;
         });
         if (it == shadow_frames.rend()) {
-            // The caller is unknown, so there is nothing to return to. Leave pc on the slot's
-            // ldr: slot 2047's table entry is 0, so the guest faults at address 0 (a normal guest
-            // fault) instead of the host hitting the unhandled-SVC abort.
             if (!missing_frame_logged.exchange(true, std::memory_order_relaxed)) {
                 LOG_CRITICAL(Core, "[nvn] return trampoline hit without a matching shadow frame");
             }
@@ -790,7 +1139,6 @@ u64 Bridge::ResolveHleProc(const std::string& name) {
                  : hle_bodies[*id] != nullptr ? "HLE body"
                                               : "unimplemented stub (no HLE body)";
     }
-    // Bounded: a guest probing many distinct names must not grow the cache without limit.
     constexpr size_t MaxProcLogged = 8192;
     std::scoped_lock lock{proc_log_mutex};
     if (proc_logged.size() < MaxProcLogged && proc_logged.insert(name).second) {
@@ -799,13 +1147,13 @@ u64 Bridge::ResolveHleProc(const std::string& name) {
     return address;
 }
 
-u64 Bridge::HleThunkFor(u32 function_id) {
+u64 Bridge::HleThunkFor(u32 function_id, u32 count) {
     std::scoped_lock lock{thunk_mutex};
     if (function_id >= hle_slots.size()) {
         return 0;
     }
     if (hle_slots[function_id] < 0) {
-        const s32 slot = AllocateSlot();
+        const s32 slot = AllocateSlot(count);
         if (slot < 0) {
             LOG_ERROR(Core, "[nvn] out of thunk slots for {}", FunctionName(function_id));
             return 0;
@@ -820,6 +1168,12 @@ u64 Bridge::HleThunkFor(u32 function_id) {
             kind = SlotKind::HleBootstrap;
         }
         Publish(static_cast<u32>(slot), kind, std::string{name}, function_id, name_arg, nullptr);
+        if (kind == SlotKind::Hle && function_id < MaxFunctions) {
+            const std::shared_lock scalar_lock{scalar_cores.front().mutex};
+            if (scalar_bodies[function_id] != nullptr) {
+                slots[slot].scalar_candidate.store(true, std::memory_order_release);
+            }
+        }
         hle_slots[function_id] = slot;
     }
     return SlotAddress(static_cast<u32>(hle_slots[function_id]));
@@ -835,7 +1189,6 @@ bool Bridge::Dispatch(Core::System* system, GuestPort& port, const void* owner_,
     const u32 index = svc - Thunk::SvcBase;
     Kernel::Svc::ThreadContext ctx;
     port.GetContext(ctx);
-    // The JIT advances pc past the svc before halting: it must sit right after our slot's svc.
     if (ctx.pc - 4 != region_base + Thunk::SlotOffset(index)) {
         return false;
     }
@@ -851,7 +1204,6 @@ bool Bridge::Dispatch(Core::System* system, GuestPort& port, const void* owner_,
         CountCall(slot);
         if (slot.hle != nullptr && hle_active.load(std::memory_order_acquire) && ResolveHle(system)) {
             if (slot.observer) {
-                // Observed only: the thunk's ldr/br tail runs the original function.
                 slot.hle(*system, ctx);
             } else {
                 CallHle(system, port, ctx, slot.hle);
@@ -867,7 +1219,6 @@ bool Bridge::Dispatch(Core::System* system, GuestPort& port, const void* owner_,
         CountCall(slot);
         const HleFn fn = hle_bodies[slot.function_id];
         if (fn != nullptr) {
-            // Names the call in the Recorder's rejected-argument logs (see g_current_nvn_call).
             const char* const outer_call = VideoCommon::Nvn::g_current_nvn_call;
             VideoCommon::Nvn::g_current_nvn_call = slot.name.c_str();
             CallHle(system, port, ctx, fn);
@@ -881,7 +1232,6 @@ bool Bridge::Dispatch(Core::System* system, GuestPort& port, const void* owner_,
     case SlotKind::HleProcAddress: {
         CountCall(slot);
         if (!ResolveHle(system)) {
-            // GPU path: behave as the census wrapper (or a plain pass-through without census).
             return config.census ? BeginWrappedProc(port, ctx, slot, index) : true;
         }
         ctx.r[0] = ResolveHleProc(port.ReadCString(ctx.r[slot.name_arg], MaxProcNameLength));
@@ -911,7 +1261,7 @@ std::string_view Bridge::SlotName(u32 slot) const {
 
 std::vector<Bridge::Row> Bridge::CensusRows() const {
     std::map<std::string, u64> by_name;
-    const u32 count = next_slot.load(std::memory_order_acquire);
+    const u32 count = (std::min)(next_slot.load(std::memory_order_acquire), Thunk::SlotCount);
     for (u32 i = 0; i < count; ++i) {
         const SlotKind kind = GetSlotKind(i);
         if (kind == SlotKind::Free || kind == SlotKind::Return) {
@@ -1041,6 +1391,10 @@ void Bridge::ReporterLoop(std::stop_token token) {
 
 void Bridge::Stop() {
     {
+        const auto locks = LockScalarCores();
+        scalar_active = false;
+    }
+    {
         std::scoped_lock lock{stop_mutex};
         if (stopped) {
             return;
@@ -1056,4 +1410,4 @@ void Bridge::Stop() {
     }
 }
 
-} // namespace Core::NvnHle
+}

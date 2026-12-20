@@ -22,7 +22,6 @@
 DataDialog::DataDialog(QWidget* parent) : QDialog(parent), ui(std::make_unique<Ui::DataDialog>()) {
     ui->setupUi(this);
 
-    // TODO: Should we make this a single widget that pulls data from a model?
 #define WIDGET(label, name)                                                                        \
     ui->pages->addTab(new DataWidget(FrontendCommon::DataManager::DataDir::name,                   \
                                      QtCommon::StringLookup::DataManager##name##Tooltip,           \

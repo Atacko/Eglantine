@@ -11,9 +11,6 @@
 namespace Shader::Ampere {
 namespace {
 
-/// Rounds an F32 accumulator to IEEE-754 binary16 and converts back to F32 using explicit bit
-/// operations matching `emit_spirv_tensor.cpp`, preventing GPU compilers from eliminating an
-/// `unpackHalf2x16(packHalf2x16(x))` round-trip.
 [[nodiscard]] IR::F32 RoundHalfF32(IR::IREmitter& ir, const IR::F32& value) {
     const IR::U32 bits = ir.BitCast<IR::U32>(value);
     const IR::U32 magnitude = ir.BitwiseAnd(bits, ir.Imm32(0x7fffffffU));
@@ -34,14 +31,13 @@ namespace {
     return ir.BitCast<IR::F32>(ir.BitwiseOr(mag_res, ir.BitwiseAnd(bits, ir.Imm32(0x80000000U))));
 }
 
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::MOVM(const Instruction& insn) {
     const u32 dest = insn.Bits(16, 8);
     const IR::U32 src = R(insn.Bits(24, 8));
     const IR::U32 lane = ir.LaneId();
 
-    // Lane t holds row t/4, columns 2*(t%4)..+1; fetch from 8*(t%4) + t/8 (+4) at half (t/4)%2.
     const IR::U32 base_lane = ir.IAdd(
         ir.ShiftLeftLogical(ir.BitwiseAnd(lane, ir.Imm32(3U)), ir.Imm32(3U)),
         ir.ShiftRightLogical(lane, ir.Imm32(3U)));
@@ -217,4 +213,4 @@ void TranslatorVisitor::HMMA(const Instruction& insn) {
     }
 }
 
-} // namespace Shader::Ampere
+}

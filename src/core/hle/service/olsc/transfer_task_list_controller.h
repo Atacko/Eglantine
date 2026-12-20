@@ -29,4 +29,4 @@ private:
     Result FindTransferTaskInfo(Out<std::array<u8, 0x30>> out_info, InBuffer<BufferAttr_HipcAutoSelect> in);
 };
 
-} // namespace Service::OLSC
+}

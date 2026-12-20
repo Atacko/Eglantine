@@ -18,7 +18,7 @@ namespace Kernel {
 class KernelCore;
 class KEvent;
 class KReadableEvent;
-} // namespace Kernel
+}
 
 enum class NpadIrSensorState : u32 {
     Disabled,
@@ -31,7 +31,6 @@ namespace Service::HID {
 class NpadAbstractedPadHolder;
 class NpadAbstractPropertiesHandler;
 
-/// Handles Npad request from HID interfaces
 class NpadAbstractIrSensorHandler final {
 public:
     explicit NpadAbstractIrSensorHandler(Kernel::KernelCore& kernel_);
@@ -62,4 +61,4 @@ private:
     NpadIrSensorState sensor_state{};
     Kernel::KernelCore& kernel;
 };
-} // namespace Service::HID
+}

@@ -13,7 +13,6 @@
 namespace Vulkan::Nvn {
 namespace {
 
-/// The push constant block of nvn_alias_transfer.comp.
 struct PushConstants {
     u32 mode;
     u32 tight_offset;
@@ -27,13 +26,14 @@ struct PushConstants {
     u32 tile_height;
     u32 tile_depth;
     u32 pitch;
+    u32 native_tiling;
 };
-static_assert(sizeof(PushConstants) == 48);
+static_assert(sizeof(PushConstants) == 52);
 
 constexpr u32 GROUP_X = 16;
 constexpr u32 GROUP_Y = 8;
 
-} // Anonymous namespace
+}
 
 bool AliasTransferGpu::Supported(const Device& device) {
     return device.IsKhrPushDescriptorSupported() && device.MaxPushDescriptors() >= 2 &&
@@ -41,7 +41,6 @@ bool AliasTransferGpu::Supported(const Device& device) {
 }
 
 AliasTransferGpu::AliasTransferGpu(const Device& device_) : device{device_} {
-    // The shader addresses the scratch buffer with 32-bit offsets.
     max_scratch = (std::min<u64>)(device.GetMaxStorageBufferRange(), u64{1} << 30);
     const vk::Device& logical = device.GetLogical();
     const std::array<VkDescriptorSetLayoutBinding, 2> bindings{{
@@ -107,8 +106,6 @@ AliasTransferGpu::AliasTransferGpu(const Device& device_) : device{device_} {
             .basePipelineHandle = {},
             .basePipelineIndex = 0,
         },
-        // Created on the replay thread while other threads create theirs: the shared static
-        // pipeline cache is externally synchronized, this one small pipeline skips it.
         VK_NULL_HANDLE);
 }
 
@@ -172,9 +169,10 @@ void AliasTransferGpu::Dispatch(vk::CommandBuffer cmd, Mode mode, u32 window_off
         .tile_height = piece.tile_height,
         .tile_depth = piece.tile_depth,
         .pitch = piece.pitch,
+        .native_tiling = piece.native_tiling ? 1u : 0u,
     };
     cmd.PushConstants(*pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, constants);
     cmd.Dispatch(gx, gy, gz);
 }
 
-} // namespace Vulkan::Nvn
+}

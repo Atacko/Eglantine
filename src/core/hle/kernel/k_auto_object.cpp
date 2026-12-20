@@ -23,4 +23,4 @@ void KAutoObject::UnregisterWithKernel(KernelCore& kernel, KAutoObject* self) {
     kernel.UnregisterKernelObject(self);
 }
 
-} // namespace Kernel
+}

@@ -18,11 +18,9 @@ u32 Mip(u32 size, u32 level) {
     return (std::max)(size >> level, 1u);
 }
 
-} // Anonymous namespace
+}
 
 std::optional<SparseLayout> BuildSparseLayout(const Storage& s) {
-    // Colour and single-aspect depth (D16, D32F: the guest and host texel layouts are the same);
-    // depth+stencil formats are not.
     if (s.type != VK_IMAGE_TYPE_2D || s.samples != VK_SAMPLE_COUNT_1_BIT || s.layers == 0 ||
         s.host.stencil || s.host.guest_layout_differs) {
         return std::nullopt;
@@ -56,7 +54,7 @@ std::optional<SparseLayout> BuildSparseLayout(const Storage& s) {
         entry.first_tile = tiles;
         entry.offset = offset;
         if (TextureLevelOffset(s.desc, level) != offset) {
-            return std::nullopt; // the layout walk disagrees with the tile walk
+            return std::nullopt;
         }
         tiles += entry.tiles_x * entry.tiles_y;
         offset += static_cast<u64>(entry.tiles_x) * entry.tiles_y * SPARSE_TILE_BYTES;
@@ -110,10 +108,11 @@ u64 SparseTileStagingBytes(const Storage& s, const SparseLayout& layout) {
 }
 
 void DecodeSparseTile(const Storage& s, const SparseLayout& layout, std::span<const u8> guest,
-                      std::span<u8> out) {
+                      std::span<u8> out,
+                      bool parallel) {
     const u32 bytes = layout.block.bytes;
     const u64 block_bytes = static_cast<u64>(layout.shape.tile_cols) * layout.shape.tile_rows * bytes;
-    std::vector<u8> blocks;
+    thread_local std::vector<u8> blocks;
     std::span<u8> destination = out;
     if (s.host.needs_transcode) {
         blocks.resize(static_cast<size_t>(block_bytes));
@@ -121,9 +120,10 @@ void DecodeSparseTile(const Storage& s, const SparseLayout& layout, std::span<co
     }
     Tegra::Texture::UnswizzleTexture(destination.first(static_cast<size_t>(block_bytes)), guest,
                                      bytes, layout.shape.tile_cols, layout.shape.tile_rows, 1,
-                                     layout.shape.tile_h, 0, 0, true);
+                                     layout.shape.tile_h, 0, 0, !s.desc.maxwell_gob_layout);
     if (s.host.needs_transcode) {
-        DecodeBlocks(s.host, layout.block, blocks, layout.tile_width, layout.tile_height, 1, out);
+        DecodeBlocks(s.host, layout.block, blocks, layout.tile_width, layout.tile_height, 1, out,
+                     parallel);
     }
 }
 
@@ -149,4 +149,4 @@ UploadPlan PlanSparseTail(const Storage& s, const SparseLayout& layout) {
     return plan;
 }
 
-} // namespace Vulkan::Nvn
+}

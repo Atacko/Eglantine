@@ -68,6 +68,21 @@ runs:
         echo "GetSCMRev inputs:"
         head -v GIT-COMMIT GIT-REFSPEC GIT-TAG GIT-RELEASE GIT-DISPLAY 2> /dev/null || true
 
+    - name: Install pinned Clang for ScarletNX
+      if: startsWith(inputs.tag, 'daily-') && (inputs.platform == 'linux-x86_64' || inputs.platform == 'linux-aarch64')
+      shell: bash
+      run: |
+        set -euo pipefail
+        codename=$(lsb_release -cs)
+        curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key |
+          sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+        echo "deb http://apt.llvm.org/$codename/ llvm-toolchain-$codename-${PGO_LLVM_VERSION} main" |
+          sudo tee /etc/apt/sources.list.d/llvm.list > /dev/null
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends "clang-$PGO_LLVM_VERSION"
+        "clang-$PGO_LLVM_VERSION" --version
+        echo "SCARLETNX_CLANG_VERSION=$PGO_LLVM_VERSION" >> "$GITHUB_ENV"
+
     # One definition of the compiler-cache environment, for every platform and every ref.
     # ccache hashes these settings into every key, so a platform (or a branch) that sets them
     # differently cannot read another's objects: it restores a cache and misses all of it, in both

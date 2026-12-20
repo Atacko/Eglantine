@@ -85,8 +85,6 @@ struct CNMTHeader {
 };
 static_assert(sizeof(CNMTHeader) == 0x20, "CNMTHeader has incorrect size.");
 
-// A class representing the format used by NCA metadata files, typically named {}.cnmt.nca or
-// meta0.ncd. These describe which NCA's belong with which titles in the registered cache.
 class CNMT {
 public:
     explicit CNMT(VirtualFile file);
@@ -111,8 +109,6 @@ private:
     std::vector<ContentRecord> content_records;
     std::vector<MetaRecord> meta_records;
 
-    // TODO(DarkLordZach): According to switchbrew, for Patch-type there is additional data
-    // after the table. This is not documented, unfortunately.
 };
 
-} // namespace FileSys
+}

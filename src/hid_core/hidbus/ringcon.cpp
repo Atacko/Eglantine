@@ -48,7 +48,6 @@ void RingController::OnUpdate() {
         return;
     }
 
-    // TODO: Increment multitasking counters from motion and sensor data
 
     switch (polling_mode) {
     case JoyPollingMode::SixAxisSensorEnable: {
@@ -163,7 +162,6 @@ bool RingController::SetCommand(std::span<const u8> data) {
     default:
         LOG_ERROR(Service_HID, "Command not implemented {}", command);
         command = RingConCommands::Error;
-        // Signal a reply to avoid softlocking the game
         send_command_async_event->Signal(system.Kernel());
         return false;
     }
@@ -179,7 +177,6 @@ u64 RingController::GetFirmwareVersionReply(std::span<u8> out_data) const {
 }
 
 u64 RingController::GetReadIdReply(std::span<u8> out_data) const {
-    // The values are hardcoded from a real joycon
     const ReadIdReply reply{
         .status = DataValid::Valid,
         .id_l_x0 = 8,
@@ -294,4 +291,4 @@ u64 RingController::GetData(const T& reply, std::span<u8> out_data) const {
     return data_size;
 }
 
-} // namespace Service::HID
+}

@@ -75,4 +75,4 @@ Result ILockAccessor::IsLocked(Out<bool> out_is_locked) {
     R_SUCCEED();
 }
 
-} // namespace Service::AM
+}

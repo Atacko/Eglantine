@@ -76,11 +76,9 @@ Result VfsDirectoryServiceWrapper::CreateFile(const std::string& path_, u64 size
 
     auto file = dir->CreateFile(Common::FS::GetFilename(path));
     if (file == nullptr) {
-        // TODO(DarkLordZach): Find a better error code for this
         return ResultUnknown;
     }
     if (!file->Resize(size)) {
-        // TODO(DarkLordZach): Find a better error code for this
         return ResultUnknown;
     }
     return ResultSuccess;
@@ -89,7 +87,6 @@ Result VfsDirectoryServiceWrapper::CreateFile(const std::string& path_, u64 size
 Result VfsDirectoryServiceWrapper::DeleteFile(const std::string& path_) const {
     std::string path(Common::FS::SanitizePath(path_));
     if (path.empty()) {
-        // TODO(DarkLordZach): Why do games call this and what should it do? Works as is but...
         return ResultSuccess;
     }
 
@@ -99,7 +96,6 @@ Result VfsDirectoryServiceWrapper::DeleteFile(const std::string& path_) const {
         return FileSys::ResultPathNotFound;
     }
     if (!dir->DeleteFile(filename)) {
-        // TODO(DarkLordZach): Find a better error code for this
         return ResultUnknown;
     }
 
@@ -111,17 +107,12 @@ Result VfsDirectoryServiceWrapper::CreateDirectory(const std::string& path_) con
     if (GetDirectoryRelativeWrapped(backing, path) != nullptr) {
         return FileSys::ResultPathAlreadyExists;
     }
-    // NOTE: This is inaccurate behavior. CreateDirectory is not recursive.
-    // CreateDirectory should return PathNotFound if the parent directory does not exist.
-    // This is here temporarily in order to have UMM "work" in the meantime.
-    // TODO (Morph): Remove this when a hardware test verifies the correct behavior.
     const auto components = Common::FS::SplitPathComponents(path);
     std::string relative_path;
     for (const auto& component : components) {
         relative_path = Common::FS::SanitizePath(fmt::format("{}/{}", relative_path, component));
         auto new_dir = backing->CreateSubdirectory(relative_path);
         if (new_dir == nullptr) {
-            // TODO(DarkLordZach): Find a better error code for this
             return ResultUnknown;
         }
     }
@@ -143,7 +134,6 @@ Result VfsDirectoryServiceWrapper::DeleteDirectory(const std::string& path_) con
         return ResultUnknown;
     }
     if (!dir->DeleteSubdirectory(dirname)) {
-        // TODO(DarkLordZach): Find a better error code for this
         return ResultUnknown;
     }
     return ResultSuccess;
@@ -157,7 +147,6 @@ Result VfsDirectoryServiceWrapper::DeleteDirectoryRecursively(const std::string&
         return FileSys::ResultPathNotFound;
     }
     if (!dir->DeleteSubdirectoryRecursive(dirname)) {
-        // TODO(DarkLordZach): Find a better error code for this
         return ResultUnknown;
     }
     return ResultSuccess;
@@ -172,7 +161,6 @@ Result VfsDirectoryServiceWrapper::CleanDirectoryRecursively(const std::string& 
         return FileSys::ResultPathNotFound;
     }
     if (!dir->CleanSubdirectoryRecursive(dirname)) {
-        // TODO(DarkLordZach): Find a better error code for this
         return ResultUnknown;
     }
 
@@ -186,7 +174,6 @@ Result VfsDirectoryServiceWrapper::RenameFile(const std::string& src_path_,
     auto src = backing->GetFileRelative(src_path);
     auto dst = backing->GetFileRelative(dest_path);
     if (Common::FS::GetParentPath(src_path) == Common::FS::GetParentPath(dest_path)) {
-        // Use more-optimized vfs implementation rename.
         if (src == nullptr) {
             return FileSys::ResultPathNotFound;
         }
@@ -197,13 +184,11 @@ Result VfsDirectoryServiceWrapper::RenameFile(const std::string& src_path_,
         }
 
         if (!src->Rename(Common::FS::GetFilename(dest_path))) {
-            // TODO(DarkLordZach): Find a better error code for this
             return ResultUnknown;
         }
         return ResultSuccess;
     }
 
-    // Move by hand -- TODO(DarkLordZach): Optimize
     auto c_res = CreateFile(dest_path, src->GetSize());
     if (c_res != ResultSuccess)
         return c_res;
@@ -215,7 +200,6 @@ Result VfsDirectoryServiceWrapper::RenameFile(const std::string& src_path_,
                "Could not write all of the bytes but everything else has succeeded.");
 
     if (!src->GetContainingDirectory()->DeleteFile(Common::FS::GetFilename(src_path))) {
-        // TODO(DarkLordZach): Find a better error code for this
         return ResultUnknown;
     }
 
@@ -239,13 +223,11 @@ Result VfsDirectoryServiceWrapper::RenameDirectory(const std::string& src_path_,
         return ResultSuccess;
     }
 
-    // TODO(DarkLordZach): Implement renaming across the tree (move).
     ASSERT_MSG(false,
                "Could not rename directory with path \"{}\" to new path \"{}\" because parent dirs "
                "don't match -- UNIMPLEMENTED",
                src_path, dest_path);
 
-    // TODO(DarkLordZach): Find a better error code for this
     return ResultUnknown;
 }
 
@@ -277,7 +259,6 @@ Result VfsDirectoryServiceWrapper::OpenDirectory(FileSys::VirtualDir* out_direct
     std::string path(Common::FS::SanitizePath(path_));
     auto dir = GetDirectoryRelativeWrapped(backing, path);
     if (dir == nullptr) {
-        // TODO(DarkLordZach): Find a better error code for this
         return FileSys::ResultPathNotFound;
     }
     *out_directory = dir;
@@ -293,7 +274,6 @@ Result VfsDirectoryServiceWrapper::GetEntryType(FileSys::DirectoryEntryType* out
     }
 
     auto filename = Common::FS::GetFilename(path);
-    // TODO(Subv): Some games use the '/' path, find out what this means.
     if (filename.empty()) {
         *out_entry_type = FileSys::DirectoryEntryType::Directory;
         return ResultSuccess;
@@ -375,6 +355,13 @@ void FileSystemController::SetPackedUpdate(ProcessId process_id, FileSys::Virtua
     }
 
     it->second.romfs_factory->SetPackedUpdate(std::move(update_raw));
+}
+
+bool FileSystemController::SaveDataExists(ProcessId process_id, FileSys::SaveDataSpaceId space,
+                                          const FileSys::SaveDataAttribute& attribute) {
+    std::scoped_lock lk{registration_lock};
+    const auto it = registrations.find(process_id);
+    return it != registrations.end() && it->second.save_data_factory->Exists(space, attribute);
 }
 
 std::shared_ptr<SaveDataController> FileSystemController::OpenSaveDataController() {
@@ -810,4 +797,4 @@ void LoopProcess(Core::System& system) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::FileSystem
+}

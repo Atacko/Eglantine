@@ -58,7 +58,7 @@ using VideoCommon::LoadPipelines;
 using VideoCommon::SerializePipeline;
 using Context = ShaderContext::Context;
 
-constexpr u32 CACHE_VERSION = 31;
+constexpr u32 CACHE_VERSION = 34;
 
 [[nodiscard]] Shader::IR::Program TranslateStage(ShaderContext::ShaderPools& pools,
                                                  Shader::Environment& env, u32 cfg_offset,
@@ -99,7 +99,6 @@ Shader::RuntimeInfo MakeRuntimeInfo(const GraphicsPipelineKey& key,
         info.previous_stage_stores = previous_program->info.stores;
         info.previous_stage_legacy_stores_mapping = previous_program->info.legacy_stores_mapping;
     } else {
-        // Mark all stores as available for vertex shaders
         info.previous_stage_stores.mask.set();
     }
     switch (program.stage) {
@@ -112,7 +111,6 @@ Shader::RuntimeInfo MakeRuntimeInfo(const GraphicsPipelineKey& key,
         }
         break;
     case Shader::Stage::TessellationEval:
-        // Flip the face, as OpenGL's drawing is flipped.
         info.tess_clockwise = key.tessellation_clockwise == 0;
         info.tess_primitive = [&key] {
             switch (key.tessellation_primitive) {
@@ -187,7 +185,7 @@ void SetXfbState(VideoCommon::TransformFeedbackState& state, const Maxwell& regs
                            });
     state.varyings = regs.stream_out_layout;
 }
-} // Anonymous namespace
+}
 
 ShaderCache::ShaderCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
                          Core::Frontend::EmuWindow& emu_window_, const Device& device_,
@@ -257,9 +255,6 @@ ShaderCache::ShaderCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
           .ignore_nan_fp_comparisons = true,
           .gl_max_compute_smem_size = device.GetMaxComputeSharedMemorySize(),
           .min_ssbo_alignment = device.GetShaderStorageBufferAlignment(),
-          // Use the host limit, but never more than the guest can produce. Maxwell exposes 8 clip
-          // distances and the SPIR-V output array is sized for at most 8, so clamping here keeps a
-          // host that reports a different count from under- or over-running that array.
           .max_user_clip_distances =
               std::min<u32>(device.GetMaxUserClipDistances(), Maxwell::Regs::NumClipDistances),
       },
@@ -432,14 +427,9 @@ GraphicsPipeline* ShaderCache::BuiltPipeline(GraphicsPipeline* pipeline) const n
     if (!use_asynchronous_shaders) {
         return pipeline;
     }
-    // If something is using depth, we can assume that games are not rendering anything which
-    // will be used one time.
     if (maxwell3d->regs.zeta_enable) {
         return nullptr;
     }
-    // If games are using a small index count, we can assume these are full screen quads.
-    // Usually these shaders are only used once for building textures so we can assume they
-    // can't be built async
     const auto& draw_state = maxwell3d->draw_manager.draw_state;
     if (draw_state.index_buffer.count <= 6 || draw_state.vertex_buffer.count <= 6) {
         return pipeline;
@@ -499,7 +489,6 @@ std::unique_ptr<GraphicsPipeline> ShaderCache::CreateGraphicsPipeline(
     const bool uses_vertex_a{key.unique_hashes[0] != 0};
     const bool uses_vertex_b{key.unique_hashes[1] != 0};
 
-    // Layer passthrough generation for devices without GL_ARB_shader_viewport_layer_array
     Shader::IR::Program* layer_source_program{};
 
     for (size_t index = 0; index < Maxwell::MaxShaderProgram; ++index) {
@@ -524,12 +513,10 @@ std::unique_ptr<GraphicsPipeline> ShaderCache::CreateGraphicsPipeline(
         }
 
         if (!uses_vertex_a || index != 1) {
-            // Normal path
             programs[index] = TranslateStage(pools, env, cfg_offset, index == 0, host_info);
 
             total_storage_buffers += Shader::NumDescriptors(programs[index].info.storage_buffers_descriptors);
         } else {
-            // VertexB path when VertexA is present.
             auto& program_va{programs[0]};
             auto program_vb{TranslateStage(pools, env, cfg_offset, index == 0, host_info)};
             total_storage_buffers += Shader::NumDescriptors(program_vb.info.storage_buffers_descriptors);
@@ -651,4 +638,4 @@ std::unique_ptr<ShaderWorker> ShaderCache::CreateWorkers() const {
                                           [this] { return Context{emu_window}; });
 }
 
-} // namespace OpenGL
+}

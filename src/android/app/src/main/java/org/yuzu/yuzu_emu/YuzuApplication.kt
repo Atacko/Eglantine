@@ -50,8 +50,6 @@ class YuzuApplication : Application() {
         noticeChannel.description = getString(R.string.notice_notification_channel_description)
         noticeChannel.setSound(null, null)
 
-        // Register the channel with the system; you can't change the importance
-        // or other notification behaviors after this
         val notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.createNotificationChannel(noticeChannel)
         notificationManager.createNotificationChannel(foregroundService)
@@ -63,8 +61,6 @@ class YuzuApplication : Application() {
         documentsTree = DocumentsTree()
         DirectoryInitialization.start()
 
-        // Initialize Freedreno config BEFORE loading native library
-        // This ensures GPU driver environment variables are set before adrenotools initializes
         GpuDriverHelper.initializeFreedrenoConfigEarly()
 
         NativeLibrary.playTimeManagerInit()

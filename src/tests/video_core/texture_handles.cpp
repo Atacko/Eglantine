@@ -1,0 +1,493 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include <array>
+#include <initializer_list>
+#include <map>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+#include <catch2/catch_test_macros.hpp>
+
+#include "shader_recompiler/frontend/ir/ir_emitter.h"
+#include "shader_recompiler/host_translate_info.h"
+#include "shader_recompiler/ir_opt/passes.h"
+#include "video_core/shader_handle_program.h"
+
+namespace {
+namespace IR = Shader::IR;
+using IR::Opcode;
+using IR::Value;
+
+class HandleEnvironment final : public Shader::Environment {
+public:
+    bool integer_texture{};
+    u32 format_reads{};
+    u32 expected_handle{0xabc};
+    std::map<std::pair<u32, u32>, u32> cbuf_values{{{0, 0}, 0xabc}};
+
+    u64 ReadInstruction(u32) override { throw std::logic_error("Unexpected instruction read"); }
+    u32 ReadCbufValue(u32 index, u32 offset) override {
+        const auto it = cbuf_values.find({index, offset});
+        REQUIRE(it != cbuf_values.end());
+        return it->second;
+    }
+    Shader::TextureType ReadTextureType(u32) override { return Shader::TextureType::Color2D; }
+    Shader::TexturePixelFormat ReadTexturePixelFormat(u32) override {
+        return Shader::TexturePixelFormat::A8B8G8R8_UNORM;
+    }
+    bool IsTexturePixelFormatInteger(u32 handle) override {
+        REQUIRE(handle == expected_handle);
+        ++format_reads;
+        return integer_texture;
+    }
+    u32 ReadViewportTransformState() override { return 1; }
+    u32 TextureBoundBuffer() const override { return 0; }
+    u32 LocalMemorySize() const override { return 0; }
+    u32 SharedMemorySize() const override { return 0; }
+    std::array<u32, 3> WorkgroupSize() const override { return {1, 1, 1}; }
+    bool HasHLEMacroState() const override { return false; }
+    std::optional<Shader::ReplaceConstant> GetReplaceConstBuffer(u32, u32) override {
+        return std::nullopt;
+    }
+    void Dump(u64, u64) override {}
+};
+
+struct HandleProgram {
+    Shader::ObjectPool<IR::Inst> pool{256};
+    IR::Block block{pool};
+    IR::Block left{pool};
+    IR::Block right{pool};
+    IR::Block merge{pool};
+    IR::Block* insertion_block{&block};
+    IR::Program program;
+    HandleEnvironment env;
+    bool handle_table_arrays{true};
+
+    HandleProgram() {
+        program.stage = Shader::Stage::Fragment;
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+    }
+
+    Value Emit(Opcode opcode, std::initializer_list<Value> args = {}) {
+        insertion_block->AppendNewInst(opcode, args);
+        return Value{&insertion_block->back()};
+    }
+
+    Value Storage(u32 offset) {
+        return Emit(Opcode::LoadStorage32, {Value{0U}, Value{offset}});
+    }
+
+    Value Add(Value lhs, Value rhs) {
+        return Emit(Opcode::IAdd32, {lhs, rhs});
+    }
+
+    Value Phi(Value first, Value second) {
+        block.AddBranch(&left);
+        block.AddBranch(&right);
+        left.AddBranch(&merge);
+        right.AddBranch(&merge);
+        program.blocks = {&block, &left, &right, &merge};
+        program.post_order_blocks = {&merge, &right, &left, &block};
+        insertion_block = &merge;
+        const Value value{Emit(Opcode::Phi)};
+        value.Inst()->SetFlags(IR::Type::U32);
+        value.Inst()->AddPhiOperand(&left, first);
+        value.Inst()->AddPhiOperand(&right, second);
+        return value;
+    }
+
+    IR::Inst& Sample(Value handle, Shader::TextureType type = Shader::TextureType::Color2D) {
+        IR::IREmitter ir{*insertion_block};
+        IR::TextureInstInfo flags{};
+        flags.type.Assign(type);
+        return *ir.ImageSampleExplicitLod(handle,
+                                         ir.CompositeConstruct(ir.Imm32(0.0f), ir.Imm32(0.0f)),
+                                         ir.Imm32(0.0f), {}, flags).Inst();
+    }
+
+    void Run() {
+        Shader::HostTranslateInfo host;
+        host.support_handle_table_arrays = handle_table_arrays;
+        host.ApplyDescriptorLimitPolicy();
+        Shader::Optimization::TexturePass(env, program, host);
+    }
+
+    const Shader::TextureDescriptor& Descriptor(const IR::Inst& sample) const {
+        REQUIRE(sample.GetOpcode() == Opcode::ImageSampleExplicitLod);
+        const u32 index{sample.Flags<IR::TextureInstInfo>().descriptor_index};
+        REQUIRE(index < program.info.texture_descriptors.size());
+        return program.info.texture_descriptors[index];
+    }
+
+    u32 Evaluate(const IR::Inst& sample, u32 first = 0x1234, u32 second = 0x50) const {
+        const u32 index{Descriptor(sample).handle_program};
+        REQUIRE(index < program.info.handle_programs.size());
+        const auto result{Shader::EvaluateHandleProgram(
+            program.info.handle_programs[index],
+            [](u32, u32) -> u32 { throw std::logic_error("Unexpected evaluator cbuf read"); },
+            [=](u32 binding, u32 offset) {
+                REQUIRE(binding == 0);
+                REQUIRE((offset == 0 || offset == 4));
+                return offset == 0 ? first : second;
+            })};
+        REQUIRE(result.has_value());
+        return *result;
+    }
+};
+
+struct HandleTestMemory {
+    std::map<GPUVAddr, u32> words;
+    template <typename T>
+    T Read(GPUVAddr address) const {
+        const auto word = [&](GPUVAddr at) -> u64 {
+            const auto it = words.find(at);
+            return it != words.end() ? it->second : 0U;
+        };
+        if constexpr (sizeof(T) == 8) {
+            return static_cast<T>(word(address) | (word(address + 4) << 32));
+        } else {
+            return static_cast<T>(word(address));
+        }
+    }
+};
+
+struct LightTable {
+    Value light;
+    Value handle;
+
+    explicit LightTable(HandleProgram& shader) {
+        const Value list_offset{shader.Emit(Opcode::GetRegister, {Value{IR::Reg::R0}})};
+        light = shader.Emit(Opcode::LoadStorage32, {Value{0U}, list_offset});
+        const Value entry{shader.Emit(Opcode::IMul32, {light, Value{96U}})};
+        const Value handle_offset{shader.Add(entry, Value{16U})};
+        handle = shader.Emit(Opcode::LoadStorage32, {Value{1U}, handle_offset});
+    }
+};
+
+u32 EvaluateTableElement(const HandleProgram& shader, const Shader::TextureDescriptor& descriptor,
+                         u32 element) {
+    REQUIRE(descriptor.handle_program < shader.program.info.handle_programs.size());
+    const auto result{Shader::EvaluateHandleProgram(
+        shader.program.info.handle_programs[descriptor.handle_program],
+        [](u32, u32) -> u32 { throw std::logic_error("Unexpected evaluator cbuf read"); },
+        [](u32 binding, u32 offset) -> u32 {
+            REQUIRE(binding == 1);
+            return 0x1000 + offset;
+        },
+        element)};
+    REQUIRE(result.has_value());
+    return *result;
+}
+}
+
+TEST_CASE("Sampled descriptors distinguish static and computed handles",
+          "[video_core][texture_handles]") {
+    HandleProgram shader;
+    auto& first{shader.Sample(shader.Storage(0))};
+    auto& second{shader.Sample(shader.Storage(4))};
+    auto& repeated{shader.Sample(shader.Storage(0))};
+    auto& fixed{shader.Sample(shader.Emit(Opcode::GetCbufU32, {Value{0U}, Value{0U}}))};
+    shader.Run();
+
+    CHECK(shader.program.info.handle_programs.size() == 2);
+    CHECK(shader.program.info.texture_descriptors.size() == 3);
+    CHECK(shader.Descriptor(first).handle_program != shader.Descriptor(second).handle_program);
+    CHECK(shader.Descriptor(first).handle_program == shader.Descriptor(repeated).handle_program);
+    CHECK(shader.Descriptor(fixed).handle_program == ~0U);
+    CHECK(first.Flags<IR::TextureInstInfo>().descriptor_index ==
+          repeated.Flags<IR::TextureInstInfo>().descriptor_index);
+    CHECK(first.Flags<IR::TextureInstInfo>().descriptor_index !=
+          fixed.Flags<IR::TextureInstInfo>().descriptor_index);
+    CHECK(shader.Evaluate(first) == 0x1234);
+    CHECK(shader.Evaluate(second) == 0x50);
+    CHECK(shader.Evaluate(repeated, 0x5678) == 0x5678);
+}
+
+TEST_CASE("Computed handles do not share the static texture format cache",
+          "[video_core][texture_handles]") {
+    for (const bool dynamic_first : {false, true}) {
+        CAPTURE(dynamic_first);
+        HandleProgram shader;
+        shader.env.integer_texture = true;
+        const Value dynamic{shader.Storage(0)};
+        const Value fixed{shader.Emit(Opcode::GetCbufU32, {Value{0U}, Value{0U}})};
+        auto& first{shader.Sample(dynamic_first ? dynamic : fixed)};
+        auto& second{shader.Sample(dynamic_first ? fixed : dynamic)};
+        auto& third{shader.Sample(fixed)};
+        shader.Run();
+
+        const auto& static_sample{dynamic_first ? second : first};
+        const auto& dynamic_sample{dynamic_first ? first : second};
+        CHECK(shader.program.info.texture_descriptors.size() == 2);
+        CHECK(static_sample.Flags<IR::TextureInstInfo>().is_integer == 1);
+        CHECK(third.Flags<IR::TextureInstInfo>().is_integer == 1);
+        CHECK(dynamic_sample.Flags<IR::TextureInstInfo>().is_integer == 0);
+        CHECK(shader.Descriptor(static_sample).is_integer);
+        CHECK_FALSE(shader.Descriptor(dynamic_sample).is_integer);
+        CHECK(shader.env.format_reads == 1);
+    }
+}
+
+TEST_CASE("A sampled handle keeps a storage-indexed cbuf texture with its sampler",
+          "[video_core][texture_handles]") {
+    for (const bool sampler_first : {false, true}) {
+        HandleProgram shader;
+        shader.env.cbuf_values = {{{6, 0}, 0x123}, {{2, 0x570}, 0x24000000}};
+        shader.env.expected_handle = 0x24000123;
+        const Value offset{shader.Emit(Opcode::ShiftLeftLogical32, {shader.Storage(0), Value{4U}})};
+        const Value texture{shader.Emit(Opcode::GetCbufU32, {Value{6U}, offset})};
+        const Value sampler{shader.Emit(Opcode::GetCbufU32, {Value{2U}, Value{0x570U}})};
+        auto& sample{shader.Sample(shader.Emit(Opcode::BitwiseOr32,
+                                              {sampler_first ? sampler : texture,
+                                               sampler_first ? texture : sampler}))};
+        shader.Run();
+        const auto& descriptor = shader.Descriptor(sample);
+        CHECK(descriptor.handle_program == ~0U);
+        CHECK(descriptor.count > 1);
+        CHECK(descriptor.size_shift == 4);
+        CHECK(descriptor.cbuf_index == 6);
+        CHECK(descriptor.cbuf_offset == 0);
+        CHECK(descriptor.has_secondary);
+        CHECK(descriptor.secondary_cbuf_index == 2);
+        CHECK(descriptor.secondary_cbuf_offset == 0x570);
+        CHECK(shader.program.info.handle_programs.empty());
+        REQUIRE_FALSE(sample.Arg(0).IsEmpty());
+        const auto* selection = sample.Arg(0).InstRecursive();
+        REQUIRE(selection->GetOpcode() == Opcode::UMin32);
+        const auto* index = selection->Arg(0).InstRecursive();
+        REQUIRE(index->GetOpcode() == Opcode::ShiftRightLogical32);
+        CHECK(index->Arg(0).Resolve() == offset.Resolve());
+        CHECK(index->Arg(1).U32() == 4);
+    }
+}
+
+TEST_CASE("Combining static cbuf handles keeps the static descriptor path",
+          "[video_core][texture_handles]") {
+    HandleProgram shader;
+    const Value texture{shader.Emit(Opcode::GetCbufU32, {Value{0U}, Value{0U}})};
+    const Value sampler{shader.Emit(Opcode::GetCbufU32, {Value{0U}, Value{0U}})};
+    auto& sample{shader.Sample(shader.Emit(Opcode::BitwiseOr32, {texture, sampler}))};
+    shader.Run();
+    CHECK(shader.Descriptor(sample).handle_program == ~0U);
+    CHECK(shader.Descriptor(sample).has_secondary);
+    CHECK(shader.program.info.handle_programs.empty());
+}
+
+TEST_CASE("Failed Phi handle subtrees discard their cached values",
+          "[video_core][texture_handles]") {
+    for (const bool nested : {false, true}) {
+        for (const bool retained_slot : {false, true}) {
+            CAPTURE(nested, retained_slot);
+            HandleProgram shader;
+            const Value shared{shader.Storage(0)};
+            const Value retained{shader.Storage(4)};
+            const Value unsupported{shader.Emit(Opcode::GetRegister, {Value{IR::Reg::R0}})};
+            const Value subtree{nested ? shader.Add(shared, retained) : shared};
+            const Value failed{shader.Add(subtree, unsupported)};
+            Value fallback{shader.Add(subtree, Value{7U})};
+            if (retained_slot) {
+                fallback = shader.Add(fallback, retained);
+            }
+            Value handle{shader.Phi(failed, fallback)};
+            if (retained_slot) {
+                handle = shader.Add(retained, handle);
+            }
+            auto& sample{shader.Sample(handle)};
+            shader.Run();
+
+            REQUIRE(shader.program.info.handle_programs.size() == 1);
+            CHECK(shader.Evaluate(sample) ==
+                  0x1234U + 7U + (nested ? 0x50U : 0U) + (retained_slot ? 2U * 0x50U : 0U));
+            CHECK(shader.Evaluate(sample, 0x5678, 0x90) ==
+                  0x5678U + 7U + (nested ? 0x90U : 0U) + (retained_slot ? 2U * 0x90U : 0U));
+        }
+    }
+}
+
+TEST_CASE("Handle tables are read for every element at once", "[video_core][texture_handles]") {
+    constexpr GPUVAddr cbuf = 0x1000;
+    HandleTestMemory memory;
+    memory.words[cbuf + 0x10] = 0x2000;
+    memory.words[cbuf + 0x14] = 0;
+    memory.words[cbuf + 0x20] = 0x60;
+    for (u32 element = 0; element < 4; ++element) {
+        memory.words[0x2000 + 0x10 + element * 0x60] = 0x100 + element;
+    }
+    Shader::Info info;
+    info.storage_buffers_descriptors.push_back(
+        {.cbuf_index = 0, .cbuf_offset = 0x10, .count = 1, .is_written = false});
+    using Op = Shader::HandleOp;
+    info.handle_programs.push_back({static_cast<u32>(Op::Index), static_cast<u32>(Op::Cbuf), 0U,
+                                    0x20U, static_cast<u32>(Op::Mul),
+                                    static_cast<u32>(Op::Immediate), 0x10U,
+                                    static_cast<u32>(Op::Add), static_cast<u32>(Op::Storage), 0U});
+    u32 cbuf_reads{};
+    const auto cbuf_address = [&cbuf_reads](u32 index) -> GPUVAddr {
+        ++cbuf_reads;
+        return index == 0 ? cbuf : 0;
+    };
+    std::vector<u32> handles;
+    VideoCommon::EvaluateTextureHandles(info, 0, memory, cbuf_address, 0, 4,
+                                        [&handles](u32 element, u32 handle) {
+                                            CHECK(element == handles.size());
+                                            handles.push_back(handle);
+                                        });
+    CHECK(handles == std::vector<u32>{0x100, 0x101, 0x102, 0x103});
+    CHECK(cbuf_reads == 2);
+    for (u32 element = 0; element < 4; ++element) {
+        CHECK(VideoCommon::EvaluateTextureHandle(info, 0, memory, cbuf_address, 0, element) ==
+              0x100 + element);
+    }
+}
+
+TEST_CASE("Handle tables read storage buffers past binding 31 from their own base",
+          "[video_core][texture_handles]") {
+    constexpr GPUVAddr cbuf = 0x1000;
+    HandleTestMemory memory;
+    Shader::Info info;
+    for (u32 binding = 0; binding < 34; ++binding) {
+        info.storage_buffers_descriptors.push_back(
+            {.cbuf_index = 0, .cbuf_offset = 0x10 * binding, .count = 1, .is_written = false});
+        memory.words[cbuf + 0x10 * binding] = 0x10000 + 0x100 * binding;
+        memory.words[cbuf + 0x10 * binding + 4] = 0;
+        memory.words[0x10000 + 0x100 * binding] = binding;
+    }
+    using Op = Shader::HandleOp;
+    info.handle_programs.push_back({static_cast<u32>(Op::Immediate), 0U,
+                                    static_cast<u32>(Op::Storage), 1U,
+                                    static_cast<u32>(Op::Immediate), 0U,
+                                    static_cast<u32>(Op::Storage), 33U, static_cast<u32>(Op::Add)});
+    const auto cbuf_address = [](u32 index) -> GPUVAddr { return index == 0 ? cbuf : 0; };
+    std::vector<u32> handles;
+    VideoCommon::EvaluateTextureHandles(info, 0, memory, cbuf_address, 0, 2,
+                                        [&handles](u32, u32 handle) { handles.push_back(handle); });
+    CHECK(handles == std::vector<u32>{34, 34});
+    CHECK(VideoCommon::EvaluateTextureHandle(info, 0, memory, cbuf_address, 0) == 34U);
+}
+
+TEST_CASE("A handle read from a table at a per-invocation index is a descriptor array",
+          "[video_core][texture_handles]") {
+    HandleProgram shader;
+    const LightTable table{shader};
+    auto& first{shader.Sample(table.handle)};
+    auto& second{shader.Sample(table.handle)};
+    shader.Run();
+
+    REQUIRE(shader.program.info.texture_descriptors.size() == 1);
+    const auto& descriptor{shader.Descriptor(first)};
+    CHECK(descriptor.count == 64);
+    CHECK(descriptor.size_shift == 0);
+    for (const u32 element : {0U, 1U, 63U}) {
+        CHECK(EvaluateTableElement(shader, descriptor, element) == 0x1000 + element * 96 + 16);
+    }
+    for (const IR::Inst* const sample : {&first, &second}) {
+        REQUIRE_FALSE(sample->Arg(0).IsEmpty());
+        const IR::Inst* const selection{sample->Arg(0).InstRecursive()};
+        REQUIRE(selection->GetOpcode() == Opcode::UMin32);
+        CHECK(selection->Arg(0).Resolve() == table.light.Resolve());
+        CHECK(selection->Arg(1).U32() == 63);
+    }
+}
+
+TEST_CASE("A table index not defined where the texture is read takes the first element",
+          "[video_core][texture_handles]") {
+    HandleProgram shader;
+    shader.insertion_block = &shader.left;
+    const LightTable table{shader};
+    shader.insertion_block = &shader.right;
+    const Value other{shader.Emit(Opcode::GetRegister, {Value{IR::Reg::R1}})};
+    auto& sample{shader.Sample(shader.Phi(table.handle, other))};
+    shader.Run();
+
+    const auto& descriptor{shader.Descriptor(sample)};
+    CHECK(descriptor.count == 1);
+    CHECK(EvaluateTableElement(shader, descriptor, 0) == 0x1000 + 16);
+    CHECK(sample.Arg(0).IsEmpty());
+}
+
+TEST_CASE("Hosts without handle table arrays keep the word the earlier search finds",
+          "[video_core][texture_handles]") {
+    for (const bool supported : {false, true}) {
+        CAPTURE(supported);
+        HandleProgram shader;
+        shader.handle_table_arrays = supported;
+        shader.env.cbuf_values = {{{0, 0x520}, 0xabc}};
+        const Value list_offset{shader.Emit(Opcode::GetRegister, {Value{IR::Reg::R0}})};
+        const Value light{shader.Emit(Opcode::LoadStorage32, {Value{0U}, list_offset})};
+        const Value entry{shader.Emit(Opcode::IMul32, {light, Value{96U}})};
+        const Value table{shader.Emit(Opcode::GetCbufU32, {Value{0U}, Value{0x520U}})};
+        const Value handle{
+            shader.Emit(Opcode::LoadStorage32, {Value{1U}, shader.Add(entry, table)})};
+        auto& sample{shader.Sample(handle)};
+        shader.Run();
+
+        const auto& descriptor{shader.Descriptor(sample)};
+        CHECK(descriptor.count == (supported ? 64U : 1U));
+        CHECK((descriptor.handle_program != ~0U) == supported);
+        CHECK(descriptor.cbuf_offset == (supported ? 0U : 0x520U));
+    }
+}
+
+TEST_CASE("Handle tracking skips the floating-point math a reused register leads to",
+          "[video_core][texture_handles]") {
+    HandleProgram shader;
+    shader.insertion_block = &shader.left;
+    const Value handle{shader.Storage(0)};
+    shader.insertion_block = &shader.right;
+    const Value word{shader.Emit(Opcode::GetCbufU32, {Value{3U}, Value{0x10U}})};
+    const Value sum{
+        shader.Emit(Opcode::FPAdd32, {shader.Emit(Opcode::BitCastF32U32, {word}), Value{1.0f}})};
+    const Value reused{shader.Emit(Opcode::BitCastU32F32, {sum})};
+    auto& sample{shader.Sample(shader.Phi(handle, reused))};
+    shader.Run();
+
+    CHECK(shader.Descriptor(sample).handle_program != ~0U);
+    CHECK(shader.Evaluate(sample) == 0x1234);
+}
+
+TEST_CASE("A spilled shared index reads its handle table as a descriptor array",
+          "[video_core][texture_handles]") {
+    HandleProgram shader;
+    shader.env.cbuf_values = {{{6, 0}, 0x123}, {{2, 0x570}, 0x24000000}};
+    shader.env.expected_handle = 0x24000123;
+    const Value per_invocation{shader.Emit(Opcode::GetRegister, {Value{IR::Reg::R0}})};
+    const Value index{shader.Emit(Opcode::LoadStorage32, {Value{0U}, per_invocation})};
+    shader.Emit(Opcode::WriteSharedU32, {Value{0U}, index});
+    const Value spilled{shader.Emit(Opcode::LoadSharedU32, {Value{0U}})};
+    const Value table_offset{shader.Emit(Opcode::IMul32, {spilled, Value{96U}})};
+    const Value table{shader.Emit(Opcode::GetCbufU32, {Value{6U}, table_offset})};
+    const Value sampler{shader.Emit(Opcode::GetCbufU32, {Value{2U}, Value{0x570U}})};
+    auto& sample{shader.Sample(shader.Emit(Opcode::BitwiseOr32, {table, sampler}))};
+    shader.Run();
+
+    const auto& descriptor{shader.Descriptor(sample)};
+    CHECK(descriptor.handle_program != ~0U);
+    CHECK(descriptor.count == 64);
+    CHECK(descriptor.size_shift == 0);
+    REQUIRE_FALSE(sample.Arg(0).IsEmpty());
+    const auto* selection{sample.Arg(0).InstRecursive()};
+    REQUIRE(selection->GetOpcode() == Opcode::UMin32);
+    CHECK(selection->Arg(0).Resolve() == index.Resolve());
+    CHECK(selection->Arg(1).U32() == 63);
+    const auto evaluate = [&](u32 element) {
+        const auto result{Shader::EvaluateHandleProgram(
+            shader.program.info.handle_programs[descriptor.handle_program],
+            [&](u32 bank, u32 offset) -> u32 {
+                if (bank == 6) {
+                    return 0x1000 + offset;
+                }
+                if (bank == 2 && offset == 0x570) {
+                    return 0x24000000;
+                }
+                return 0;
+            },
+            [](u32, u32) -> u32 { return 0; }, element)};
+        REQUIRE(result.has_value());
+        return *result;
+    };
+    CHECK(evaluate(0) == 0x24001000U);
+    CHECK(evaluate(3) == 0x24001000U + 3U * 96U);
+    CHECK(evaluate(63) == 0x24001000U + 63U * 96U);
+}

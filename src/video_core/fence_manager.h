@@ -15,7 +15,9 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
+#include <stop_token>
 #include <thread>
 #include <vector>
 #include <queue>
@@ -28,6 +30,7 @@
 #include "video_core/gpu.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/host1x/syncpoint_manager.h"
+#include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/rasterizer_interface.h"
 
@@ -54,13 +57,11 @@ class FenceManager {
     static constexpr bool can_async_check = Traits::HAS_ASYNC_CHECK;
 
 public:
-    /// Notify the fence manager about a new frame
     void TickFrame() {
         std::unique_lock lock(ring_guard);
         delayed_destruction_ring.Tick();
     }
 
-    // Unlike other fences, this one doesn't
     void SignalOrdering() {
         if constexpr (!can_async_check) {
             TryReleasePendingFences<false>();
@@ -75,9 +76,6 @@ public:
     }
 
     void SyncOperation(std::function<void()>&& func) {
-        // Not only the GPU thread queues these (query cache work runs elsewhere too), while
-        // SignalFence moves the list into pending_operations: unguarded, the list was corrupted
-        // and the fencing thread crashed walking it. Its own lock, held for no callbacks.
         std::scoped_lock lock{uncommitted_guard};
         uncommitted_operations.emplace_back(std::move(func));
     }
@@ -109,7 +107,7 @@ public:
                 uncommitted_operations.emplace_back(std::move(func));
             }
             pending_operations.emplace_back(std::move(uncommitted_operations));
-            uncommitted_operations.clear(); // moved-from: make it empty explicitly
+            uncommitted_operations.clear();
             if (ReuseOperationLists() && !operation_lists.empty()) {
                 uncommitted_operations = std::move(operation_lists.back());
                 operation_lists.pop_back();
@@ -139,9 +137,6 @@ public:
     }
 
     void SignalSyncPoint(u32 value) {
-        // The id comes from a command list (the 3D engine's sync method, the puller's fence
-        // action). Past the syncpoint table, the increment would walk memory after it as an
-        // action list; command words read wrong carry any id (Splatoon Raiders on Linux).
         if (value >= Tegra::Host1x::SyncpointManager::NUM_MAX_SYNCPOINTS) {
             LOG_ERROR(HW_GPU, "Signal of syncpoint {} past the table, ignored", value);
             return;
@@ -167,12 +162,32 @@ public:
                 wait_cv.notify_all();
             });
             SignalFence(std::move(func));
-            // With delayed fence operations the callback waits for this fence's tick, whose
-            // submission may be deferred to the waiting thread itself (the GPU split's back).
             SubmitDeferred();
             std::unique_lock lk(wait_mutex);
             wait_cv.wait(
                 lk, [&wait_finished] { return wait_finished.load(std::memory_order_relaxed); });
+        }
+    }
+
+    void WaitAllFences(std::stop_token stop) {
+        if constexpr (!can_async_check) {
+            TryReleasePendingFences<true>();
+        } else {
+            struct Wait {
+                std::mutex mutex;
+                std::condition_variable_any cv;
+                bool finished = false;
+            };
+            const auto wait = std::make_shared<Wait>();
+            std::function<void()> func([wait] {
+                std::scoped_lock lk(wait->mutex);
+                wait->finished = true;
+                wait->cv.notify_all();
+            });
+            SignalFence(std::move(func), true);
+            SubmitDeferred();
+            std::unique_lock lk(wait->mutex);
+            wait->cv.wait(lk, stop, [&wait] { return wait->finished; });
         }
     }
 
@@ -196,16 +211,10 @@ protected:
         }
     }
 
-    /// Creates a Fence Interface, does not create a backend fence if 'is_stubbed' is
-    /// true
     virtual TFence CreateFence(bool is_stubbed) = 0;
-    /// Queues a fence into the backend if the fence isn't stubbed.
     virtual void QueueFence(TFence& fence) = 0;
-    /// Notifies that the backend fence has been signaled/reached in host GPU.
     virtual bool IsFenceSignaled(TFence& fence) const = 0;
-    /// Waits until a fence has been signalled by the host GPU.
     virtual void WaitFence(TFence& fence) = 0;
-    /// Submits command work whose submission was deferred (Vulkan: Scheduler::DeferFlush).
     virtual void SubmitDeferred() {}
 
     VideoCore::RasterizerInterface& rasterizer;
@@ -227,6 +236,7 @@ private:
                     return;
                 }
             }
+            VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Fence);
             PopAsyncFlushes(pending_flushes.front());
             pending_flushes.pop_front();
             auto operations = std::move(pending_operations.front());
@@ -251,11 +261,6 @@ private:
         Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
         Common::SetCurrentThreadToPerformanceCores();
 
-        // Every fence the host GPU has already passed is released together: Switch 2 titles
-        // signal thousands a second and the host GPU completes them in bursts, so each cache's
-        // lock is taken once per burst instead of once per fence (the GPU thread, which holds
-        // them for nearly every command, spun, slept and woke this thread for each one).
-        // EDEN_NX2_FENCE_BATCH=0: one fence at a time (for comparisons).
         static const size_t MaxBatch = [] {
             const char* value = std::getenv("EDEN_NX2_FENCE_BATCH");
             return value != nullptr && value[0] == '0' ? size_t{1} : size_t{64};
@@ -293,6 +298,9 @@ private:
                     take_front();
                 }
             }
+            if (!batch.empty()) {
+                VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Fence);
+            }
             size_t texture_pops = 0;
             size_t buffer_pops = 0;
             for (const Released& released : batch) {
@@ -317,7 +325,6 @@ private:
                     Nx2Profile::g_fencing_pops.fetch_add(buffer_pops, std::memory_order_relaxed);
                 }
             }
-            // Queries and operations keep their per-fence order.
             for (Released& released : batch) {
                 query_cache.PopAsyncFlushes();
                 for (auto& operation : released.operations) {
@@ -326,6 +333,9 @@ private:
                 if (ReuseOperationLists()) {
                     released.operations.clear();
                 }
+            }
+            if (!batch.empty()) {
+                VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Fence);
             }
             if (ReuseOperationLists()) {
                 std::scoped_lock lock{guard};
@@ -352,7 +362,6 @@ private:
     static constexpr u8 TextureFlushes = 1;
     static constexpr u8 BufferFlushes = 2;
 
-    /// committed: what CommitAsyncFlushes returned for this fence.
     void PopAsyncFlushes(u8 committed) {
         if (committed & TextureFlushes) {
             std::scoped_lock lock{texture_cache.mutex};
@@ -366,16 +375,10 @@ private:
     }
 
     struct CacheFlushes {
-        bool should_flush;  ///< Downloads to wait for: the fence must reach the host GPU
-        u8 committed;       ///< TextureFlushes, BufferFlushes: the caches that committed downloads
+        bool should_flush;
+        u8 committed;
     };
 
-    /// Commits the texture and buffer caches' downloads for a new fence (the query cache's are
-    /// committed once a fence is made). Switch 2 titles signal a fence per compute dispatch
-    /// (thousands a second), mostly with nothing or only buffer data to download: each cache's
-    /// lock is taken once, alone, and the fencing thread later takes only the lock of the cache
-    /// with work, instead of holding both while it copies (the GPU thread's draws and uploads
-    /// waited for it).
     CacheFlushes CommitCacheFlushes() {
         static constexpr bool prune_empty = true;
         CacheFlushes flushes{};
@@ -405,11 +408,6 @@ private:
         return flushes;
     }
 
-    /// Whether a fence with no downloads would do nothing, so need not be made: with fast GPU
-    /// fences its callback runs at once anyway, and most of the per-dispatch fences of Switch 2
-    /// titles have no queries or queued operations either. Making, queueing and retiring them
-    /// cost the GPU thread ~5% and woke the fencing thread for each. One in 64 is still made, so
-    /// the operations fences carry along (query slot cleanup) keep running.
     bool SkipEmptyFence() {
         if constexpr (requires { query_cache.HasPendingFenceWork(); }) {
             if (skipped_fences >= 64 || query_cache.HasPendingFenceWork()) {
@@ -440,19 +438,16 @@ private:
     }
 
     std::queue<TFence> fences;
-    // LOCAL TEST (Zelda): vectors, not deques. MSVC's deque of std::function holds one element per
-    // block, so every queued operation (one per query report, ~1000 objects a frame in Ocarina's
-    // Kokiri Forest) allocated a block.
     using OperationList = std::vector<std::function<void()>>;
     OperationList uncommitted_operations;
-    std::vector<OperationList> operation_lists; ///< Protected by guard on async backends
+    std::vector<OperationList> operation_lists;
     std::deque<OperationList> pending_operations;
-    std::deque<u8> pending_flushes; ///< Per fence: the caches that committed downloads
-    u32 skipped_fences{}; ///< Empty fences skipped since the last one made (GPU thread only)
+    std::deque<u8> pending_flushes;
+    u32 skipped_fences{};
 
     std::mutex guard;
     std::mutex ring_guard;
-    std::mutex uncommitted_guard; ///< Guards uncommitted_operations
+    std::mutex uncommitted_guard;
     std::condition_variable cv;
 
     std::jthread fence_thread;
@@ -460,4 +455,4 @@ private:
     DelayedDestructionRing<TFence, 8> delayed_destruction_ring;
 };
 
-} // namespace VideoCommon
+}

@@ -20,4 +20,4 @@ public:
     ~IFinalOutputRecorderManager() override;
 };
 
-} // namespace Service::Audio
+}

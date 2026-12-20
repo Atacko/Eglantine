@@ -553,7 +553,7 @@ void EmitFourOpFallback(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, Lam
     ctx.reg_alloc.DefineValue(code, inst, result);
 }
 
-}  // anonymous namespace
+}
 
 template<size_t fsize>
 void FPVectorAbs(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
@@ -703,31 +703,25 @@ void EmitX64::EmitFPVectorFromSignedFixed64(EmitContext& ctx, IR::Inst* inst) {
             const Xbyak::Xmm xmm_tmp = ctx.reg_alloc.ScratchXmm(code);
             const Xbyak::Reg64 tmp = ctx.reg_alloc.ScratchGpr(code);
 
-            // First quadword
             code.movq(tmp, xmm);
             code.cvtsi2sd(xmm, tmp);
 
-            // Second quadword
             code.pextrq(tmp, xmm, 1);
             code.cvtsi2sd(xmm_tmp, tmp);
 
-            // Combine
             code.unpcklpd(xmm, xmm_tmp);
         } else {
             const Xbyak::Xmm high_xmm = ctx.reg_alloc.ScratchXmm(code);
             const Xbyak::Xmm xmm_tmp = ctx.reg_alloc.ScratchXmm(code);
             const Xbyak::Reg64 tmp = ctx.reg_alloc.ScratchGpr(code);
 
-            // First quadword
             code.movhlps(high_xmm, xmm);
             code.movq(tmp, xmm);
             code.cvtsi2sd(xmm, tmp);
 
-            // Second quadword
             code.movq(tmp, high_xmm);
             code.cvtsi2sd(xmm_tmp, tmp);
 
-            // Combine
             code.unpcklpd(xmm, xmm_tmp);
         }
 
@@ -987,11 +981,7 @@ static void EmitFPVectorMinMax(BlockOfCode& code, EmitContext& ctx, IR::Inst* in
                 DenormalsAreZero<fsize>(code, ctx.FPCR(fpcr_controlled), {result, xmm_b}, mask);
             }
 
-            // What we are doing here is handling the case when the inputs are differently signed zeros.
-            // x86-64 treats differently signed zeros as equal while ARM does not.
-            // Thus if we AND together things that x86-64 thinks are equal we'll get the positive zero.
 
-            // vrangep{s,d} here ends up not being significantly shorter than the AVX implementation
 
             if (code.HasHostFeature(HostFeature::AVX)) {
                 FCODE(vcmpeqp)(mask, result, xmm_b);
@@ -1037,21 +1027,12 @@ static void EmitFPVectorMinMaxNumeric(BlockOfCode& code, EmitContext& ctx, IR::I
     const Xbyak::Xmm tmp1 = xmm0;
     const Xbyak::Xmm tmp2 = ctx.reg_alloc.ScratchXmm(code);
 
-    // NaN requirements:
-    // op1     op2      result
-    // SNaN    anything op1
-    // !SNaN   SNaN     op2
-    // QNaN    !NaN     op2
-    // !NaN    QNaN     op1
-    // QNaN    QNaN     op1
 
     if (code.HasHostFeature(HostFeature::AVX)) {
         MaybeStandardFPSCRValue(code, ctx, fpcr_controlled, [&] {
             using FPT = mcl::unsigned_integer_of_size<fsize>;
 
-            // result = xmm_a == SNaN || xmm_b == QNaN
             {
-                // evaluate xmm_b == QNaN
                 FCODE(vcmpunordp)(tmp1, xmm_b, xmm_b);
                 ICODE(vpsll)(tmp2, xmm_b, static_cast<u8>(fsize - FP::FPInfo<FPT>::explicit_mantissa_width));
                 {
@@ -1062,7 +1043,6 @@ static void EmitFPVectorMinMaxNumeric(BlockOfCode& code, EmitContext& ctx, IR::I
                 }
                 code.vandps(result, tmp1, tmp2);
 
-                // evaluate xmm_a == SNaN
                 FCODE(vcmpunordp)(tmp1, xmm_a, xmm_a);
                 ICODE(vpsll)(tmp2, xmm_a, static_cast<u8>(fsize - FP::FPInfo<FPT>::explicit_mantissa_width));
                 {
@@ -1076,10 +1056,8 @@ static void EmitFPVectorMinMaxNumeric(BlockOfCode& code, EmitContext& ctx, IR::I
                 code.vorps(result, tmp2);
             }
 
-            // Denormalization quiets SNaNs, therefore should happen after SNaN detection!
             DenormalsAreZero<fsize>(code, ctx.FPCR(fpcr_controlled), {xmm_a, xmm_b}, tmp1);
 
-            // intermediate result = max/min(xmm_a, xmm_b)
             {
                 const Xbyak::Xmm eq_mask = tmp1;
                 const Xbyak::Xmm eq = tmp2;
@@ -1094,7 +1072,7 @@ static void EmitFPVectorMinMaxNumeric(BlockOfCode& code, EmitContext& ctx, IR::I
                     FCODE(vminp)(intermediate_result, xmm_a, xmm_b);
                 }
 
-                code.blendvps(intermediate_result, eq);  // eq_mask is in xmm0
+                code.blendvps(intermediate_result, eq);
             }
 
             {
@@ -1105,7 +1083,7 @@ static void EmitFPVectorMinMaxNumeric(BlockOfCode& code, EmitContext& ctx, IR::I
                 const Xbyak::Xmm ord_mask = tmp1;
 
                 FCODE(vcmpunordp)(ord_mask, result, result);
-                code.blendvps(result, GetNaNVector<fsize>(code));  // ord_mask is in xmm0
+                code.blendvps(result, GetNaNVector<fsize>(code));
             } else {
                 const Xbyak::Xmm nan_mask = tmp1;
 
@@ -1122,9 +1100,7 @@ static void EmitFPVectorMinMaxNumeric(BlockOfCode& code, EmitContext& ctx, IR::I
     MaybeStandardFPSCRValue(code, ctx, fpcr_controlled, [&] {
         using FPT = mcl::unsigned_integer_of_size<fsize>;
 
-        // result = xmm_a == SNaN || xmm_b == QNaN
         {
-            // evaluate xmm_b == QNaN
             code.xorps(tmp1, tmp1);
             FCODE(cmpunordp)(tmp1, xmm_b);
             code.movaps(tmp2, xmm_b);
@@ -1139,7 +1115,6 @@ static void EmitFPVectorMinMaxNumeric(BlockOfCode& code, EmitContext& ctx, IR::I
 
             code.movaps(result, tmp1);
 
-            // evaluate xmm_a == SNaN
             code.xorps(tmp1, tmp1);
             FCODE(cmpunordp)(tmp1, xmm_a);
             code.movaps(tmp2, xmm_a);
@@ -1155,10 +1130,8 @@ static void EmitFPVectorMinMaxNumeric(BlockOfCode& code, EmitContext& ctx, IR::I
             code.orps(result, tmp2);
         }
 
-        // Denormalization quiets SNaNs, therefore should happen after SNaN detection!
         DenormalsAreZero<fsize>(code, ctx.FPCR(fpcr_controlled), {xmm_a, xmm_b}, tmp1);
 
-        // intermediate result = max/min(xmm_a, xmm_b)
         {
             const Xbyak::Xmm eq_mask = tmp1;
             const Xbyak::Xmm eq = tmp2;
@@ -1665,7 +1638,6 @@ void EmitFPVectorRoundInt(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
         }
     }
 
-    // Do not make a LUT out of this, let the compiler do it's thing
     using FPT = mcl::unsigned_integer_of_size<fsize>;
     switch (rounding) {
     case FP::RoundingMode::ToNearest_TieEven:
@@ -1758,10 +1730,8 @@ static void EmitRSqrtEstimate(BlockOfCode& code, EmitContext& ctx, IR::Inst* ins
             code.pand(value, xmm0);
             code.por(value, GetVectorOf<fsize, (fsize == 32 ? 0x00008000 : 0x0000'1000'0000'0000)>(code));
 
-            // The host operations used to form the estimate can raise flags that FRSQRTE does not.
             code.lea(rsp, ptr[rsp - 8]);
             code.stmxcsr(dword[rsp]);
-            // Detect NaNs, negatives, zeros, denormals and infinities
             FCODE(vcmpnge_uqp)(result, value, GetVectorOf<fsize, (FPT(1) << FP::FPInfo<FPT>::explicit_mantissa_width)>(code));
             code.vptest(result, result);
             code.jnz(*bad_values, code.T_NEAR);
@@ -1852,7 +1822,6 @@ static void EmitRSqrtStepFused(BlockOfCode& code, EmitContext& ctx, IR::Inst* in
                 code.vmovaps(result, GetVectorOf<fsize, false, 0, 3>(code));
                 FCODE(vfnmadd231p)(result, operand1, operand2);
 
-                // An explanation for this is given in EmitFPRSqrtStepFused.
                 code.vmovaps(mask, GetVectorOf<fsize, (fsize == 32 ? 0x7f000000 : 0x7fe0000000000000)>(code));
                 FCODE(vandp)(tmp, result, mask);
                 ICODE(vpcmpeq)(tmp, tmp, mask);
@@ -1973,12 +1942,6 @@ void EmitX64::EmitFPVectorToHalf32(EmitContext& ctx, IR::Inst* inst) {
 }
 
 
-// Assembly thunk; just remember not to specialise too much otherwise i-cache death!
-// template<typename FPT, size_t fbits, FP::RoundingMode rounding_mode>
-// static void EmitFPVectorToFixedThunk(VectorArray<FPT>& output, const VectorArray<FPT>& input, FP::FPCR fpcr, FP::FPSR& fpsr) {
-//     for (size_t i = 0; i < output.size(); ++i)
-//         output[i] = FPT(FP::FPToFixed<FPT>(fsize, input[i], fbits, unsigned_, fpcr, rounding_mode, fpsr));
-// }
 
 template<size_t fsize, bool unsigned_, FP::RoundingMode rounding_mode, size_t fbits>
 static void EmitFPVectorToFixedThunk(VectorArray<mcl::unsigned_integer_of_size<fsize>>& output, const VectorArray<mcl::unsigned_integer_of_size<fsize>>& input, FP::FPCR fpcr, FP::FPSR& fpsr) {
@@ -1999,7 +1962,6 @@ void EmitFPVectorToFixed(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
         MaybeStandardFPSCRValue(code, ctx, fpcr_controlled, [&] {
             const auto round_imm = ConvertRoundingModeToX64Immediate(rounding);
             const auto perform_conversion = [&code, &ctx](const Xbyak::Xmm& src) {
-                // MSVC doesn't allow us to use a [&] capture, so we have to do this instead.
                 (void)ctx;
 
                 if constexpr (fsize == 32) {
@@ -2048,29 +2010,23 @@ void EmitFPVectorToFixed(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
 
             if constexpr (unsigned_) {
                 if (code.HasHostFeature(HostFeature::AVX512_OrthoFloat)) {
-                    // Mask positive values
                     code.xorps(xmm0, xmm0);
                     FCODE(vcmpp)(k1, src, xmm0, Cmp::GreaterEqual_OQ);
 
-                    // Convert positive values to unsigned integers, write 0 anywhere else
-                    // vcvttp*2u*q already saturates out-of-range values to (0xFFFF...)
                     if (fsize == 32) {
                         code.vcvttps2udq(src | k1 | T_z, src);
                     } else {
                         code.vcvttpd2uqq(src | k1 | T_z, src);
                     }
                 } else {
-                    // Zero is minimum
                     code.xorps(xmm0, xmm0);
                     FCODE(cmplep)(xmm0, src);
                     FCODE(andp)(src, xmm0);
 
-                    // Will we exceed unsigned range?
                     const Xbyak::Xmm exceed_unsigned = ctx.reg_alloc.ScratchXmm(code);
                     code.movaps(exceed_unsigned, GetVectorOf<fsize, float_upper_limit_unsigned>(code));
                     FCODE(cmplep)(exceed_unsigned, src);
 
-                    // Will be exceed signed range?
                     const Xbyak::Xmm tmp = ctx.reg_alloc.ScratchXmm(code);
                     code.movaps(tmp, GetVectorOf<fsize, float_upper_limit_signed>(code));
                     code.movaps(xmm0, tmp);
@@ -2081,11 +2037,10 @@ void EmitFPVectorToFixed(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
                     ICODE(psll)(xmm0, u8(fsize - 1));
                     FCODE(orp)(src, xmm0);
 
-                    // Saturate to max
                     FCODE(orp)(src, exceed_unsigned);
                 }
             } else {
-                using FPT = mcl::unsigned_integer_of_size<fsize>;  // WORKAROUND: For issue 678 on MSVC
+                using FPT = mcl::unsigned_integer_of_size<fsize>;
                 constexpr u64 integer_max = FPT((std::numeric_limits<std::conditional_t<unsigned_, FPT, std::make_signed_t<FPT>>>::max)());
                 code.movaps(xmm0, GetVectorOf<fsize, float_upper_limit_signed>(code));
                 FCODE(cmplep)(xmm0, src);
@@ -2202,7 +2157,7 @@ void EmitX64::EmitFPVectorToUnsignedFixed64(EmitContext& ctx, IR::Inst* inst) {
     EmitFPVectorToFixed<64, true>(code, ctx, inst);
 }
 
-}  // namespace Dynarmic::Backend::X64
+}
 
 #undef FCODE
 #undef ICODE

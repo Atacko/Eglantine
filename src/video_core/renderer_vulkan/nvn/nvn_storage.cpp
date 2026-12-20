@@ -2,9 +2,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 
-// Texture storages (the VkImages behind NVN textures), virtual memory pools and the coherency of
-// both with guest memory: the storage cache, lazy image creation, MapVirtual, CPU write
-// notifications and the ReadTexels flush. See DESIGN.md "Memory and coherency".
 
 #include <algorithm>
 #include <array>
@@ -22,6 +19,7 @@
 #include <limits>
 #include <vector>
 
+#include "common/assert.h"
 #include "common/boot_counter.h"
 #include "common/cityhash.h"
 #include "common/host_memory.h"
@@ -33,6 +31,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
 
 #include "video_core/renderer_vulkan/nvn/nvn_sparse.h"
+#include "video_core/renderer_vulkan/nvn/nvn_storage_pressure.h"
 #include "video_core/renderer_vulkan/nvn/nvn_upload.h"
 #include "video_core/textures/decoders.h"
 
@@ -43,14 +42,9 @@ u32 Mip(u32 size, u32 level) {
     return (std::max)(size >> level, 1u);
 }
 
-} // Anonymous namespace
+}
 
 u64 Context::Impl::PollTick() {
-    // Idle ticks of one ordinary frame are not kept when the next present comes, so at a steady
-    // frame rate the clock moves one tick per present. An ordinary frame is up to twice the
-    // recent frame length, and 64 ms at least. With the 64 ms alone every frame below ~15 fps
-    // kept its idle ticks: the clock ran by wall time (~7 ticks per present at 9 fps) and each
-    // present paid the texture checks of ~7 (Ocarina of Time, Hyrule Field).
     constexpr u64 IDLE_FRAME_TICKS = 4;
     const auto now = std::chrono::steady_clock::now();
     const u64 presents = stats.presents.load(std::memory_order_relaxed);
@@ -60,15 +54,9 @@ u64 Context::Impl::PollTick() {
         poll_tick = (std::max)(poll_tick, presents);
         poll_tick_at_change = poll_tick;
     } else if (presents != poll_presents_seen) {
-        // A stretch without presents (a loading screen, a cold start's compile stalls) moved the
-        // clock ahead of the present count. Counting from the present count again froze it until
-        // the presents caught up, and a check scheduled during the stretch waited that long
-        // (Mario Kart World: glyphs written then stayed blank for ~900 presents). The next
-        // stretch counts from the clock as it stands.
         const u64 idle_ticks = poll_tick - poll_tick_at_change;
         const u64 advance = presents > poll_presents_seen ? presents - poll_presents_seen : 0;
         const u64 ordinary = (std::max)(IDLE_FRAME_TICKS, poll_frame_ticks_x8 / 4);
-        // The recent frame length (a stall counts as an ordinary frame at most).
         const u64 frame_ms = static_cast<u64>(
             std::chrono::duration_cast<std::chrono::milliseconds>(now - poll_last_change).count());
         const u64 frame_x8 = (std::min)(frame_ms / 2 / (std::max)(advance, u64{1}), ordinary * 8);
@@ -95,24 +83,16 @@ bool Context::Impl::TakePoolCpuWrites(Pool& pool) {
         return false;
     }
     if (!pool.split_runs.empty()) {
-        // Raw stores reach a split pool's guest bytes past the tracker: once one completed, every
-        // page is hashed again before it is trusted (unless write-through alias kept mirrors current).
-        // Load split_raw_epoch (acquire) before split_raw_epoch_unaliased (acquire) to pair with
-        // the completion thread's reverse release store order.
         const u64 raw_epoch = split_raw_epoch.load(std::memory_order_acquire);
         const u64 unaliased_epoch = split_raw_epoch_unaliased.load(std::memory_order_acquire);
         const bool unaliased_changed = unaliased_epoch != pool.split_raw_epoch_unaliased_seen;
         pool.split_raw_epoch_unaliased_seen = unaliased_epoch;
         if (raw_epoch != pool.split_raw_epoch_seen) {
             pool.split_raw_epoch_seen = raw_epoch;
-            if (!mario_kart_world && (!pool.raw_written_through || unaliased_changed)) {
+            if ((!mario_kart_world || !mkw_lazy_raw) &&
+                (!pool.raw_written_through || unaliased_changed)) {
                 pool.ClearAllMirrorTrusted();
             }
-            // Textures of the pool must see raw writes even in Mario Kart World; only the mirror
-            // page exception is Mario Kart World specific. The store names no page: the textures
-            // lose their full baseline (DetectGuestChange), the pages are not marked written.
-            // Marking every page made each check of each texture of every split pool rehash the
-            // whole texture, at every raw store (Ocarina of Time: ~130 MB hashed per present).
             pool.raw_write_gen = ++pool.cpu_write_gen;
         }
     }
@@ -146,7 +126,6 @@ bool Context::Impl::TakePoolCpuWrites(Pool& pool) {
         if (pool.mirror_track == 0) {
             return false;
         }
-        // Pages are armed lazily only when their contents become trusted (ArmPoolMirrorPages).
         const size_t page_count =
             static_cast<size_t>((pool.size + Pool::MIRROR_PAGE - 1) / Pool::MIRROR_PAGE);
         pool.page_write_gen.assign(page_count, 0);
@@ -164,8 +143,6 @@ bool Context::Impl::TakePoolCpuWrites(Pool& pool) {
             return true;
         }
     }
-    // The whole pool: a taken write lives on as an untrusted (disarmed) page until that page is
-    // hashed and trusted again, avoiding immediate re-arm mprotect faults on hot CPU pages.
     thread_local std::vector<std::pair<u64, u64>> written;
     written.clear();
     const bool disarmed = memory->SupportsDisarmWritten();
@@ -193,7 +170,7 @@ bool Context::Impl::TakePoolCpuWrites(Pool& pool) {
             }
         }
     }
-    pool.mirror_epoch_clean = epoch; // read before the take: a write in between shows as a change
+    pool.mirror_epoch_clean = epoch;
     return true;
 }
 
@@ -300,7 +277,7 @@ bool Context::Impl::SettleLinearWriteback(Storage& s) {
                 s.pool_offset < pool.size) {
                 const u64 size = (std::min)(s.layout.size, pool.size - s.pool_offset);
                 if (size != 0) {
-                    std::vector<u8> scratch;
+                    Common::ScratchBuffer<u8> scratch;
                     if (const u8* const data = GuestBytes(pool, s.pool_offset, size, scratch)) {
                         s.gpu_guest_sig = SampleGuestBytes(data, size, mario_kart_world);
                         s.gpu_guest_sig_valid = true;
@@ -324,9 +301,6 @@ bool Context::Impl::SettleLinearWriteback(Storage& s) {
 }
 
 void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
-    // A storage the GPU wrote is watched too (a decoder writing a video plane the game cleared
-    // first): its baseline is the guest signature at the first check after the GPU write, so a
-    // GPU-only change never looks like a CPU one.
     if (s.linear_writeback_seq != 0 && !SettleLinearWriteback(s)) {
         return;
     }
@@ -336,11 +310,6 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
     }
     s.checked_seq = seq;
     const u64 tick = PollTick();
-    if (!s.force_check && tick < s.next_check_tick) {
-        return;
-    }
-    const bool forced = s.force_check;
-    s.force_check = false;
     const auto pool_it = pools.find(s.pool_serial);
     if (pool_it == pools.end() || s.pool_offset >= pool_it->second->size) {
         return;
@@ -354,20 +323,6 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
     if (size == 0) {
         return;
     }
-    constexpr u64 SMALL_STORAGE = u64{16} << 20;
-    const auto schedule_unchanged = [&](bool frequent) {
-        ++s.unchanged_checks;
-        u64 backoff = CheckBackoff((std::min)(s.unchanged_checks, 13u)); // 13+: the 30 cap
-        if (mario_kart_world && !frequent && !s.dynamic && s.unchanged_checks >= 13) {
-            backoff = 120;
-        }
-        if (frequent && size <= SMALL_STORAGE) {
-            backoff = (std::min)(backoff, u64{3}); // a new glyph shows within a few frames
-        }
-        s.next_check_tick = tick + 1 + (s.dynamic ? (std::min)(backoff, u64{1}) : backoff);
-    };
-    // The page tracker saw none of the storage's pages written since a full hash matched: the
-    // bytes are the same, no hash needed. Forced checks (a flush, a host write) still hash.
     Pool* check_pool = &pool;
     u64 check_offset = s.pool_offset;
     bool single_physical = !pool.IsVirtual();
@@ -376,20 +331,59 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
             ResolveVirtualRange(pool, s.pool_offset, size, check_pool, check_offset) &&
             check_pool != nullptr;
     }
+    if (!s.force_check && tick < s.next_check_tick) {
+        bool written = false;
+        if (tex_hash_tracked && !watching && single_physical &&
+            (check_pool->flags & PoolFlag::CpuNoAccess) == 0 &&
+            s.cpu_trusted_pool == check_pool->serial && s.cpu_trusted_gen != 0) {
+            if (s.cpu_trusted_gen < check_pool->cpu_write_gen) {
+                written = PoolWrittenSince(*check_pool, check_offset, size, s.cpu_trusted_gen);
+            }
+            if (!written && check_pool->mirror_track != 0 && check_pool->mirror_write_epoch) {
+                const u64 epoch =
+                    check_pool->mirror_write_epoch->load(std::memory_order_acquire);
+                if (epoch != check_pool->mirror_epoch_clean && epoch != s.cpu_probe_epoch) {
+                    VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
+                    if (memory == nullptr ||
+                        !memory->AnyWritten(check_pool->mirror_track,
+                                            check_pool->address + check_offset, size)) {
+                        s.cpu_probe_epoch = epoch;
+                    } else {
+                        written = true;
+                    }
+                }
+            }
+        }
+        if (!written) {
+            return;
+        }
+    }
+    const bool forced = s.force_check;
+    s.force_check = false;
+    constexpr u64 SMALL_STORAGE = u64{16} << 20;
+    const auto schedule_unchanged = [&](bool frequent) {
+        ++s.unchanged_checks;
+        u64 backoff = CheckBackoff((std::min)(s.unchanged_checks, 13u));
+        if (mario_kart_world && !frequent && !s.dynamic && s.unchanged_checks >= 13) {
+            backoff = 120;
+        }
+        if (frequent && size <= SMALL_STORAGE) {
+            backoff = (std::min)(backoff, u64{3});
+        }
+        s.next_check_tick = tick + 1 + (s.dynamic ? (std::min)(backoff, u64{1}) : backoff);
+    };
     const bool tracked = tex_hash_tracked && !watching && single_physical &&
                          (check_pool->flags & PoolFlag::CpuNoAccess) == 0 &&
                          TakePoolCpuWrites(*check_pool);
     if (tracked && s.cpu_trusted_pool != check_pool->serial) {
         s.cpu_trusted_pool = check_pool->serial;
         s.cpu_trusted_gen = 0;
+        s.cpu_probe_epoch = 0;
         s.cpu_full_gen = 0;
         s.page_hashes.clear();
     }
     const u32 tracked_gen = check_pool->cpu_write_gen;
     const bool trusted = tracked && !forced && s.cpu_trusted_gen != 0;
-    // A raw store completed since the full compare: it may have written any byte, so the check
-    // below is the one of an untracked texture (signature, full compare when due). Pages the
-    // tracker saw written are still compared first.
     const bool raw_pending = trusted && check_pool->raw_write_gen > s.cpu_full_gen;
     const bool written =
         trusted && PoolWrittenSince(*check_pool, check_offset, size, s.cpu_trusted_gen);
@@ -398,7 +392,15 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
         schedule_unchanged(s.dynamic);
         return;
     }
-    // The storage's part of pool page `page`, hashed (data = the storage's first byte).
+    if (s.coherency_unhashed) {
+        s.coherency_unhashed = false;
+        s.cpu_trusted_gen = 0;
+        s.page_hashes.clear();
+        s.dynamic = true;
+        s.force_upload = true;
+        stats.cpu_changes.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
     const u64 first_page = check_offset / Pool::MIRROR_PAGE;
     const u64 last_page = (check_offset + size - 1) / Pool::MIRROR_PAGE;
     const auto page_hash = [&](const u8* data, u64 page) {
@@ -410,13 +412,10 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
     if (written) {
         s.wants_page_hashes = true;
     }
-    // Some pages were written since the bytes were trusted: compare those pages only. Their old
-    // hashes describe the contents (an upload drops them), so a page that differs means the
-    // contents are stale, and equal pages mean the bytes are the trusted ones again.
     if (written && s.page_hashes.size() == last_page - first_page + 1 &&
         last_page < check_pool->page_write_gen.size()) {
         ArmPoolMirrorPages(*check_pool, first_page, last_page);
-        std::vector<u8> page_scratch;
+        Common::ScratchBuffer<u8> page_scratch;
         const auto page_begin = std::chrono::steady_clock::now();
         if (const u8* bytes = GuestBytes(pool, s.pool_offset, size, page_scratch)) {
             bool differs = false;
@@ -454,21 +453,11 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
             }
         }
     }
-    // A texture the CPU keeps writing parts of (a glyph atlas) shows new content only in a few
-    // lines the signature may not sample: small uncompressed ones and ones that changed before
-    // are compared in full at every check. Block-compressed data is rewritten whole (a streamed
-    // tile), so its signature plus the scheduled full compare are enough. Mario Kart World's
-    // glyph atlas is 1024x8192 R8 (8 MiB): above 4 MiB it only had the scheduled full compare,
-    // whose per-present budget (FULL_HASH_BYTES_PER_PRESENT) the many new textures of a cold
-    // start used up first, so glyphs written then stayed blank.
     const bool compressed = s.desc.format != 0 && FormatBlockInfo(s.desc.format).width > 1;
     const bool every_check =
         forced || s.dynamic || ((!trusted || written) && size <= SMALL_STORAGE && !compressed);
     bool full = every_check || tick >= s.next_full_tick;
     if (full && !every_check) {
-        // The scheduled full compares of the rest share a byte budget per present (a 2 GB texture
-        // set has ~20 MB due each present otherwise): one that does not fit stays due and is
-        // looked at again at its next check.
         if (full_hash_tick != tick) {
             full_hash_tick = tick;
             full_hash_bytes = 0;
@@ -479,14 +468,12 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
             full_hash_bytes += size;
         }
     }
-    // A virtual pool's storage is gathered from the physical pools: not copied whole for a
-    // signature alone.
     const bool signature_only = watching || !full;
     const bool gathered_lines = pool.IsVirtual() && signature_only;
     if (tracked && full && !watching) {
         ArmPoolMirrorPages(*check_pool, first_page, last_page);
     }
-    std::vector<u8> scratch;
+    Common::ScratchBuffer<u8> scratch;
     const auto guest_begin = std::chrono::steady_clock::now();
     const u8* data = gathered_lines ? nullptr : GuestBytes(pool, s.pool_offset, size, scratch);
     if (!data && !gathered_lines) {
@@ -517,11 +504,9 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
             changed = HashGuestBytes(data, size) != s.guest_hash;
             hashed += size;
             s.next_full_tick = tick + FULL_VERIFY_PRESENTS;
-            // Taken before the bytes were read: a write since shows with a later generation.
             s.cpu_trusted_pool = (!changed && tracked) ? check_pool->serial : 0;
             s.cpu_trusted_gen = (!changed && tracked) ? tracked_gen : 0;
             s.cpu_full_gen = s.cpu_trusted_gen;
-            // The bytes are the baseline's again: page hashes taken of it still describe them.
             const bool pages_current = s.cpu_trusted_gen != 0 &&
                                        s.page_hashes.size() == last_page - first_page + 1;
             if (!pages_current) {
@@ -535,7 +520,6 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
                 hashed += size;
                 TakePoolCpuWrites(*check_pool);
                 if (PoolWrittenSince(*check_pool, check_offset, size, tracked_gen)) {
-                    // CPU wrote memory between full compare and page hashing: drop the baseline.
                     s.cpu_trusted_gen = 0;
                     s.page_hashes.clear();
                 }
@@ -573,37 +557,51 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
     }
     stats.cpu_changes.fetch_add(1, std::memory_order_relaxed);
     s.dynamic = true;
-    s.force_upload = true; // makes the upload treat it as a later one
+    s.force_upload = true;
 }
 
 bool Context::Impl::StorageNeedsCommands(Storage& s, bool will_overwrite, u64 seq,
                                          bool scaled_ok) {
-    if (!will_overwrite && !s.sparse && s.image && s.contents_valid && !s.force_upload &&
-        s.checked_seq == seq && s.scale_owner == nullptr &&
-        (scaled_ok || !Rescale::NativeIsStale(s.scale_state)) && s.linear_writeback_seq == 0 &&
-        s.pool_index != nullptr && s.pool_index_epoch == storage_index_epoch &&
-        static_cast<const PoolIndex*>(s.pool_index)->write_gen == s.pool_gen_seen) {
+    if (!will_overwrite && StorageCurrent(s, seq, scaled_ok)) {
         return false;
     }
-    if (s.sparse && s.image && !will_overwrite && s.checked_seq == seq && !s.sparse->HasWork()) {
+    const bool terrain = s.sparse && mario_kart_world && IsMkwTerrainMap(s);
+    if (!terrain && s.sparse && s.image && !will_overwrite && s.checked_seq == seq &&
+        !s.sparse->HasWork()) {
         return false;
     }
-    if (!EnsureImage(s)) {
+    if (!(scaled_ok && !will_overwrite && s.HasNewerTwin()) && !EnsureImage(s)) {
         return false;
     }
     if (s.scale_owner != nullptr) {
-        return false; // a twin has no guest bytes: its owner decides what is current
+        return false;
     }
     if (will_overwrite) {
         return false;
     }
     if (!scaled_ok && Rescale::NativeIsStale(s.scale_state)) {
-        return true; // the guest-sized image has to be made from the twin
+        return true;
     }
     if (s.sparse) {
         if (s.checked_seq != seq) {
             VerifySparse(s);
             s.checked_seq = seq;
+        }
+        if (terrain) {
+            const auto it = storage_index.find(s.pool_serial);
+            if (it != storage_index.end() && it->second.write_gen != s.pool_gen_seen) {
+                const auto& index = it->second;
+                const u64 end = s.pool_offset + s.layout.size;
+                for (auto img = index.images.lower_bound(index.ScanFrom(s.pool_offset));
+                     img != index.images.end() && img->first < end; ++img) {
+                    const Storage& src = *img->second;
+                    if (!src.sparse && src.image && src.gpu_write_gen > s.sync_gen &&
+                        src.host.format == s.host.format && img->first + src.layout.size > s.pool_offset) {
+                        return true;
+                    }
+                }
+                s.pool_gen_seen = index.write_gen;
+            }
         }
         return s.sparse->HasWork();
     }
@@ -630,7 +628,7 @@ bool Context::Impl::StorageNeedsCommands(Storage& s, bool will_overwrite, u64 se
     }
     const u64 begin = s.pool_offset;
     const u64 end = begin + s.layout.size;
-    const u64 scan_from = begin > index.max_size ? begin - index.max_size : 0;
+    const u64 scan_from = index.ScanFrom(begin);
     for (auto it = index.spans.lower_bound(scan_from); it != index.spans.end() && it->first < end;
          ++it) {
         const Storage& other = *it->second;
@@ -640,8 +638,6 @@ bool Context::Impl::StorageNeedsCommands(Storage& s, bool will_overwrite, u64 se
             return true;
         }
     }
-    // Nothing newer overlaps: what Recorder::ResolveOverlaps records when it finds no source, so
-    // the next check skips the scan until another GPU write to the pool.
     s.sync_gen = write_clock;
     s.pool_gen_seen = index.write_gen;
     return false;
@@ -679,7 +675,7 @@ void Context::Impl::ChooseSmartStandin(Storage& s) {
         return;
     }
     const u64 size = (std::min)(s.layout.size, pool.size - s.pool_offset);
-    std::vector<u8> scratch;
+    Common::ScratchBuffer<u8> scratch;
     const u8* data = GuestBytes(pool, s.pool_offset, size, scratch);
     if (data == nullptr) {
         return;
@@ -688,14 +684,15 @@ void Context::Impl::ChooseSmartStandin(Storage& s) {
     const Tegra::Texture::ASTC::Channels channels = ClassifyStandin(s, data, size, empty);
     s.standin_fresh = true;
     if (empty) {
-        s.standin_empty = true; // not loaded yet: BC3 until a whole upload brings blocks
+        s.standin_empty = true;
         return;
     }
     s.standin_class = channels;
-    SetStandin(s, SmartStandinFor(channels,
-                                  VideoCore::Surface::IsPixelFormatSRGB(s.host.pixel_format) ||
-                                      s.standin_srgb_view,
-                                  smart_bc));
+    SetStandin(s, SmartFilterFor(s, SmartStandinFor(channels,
+                                                    VideoCore::Surface::IsPixelFormatSRGB(
+                                                        s.host.pixel_format) ||
+                                                        s.standin_srgb_view,
+                                                    smart_bc)));
 }
 
 void Context::Impl::SetStandin(Storage& s, AstcStandin standin) {
@@ -711,7 +708,7 @@ void Context::Impl::SetStandin(Storage& s, AstcStandin standin) {
 }
 
 vk::Image Context::Impl::TakeRecycledImage(const VkImageCreateInfo& info) {
-    if (image_recycle_count == 0) {
+    if (recycled_images.empty()) {
         return {};
     }
     u32 view_format_count = 0;
@@ -748,19 +745,25 @@ vk::Image Context::Impl::TakeRecycledImage(const VkImageCreateInfo& info) {
     if (it == image_recycle_pool.end() || it->second.empty()) {
         return {};
     }
-    RecycledImage entry = std::move(it->second.back());
+    const auto node = it->second.back();
     it->second.pop_back();
     if (it->second.empty()) {
         image_recycle_pool.erase(it);
     }
-    image_recycle_bytes -= (std::min)(image_recycle_bytes, entry.vram_bytes);
-    --image_recycle_count;
+    auto image = std::move(node->image);
+    image_recycle_bytes -= node->vram_bytes;
+    recycled_images.erase(node);
     stats.storages_recycled.fetch_add(1, std::memory_order_relaxed);
-    return std::move(entry.image);
+    return image;
 }
 
-void Context::Impl::RecycleImage(Storage& s) {
-    if (!s.image || s.sparse || s.vram_bytes == 0 || s.vram_bytes > IMAGE_RECYCLE_MAX_BYTES / 2) {
+void Context::Impl::RecycleImage(Storage& s, u64 capacity) {
+    const u64 limit = capacity < StorageTrimPlan::FULL_RECYCLE_BUDGET ? capacity / 32 : capacity / 2;
+    if (!s.image || s.sparse || !s.vram_bytes || s.vram_bytes > limit) {
+        return;
+    }
+    const u64 bytes = s.image.GetMemoryBlock().size;
+    if (bytes == 0 || bytes > limit) {
         return;
     }
     const u32 view_format_count =
@@ -782,44 +785,43 @@ void Context::Impl::RecycleImage(Storage& s) {
         .view_format_count = view_format_count,
         .view_formats = view_formats,
     };
-    const u64 bytes = s.vram_bytes;
-    image_recycle_pool[key].push_back(RecycledImage{
+    const u64 presents = stats.presents.load(std::memory_order_relaxed);
+    const auto node = recycled_images.insert(recycled_images.end(), RecycledImage{
         .key = key,
         .image = std::move(s.image),
         .vram_bytes = bytes,
-        .lru_tick = ++image_recycle_tick,
+        .present = presents,
     });
-    s.image = vk::Image{};
+    image_recycle_pool[key].push_back(node);
     image_recycle_bytes += bytes;
-    ++image_recycle_count;
-    while (image_recycle_bytes > IMAGE_RECYCLE_MAX_BYTES ||
-           image_recycle_count > IMAGE_RECYCLE_MAX_COUNT) {
-        auto oldest_bucket = image_recycle_pool.end();
-        u64 oldest_tick = ~u64{0};
-        for (auto it = image_recycle_pool.begin(); it != image_recycle_pool.end(); ++it) {
-            if (!it->second.empty() && it->second.front().lru_tick < oldest_tick) {
-                oldest_tick = it->second.front().lru_tick;
-                oldest_bucket = it;
-            }
-        }
-        if (oldest_bucket == image_recycle_pool.end()) {
+    TrimRecycledImages(capacity, presents);
+}
+
+void Context::Impl::TrimRecycledImages(u64 capacity, u64 presents) {
+    const bool roomy = capacity >= StorageTrimPlan::FULL_RECYCLE_BUDGET;
+    const size_t max_spares = roomy ? 1024 : 512;
+    const u64 max_age = roomy ? 3600 : StorageTrimPlan::BUDGET_IDLE;
+    while (!recycled_images.empty()) {
+        const auto& oldest = recycled_images.front();
+        if (image_recycle_bytes <= capacity && recycled_images.size() <= max_spares &&
+            (presents < oldest.present || presents - oldest.present < max_age)) {
             break;
         }
-        const u64 evicted_bytes = oldest_bucket->second.front().vram_bytes;
-        if (oldest_bucket->second.size() == 1) {
-            image_recycle_pool.erase(oldest_bucket);
-        } else {
-            oldest_bucket->second.erase(oldest_bucket->second.begin());
+        auto it = image_recycle_pool.find(oldest.key);
+        DEBUG_ASSERT(it != image_recycle_pool.end() && it->second.front() == recycled_images.begin());
+        it->second.pop_front();
+        if (it->second.empty()) {
+            image_recycle_pool.erase(it);
         }
-        image_recycle_bytes -= (std::min)(image_recycle_bytes, evicted_bytes);
-        --image_recycle_count;
+        image_recycle_bytes -= oldest.vram_bytes;
+        recycled_images.pop_front();
     }
 }
 
 void Context::Impl::ClearRecycledImages() {
     image_recycle_pool.clear();
+    recycled_images.clear();
     image_recycle_bytes = 0;
-    image_recycle_count = 0;
 }
 
 bool Context::Impl::EnsureImage(Storage& s) {
@@ -829,7 +831,6 @@ bool Context::Impl::EnsureImage(Storage& s) {
     if (s.image_failed) {
         return false;
     }
-    // The first image of a smart stand-in (Recorder::RefitStandin chooses for later ones).
     if (s.smart_standin && !s.standin_pinned && s.origin == StorageOrigin::None) {
         ChooseSmartStandin(s);
     }
@@ -860,10 +861,7 @@ bool Context::Impl::EnsureImage(Storage& s) {
             .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
         };
         if (s.sparse) {
-            // Tile-backed: a sparse residency image with no memory; the tiles the pool maps get
-            // theirs (SparseBacking::Prepare).
             const char* reason = "the device cannot create a sparse residency image";
-            // Shared tile pages (SparseShareEnabled) need SPARSE_ALIASED images.
             s.image = allocator->CreateUnbackedImage(image_info, SparseShareEnabled());
             ++s.image_gen;
             if (s.image && s.sparse->Attach(*this, s, reason)) {
@@ -878,8 +876,10 @@ bool Context::Impl::EnsureImage(Storage& s) {
                         "backed: {}; it is an ordinary image",
                         s.extent.width, s.extent.height, s.layers, s.levels, s.desc.format, reason);
             s.image = vk::Image{};
+            if (s.cached) {
+                storage_index.at(s.pool_serial).RemoveImage(s);
+            }
             s.sparse.reset();
-            // The whole-storage paths start from scratch.
             s.contents_valid = false;
             s.origin = StorageOrigin::None;
             NoteBindlessStorageChanged(s);
@@ -903,19 +903,24 @@ bool Context::Impl::EnsureImage(Storage& s) {
     NoteBindlessStorageChanged(s);
     s.last_used_present = stats.presents.load(std::memory_order_relaxed);
     stats.storages_created.fetch_add(1, std::memory_order_relaxed);
+    s.device_local = s.image.IsDeviceLocal();
     if (!s.sparse && s.image && s.image.IsUnbacked()) {
         s.vram_bytes = 0;
     }
     if (s.cached) {
-        storage_cache_bytes += s.vram_bytes;
-        TrimStorageCache();
+        AccountImage(s);
+        if (s.HasNewerTwin()) {
+            trim_next_present = 0;
+        } else {
+            TrimStorageCache();
+        }
         stats.storage_cache_bytes.store(storage_cache_bytes, std::memory_order_relaxed);
     }
     return true;
 }
 
 const u8* Context::Impl::GuestBytes(const Pool& pool, u64 offset, u64 size,
-                                    std::vector<u8>& scratch) const {
+                                    Common::ScratchBuffer<u8>& scratch) const {
     if (size == 0 || offset > pool.size || size > pool.size - offset) {
         return nullptr;
     }
@@ -927,14 +932,14 @@ const u8* Context::Impl::GuestBytes(const Pool& pool, u64 offset, u64 size,
         if (const u8* pointer = GuestPointer(pool.address + offset, size)) {
             return pointer;
         }
-        scratch.resize(static_cast<size_t>(size));
-        if (memory && memory->Read(pool.address + offset, scratch.data(), size)) {
+        scratch.resize_destructive(static_cast<size_t>(size));
+        if (memory && ReadUploadBytes(*memory, pool.address + offset, scratch.data(), size)) {
             return scratch.data();
         }
         return nullptr;
     }
-    // A virtual pool: gather the mapped parts from the physical pools, zero elsewhere.
-    scratch.assign(static_cast<size_t>(size), 0);
+    scratch.resize_destructive(static_cast<size_t>(size));
+    std::memset(scratch.data(), 0, scratch.size());
     GatherVirtual(pool, offset, size, scratch.data());
     return scratch.data();
 }
@@ -989,7 +994,7 @@ bool Context::Impl::ResolveVirtualRange(const Pool& virtual_pool, u64 offset, u6
         const u64 run_begin = it->first;
         const Pool::VirtualRun& run = it->second;
         if (cursor < run_begin || cursor >= run_begin + run.size) {
-            return false; // a hole
+            return false;
         }
         const auto found = pools.find(run.physical_serial);
         if (found == pools.end()) {
@@ -1001,7 +1006,7 @@ bool Context::Impl::ResolveVirtualRange(const Pool& virtual_pool, u64 offset, u6
             first = pool;
             first_offset = at;
         } else if (pool != first || at != first_offset + (cursor - offset)) {
-            return false; // scattered over the physical pools: one buffer cannot cover it
+            return false;
         }
         cursor = run_begin + run.size;
     }
@@ -1033,8 +1038,6 @@ std::string Context::Impl::DescribeUnresolved(u64 address, u64 size) const {
 
 namespace {
 
-/// A mapping of the virtual pool over a range, in the form the old and the new state of a remap
-/// are compared in.
 struct RunView {
     u64 start;
     u64 size;
@@ -1043,7 +1046,6 @@ struct RunView {
     bool operator==(const RunView&) const = default;
 };
 
-/// The runs of [begin, end), cut to it, neighbours that continue each other merged.
 std::vector<RunView> SnapshotRuns(
     const std::map<u64, Pool::VirtualRun>& runs, u64 begin, u64 end,
     const std::unordered_map<u64, std::shared_ptr<Pool>>* physical_pools) {
@@ -1066,7 +1068,7 @@ std::vector<RunView> SnapshotRuns(
             if (physical != physical_pools->end() && physical->second->address != 0 &&
                 (physical->second->flags & PoolFlag::Virtual) == 0) {
                 view.physical += physical->second->address;
-                view.serial = 0; // canonical guest backing, independent of the pool object
+                view.serial = 0;
             }
         }
         if (!out.empty() && out.back().start + out.back().size == view.start &&
@@ -1080,7 +1082,7 @@ std::vector<RunView> SnapshotRuns(
     return out;
 }
 
-} // Anonymous namespace
+}
 
 bool Context::Impl::VirtualRangeMapped(const Pool& virtual_pool, u64 offset, u64 size) {
     const auto& runs = virtual_pool.virtual_runs;
@@ -1115,13 +1117,12 @@ void Context::Impl::MapVirtualNow(u64 pool_serial, const std::vector<VC::Virtual
         }
         const u64 begin = mapping.virtual_offset;
         const u64 end = begin + mapping.size;
-        mkw_sparse_users_dirty = true;
+        if (sparse_virtual_pools.contains(pool_serial)) {
+            sparse_users_dirty = true;
+        }
         auto& runs = pool.virtual_runs;
-        // As on the emulated GPU path, mapping the same backing through another pool
-        // object must not replace a lightmap tile with an upload of older guest bytes.
         const auto* physical_pools = mario_kart_world ? &pools : nullptr;
         const std::vector<RunView> before = SnapshotRuns(runs, begin, end, physical_pools);
-        // Cut the existing runs that overlap [begin, end).
         auto it = runs.lower_bound(begin);
         if (it != runs.begin()) {
             auto previous = std::prev(it);
@@ -1152,13 +1153,10 @@ void Context::Impl::MapVirtualNow(u64 pool_serial, const std::vector<VC::Virtual
             runs.emplace(begin, Pool::VirtualRun{mapping.size, mapping.physical_pool_serial,
                                                  mapping.physical_offset});
         }
-        // A remap that leaves the bytes where they were (the game maps what is already mapped)
-        // changes nothing for the storages over it.
         if (!index || SnapshotRuns(runs, begin, end, physical_pools) == before) {
             continue;
         }
-        // Storages placed over the remapped bytes read different bytes now.
-        const u64 scan_from = begin > index->max_size ? begin - index->max_size : 0;
+        const u64 scan_from = index->ScanFrom(begin);
         for (auto s = index->spans.lower_bound(scan_from);
              s != index->spans.end() && s->first < end; ++s) {
             Storage& storage = *s->second;
@@ -1166,7 +1164,6 @@ void Context::Impl::MapVirtualNow(u64 pool_serial, const std::vector<VC::Virtual
                 continue;
             }
             if (storage.sparse) {
-                // Tile by tile: only the tiles of the range are bound, unbound or uploaded again.
                 const u64 from = (std::max)(begin, s->first) - s->first;
                 const u64 to = (std::min)(end, s->first + storage.layout.size) - s->first;
                 storage.sparse->Remap(from, to, [&](u64 offset, u64 size) {
@@ -1178,10 +1175,11 @@ void Context::Impl::MapVirtualNow(u64 pool_serial, const std::vector<VC::Virtual
                 NoteBindlessStorageChanged(storage);
             }
             storage.origin = StorageOrigin::None;
-            storage.gpu_write_gen = 0; // no longer a source for overlapping textures
+            storage.gpu_write_gen = 0;
             storage.linear_writeback_seq = 0;
             storage.force_upload = false;
             storage.cpu_trusted_gen = 0;
+            storage.cpu_probe_epoch = 0;
             storage.cpu_full_gen = 0;
             storage.page_hashes.clear();
         }
@@ -1201,15 +1199,14 @@ void Context::Impl::MapVirtualNow(u64 pool_serial, const std::vector<VC::Virtual
 
 void Context::Impl::VerifySparse(Storage& s) {
     SparseBacking& sparse = *s.sparse;
-    if (s.origin == StorageOrigin::Gpu) {
-        return; // the GPU wrote it: the guest bytes are not what it holds
+    if (s.origin == StorageOrigin::Gpu && !mario_kart_world) {
+        return;
     }
     const auto pool_it = pools.find(s.pool_serial);
     if (pool_it == pools.end()) {
         return;
     }
     const Pool& virtual_pool = *pool_it->second;
-    // At most this many tiles per present in all, and per call: a 64 KiB gather and a hash each.
     constexpr u32 TILES_PER_TICK = 64;
     constexpr u32 TILES_PER_CALL = 16;
     constexpr u32 TRACKED_SCAN_PER_CALL = 64;
@@ -1228,6 +1225,19 @@ void Context::Impl::VerifySparse(Storage& s) {
         if (id == ~0u) {
             break;
         }
+        auto& snapshot = sparse.GuestSnapshot(id);
+        if (!snapshot.has_hash) {
+            if (snapshot.generation != 0) {
+                const auto source = pools.find(snapshot.pool_serial);
+                if (source == pools.end() || !TakePoolCpuWrites(*source->second) ||
+                    snapshot.TrackedWrite(*source->second)) {
+                    sparse.MarkTileDirty(id);
+                } else {
+                    snapshot.generation = source->second->cpu_write_gen;
+                }
+            }
+            continue;
+        }
         const u64 tile_offset = s.pool_offset + sparse.Layout().TileOffset(id);
         Pool* phys = nullptr;
         u64 phys_offset = 0;
@@ -1237,13 +1247,13 @@ void Context::Impl::VerifySparse(Storage& s) {
             phys != nullptr && (phys->flags & PoolFlag::CpuNoAccess) == 0 &&
             TakePoolCpuWrites(*phys)) {
             before_gen = phys->cpu_write_gen;
-            const u32 verified_gen = sparse.TileVerifiedGen(id);
-            const bool same_pool = sparse.TileVerifiedPool(id) == phys->serial;
+            const u32 verified_gen = snapshot.generation;
+            const bool same_pool = snapshot.pool_serial == phys->serial;
             if (same_pool && verified_gen != 0 &&
                 (before_gen == verified_gen ||
                  (phys->raw_write_gen <= verified_gen &&
                   !PoolWrittenSince(*phys, phys_offset, SPARSE_TILE_BYTES, verified_gen)))) {
-                sparse.SetTileVerifiedGen(id, phys->serial, before_gen);
+                snapshot.generation = before_gen;
                 continue;
             }
             const u64 first_page = phys_offset / Pool::MIRROR_PAGE;
@@ -1254,11 +1264,12 @@ void Context::Impl::VerifySparse(Storage& s) {
         ++sparse_verify_count;
         std::fill(bytes.begin(), bytes.end(), u8{0});
         GatherVirtual(virtual_pool, tile_offset, SPARSE_TILE_BYTES, bytes.data());
-        if (Common::CityHash64(reinterpret_cast<const char*>(bytes.data()), bytes.size()) !=
-            sparse.TileHash(id)) {
+        const u64 hash = Common::CityHash64(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        if (hash != snapshot.hash) {
             sparse.MarkTileDirty(id);
         } else if (before_gen != 0 && phys != nullptr) {
-            sparse.SetTileVerifiedGen(id, phys->serial, before_gen);
+            snapshot.pool_serial = phys->serial;
+            snapshot.generation = before_gen;
         }
     }
 }
@@ -1275,7 +1286,6 @@ void Context::Impl::FlushedRuns(Pool& pool, u64 begin, u64 size,
     }
     thread_local std::vector<std::pair<u64, u64>> written;
     written.clear();
-    // The guest CPU's stores to pages the mirror holds are all in the tracker.
     memory->TakeWritten(mirror.track_id, pool.address + begin, end - begin, written);
     size_t next = 0;
     u64 kept = 0;
@@ -1324,30 +1334,62 @@ bool Context::Impl::SparseShareEnabled() {
     return *sparse_share_enabled;
 }
 
-std::span<const u64> Context::Impl::MkwSparseVirtualUsers(u64 physical_serial) {
-    if (mkw_sparse_users_dirty) {
-        mkw_sparse_physical_users.clear();
+void Context::Impl::NotifySparseWrite(u64 address, u64 size) {
+    if (size == 0 || size > ~u64{0} - address) {
+        return;
+    }
+    if (sparse_users_dirty) {
+        sparse_physical_users.clear();
         for (const u64 serial : sparse_virtual_pools) {
             const auto found = pools.find(serial);
             if (found == pools.end()) {
                 continue;
             }
+            auto& user = sparse_physical_users.emplace_back(SparseUser{serial, {}});
             for (const auto& [offset, run] : found->second->virtual_runs) {
-                auto& users = mkw_sparse_physical_users[run.physical_serial];
-                // sparse_virtual_pools is ordered: append each virtual pool only once.
-                if (users.empty() || users.back() != serial) {
-                    users.push_back(serial);
+                const auto source = pools.find(run.physical_serial);
+                if (source == pools.end() || source->second->IsVirtual()) {
+                    continue;
                 }
+                const Pool& physical = *source->second;
+                if (run.physical_offset > physical.size ||
+                    run.size > physical.size - run.physical_offset ||
+                    run.physical_offset > ~u64{0} - physical.address) {
+                    continue;
+                }
+                user.ranges.Add(physical.address + run.physical_offset, run.size, offset);
             }
         }
-        mkw_sparse_users_dirty = false;
+        sparse_users_dirty = false;
     }
-    const auto found = mkw_sparse_physical_users.find(physical_serial);
-    return found != mkw_sparse_physical_users.end() ? std::span<const u64>{found->second}
-                                                   : std::span<const u64>{};
+    for (auto& user : sparse_physical_users) {
+        const PoolIndex* index = nullptr;
+        user.ranges.ForEachOverlap(address, address + size, [&](u64 from, u64 to) {
+            if (!index) {
+                const auto found = storage_index.find(user.serial);
+                if (found == storage_index.end()) {
+                    return;
+                }
+                index = &found->second;
+                stats.sparse_write_pool_checks.fetch_add(1, std::memory_order_relaxed);
+            }
+            auto it = index->images.lower_bound(index->ScanFrom(from));
+            for (; it != index->images.end() && it->first < to; ++it) {
+                Storage& storage = *it->second;
+                const u64 image_end = it->first + storage.layout.size;
+                if (storage.sparse && image_end > from) {
+                    storage.sparse->ContentChanged((std::max)(from, it->first) - it->first,
+                                                   (std::min)(to, image_end) - it->first);
+                }
+            }
+        });
+    }
 }
 
 void Context::Impl::NotifyCpuWriteNow(u64 address, u64 size, bool host_write) {
+    if (!sparse_virtual_pools.empty()) {
+        NotifySparseWrite(address, size);
+    }
     auto pool_it = pools_by_address.upper_bound(address);
     if (pool_it == pools_by_address.begin()) {
         return;
@@ -1358,8 +1400,6 @@ void Context::Impl::NotifyCpuWriteNow(u64 address, u64 size, bool host_write) {
         return;
     }
     const u64 begin = address - pool.address;
-    // What the mirror has to look at: the whole range, or with `flush_tracked` the pages of a
-    // guest flush that the guest wrote or the mirror does not hold.
     thread_local std::vector<std::pair<u64, u64>> runs;
     runs.clear();
     if (flush_tracked && !host_write && pool.vram_mirror) {
@@ -1367,8 +1407,6 @@ void Context::Impl::NotifyCpuWriteNow(u64 address, u64 size, bool host_write) {
     } else {
         runs.emplace_back(begin, begin + size);
     }
-    // Live storage shadows are normally authoritative until their segment ends. Refresh only the
-    // CPU-written overlap before either a whole-shadow copy-back or a mirror word-merge.
     InvalidatePendingInlineBytesOverlapping(address, size);
     for (const auto& [run_begin, run_end] : runs) {
         for (auto& [owner_queue, draw] : draw_contexts) {
@@ -1378,10 +1416,6 @@ void Context::Impl::NotifyCpuWriteNow(u64 address, u64 size, bool host_write) {
     }
     const u64 end = begin + size;
     if (!pool.pending.load(std::memory_order_acquire) && !pool.mirror_pages.empty()) {
-        // A mirror's pages in the range are compared with the guest's again at their next use,
-        // even in a submission that already found them unchanged. Trusted pages stay trusted for a
-        // guest flush with `flush_tracked` (the guest CPU's stores are in the page tracker), not
-        // for a host service's write through a host pointer.
         const bool untrust = host_write || !flush_tracked;
         const u64 last = (std::min)(end, pool.size);
         for (u64 page = begin / Pool::MIRROR_PAGE; page * Pool::MIRROR_PAGE < last; ++page) {
@@ -1392,12 +1426,7 @@ void Context::Impl::NotifyCpuWriteNow(u64 address, u64 size, bool host_write) {
             }
         }
     }
-    // A pool mirror copies the range in again at its next use (the guest CPU's writes are seen by
-    // the page tracker too; a host service's writes through a host pointer only through this).
     if (pool.vram_mirror && pool.vram_mirror->monitor) {
-        // EDEN_NX2_NVN_WB_MONITOR: how much of what the game declares written the page tracker
-        // saw written (the rest is only a flush the guest made without a JIT store, or a host
-        // service's write).
         MirrorMonitor& monitor = *pool.vram_mirror->monitor;
         VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
         const u64 last = (std::min)(end, pool.size);
@@ -1421,75 +1450,25 @@ void Context::Impl::NotifyCpuWriteNow(u64 address, u64 size, bool host_write) {
     for (const auto& [run_begin, run_end] : runs) {
         MirrorInvalidate(pool, run_begin, run_end - run_begin);
     }
-    if (!sparse_virtual_pools.empty() && !pool.IsVirtual()) {
-        // The sparse textures that map these bytes through a virtual pool read them again.
-        const auto notify_virtual = [&](u64 serial) {
-            stats.sparse_write_pool_checks.fetch_add(1, std::memory_order_relaxed);
-            const auto virtual_it = pools.find(serial);
-            const auto index_it = storage_index.find(serial);
-            if (virtual_it == pools.end() || index_it == storage_index.end()) {
-                return;
-            }
-            for (const auto& [run_begin, run] : virtual_it->second->virtual_runs) {
-                if (run.physical_serial != pool.serial || run.physical_offset >= end ||
-                    run.physical_offset + run.size <= begin) {
-                    continue;
-                }
-                const u64 from = (std::max)(run.physical_offset, begin) - run.physical_offset;
-                const u64 to = (std::min)(run.physical_offset + run.size, end) - run.physical_offset;
-                const u64 virtual_from = run_begin + from;
-                const u64 virtual_to = run_begin + to;
-                const PoolIndex& virtual_index = index_it->second;
-                const u64 scan_from = virtual_from > virtual_index.max_size
-                                          ? virtual_from - virtual_index.max_size
-                                          : 0;
-                for (auto it = virtual_index.spans.lower_bound(scan_from);
-                     it != virtual_index.spans.end() && it->first < virtual_to; ++it) {
-                    Storage& storage = *it->second;
-                    if (!storage.sparse || it->first + storage.layout.size <= virtual_from) {
-                        continue;
-                    }
-                    storage.sparse->ContentChanged(
-                        (std::max)(virtual_from, it->first) - it->first,
-                        (std::min)(virtual_to, it->first + storage.layout.size) - it->first);
-                }
-            }
-        };
-        if (mario_kart_world) {
-            for (const u64 serial : MkwSparseVirtualUsers(pool.serial)) {
-                notify_virtual(serial);
-            }
-        } else {
-            for (const u64 serial : sparse_virtual_pools) {
-                notify_virtual(serial);
-            }
-        }
-    }
     const auto index_it = storage_index.find(pool.serial);
     if (index_it == storage_index.end()) {
         return;
     }
     const PoolIndex& index = index_it->second;
-    const u64 scan_from = begin > index.max_size ? begin - index.max_size : 0;
-    for (auto it = index.spans.lower_bound(scan_from); it != index.spans.end() && it->first < end;
+    const u64 scan_from = index.ScanFrom(begin);
+    for (auto it = index.images.lower_bound(scan_from); it != index.images.end() && it->first < end;
          ++it) {
         Storage& storage = *it->second;
         if (it->first + storage.layout.size <= begin) {
             continue;
         }
         if (storage.origin == StorageOrigin::Cpu) {
-            // The bytes may have changed: look at them at the next use, whatever the back-off says.
-            // A guest flush with `flush_tracked` has its stores in the page tracker, so the check
-            // may still go by it (as a mirror's trusted pages do); anything else hashes in full.
             if (flush_tracked && !host_write && tex_hash_tracked && tex_flush_trusted) {
                 storage.next_check_tick = 0;
             } else {
                 storage.force_check = true;
             }
         } else if (storage.origin == StorageOrigin::Gpu) {
-            // A guest flush after a linear GPU write-back may have overwritten the written-back
-            // bytes before DetectGuestChange ever sampled them; force an upload if the write-back
-            // had already completed, otherwise drop the backoff so the next use checks at once.
             if (storage.linear_writeback_seq != 0 &&
                 storage.linear_writeback_seq <= completed_seq.load(std::memory_order_acquire)) {
                 storage.linear_writeback_seq = 0;
@@ -1503,8 +1482,6 @@ void Context::Impl::NotifyCpuWriteNow(u64 address, u64 size, bool host_write) {
 }
 
 void Context::Impl::NotifyHostWriteNow(u64 address, u64 size) {
-    // What a CPU write gets: mirror pages compared again, sparse tiles and CPU-sourced storages
-    // looked at again.
     NotifyCpuWriteNow(address, size, true);
     auto pool_it = pools_by_address.upper_bound(address);
     if (pool_it == pools_by_address.begin()) {
@@ -1515,24 +1492,16 @@ void Context::Impl::NotifyHostWriteNow(u64 address, u64 size) {
     if (address < pool.address || address - pool.address >= pool.size || pool.IsVirtual()) {
         return;
     }
-    // Buffer fills need 4-byte aligned ranges; the extra bytes are the guest's own.
     const u64 begin = (address - pool.address) & ~u64{3};
     const u64 end = (std::min)((address - pool.address + size + 3) & ~u64{3}, pool.size);
-    // The bytes the host wrote, for the texture containment below.
     const u64 exact_begin = address - pool.address;
     const u64 exact_end = (std::min)(exact_begin + size, pool.size);
-    // A GPU-only pool's buffer is the GPU's copy of the memory (an imported one is the memory
-    // itself, a mirror compares its pages at their next use): it takes the new bytes now. A pool
-    // still waiting for its first upload reads them then.
     if (pool.backing == Pool::Backing::DeviceLocal && !pool.upload_pending &&
         !pool.pending.load(std::memory_order_acquire)) {
         const PoolUpload range{&pool, begin, end - begin};
         UploadPoolRanges({&range, 1}, true);
         stats.host_write_uploads.fetch_add(1, std::memory_order_relaxed);
     }
-    // A texture inside the range holds the written bytes now, whatever the GPU wrote to it before
-    // (a decoder frame over the plane the game cleared); one only partly inside keeps its image
-    // (the rest of its bytes may be GPU contents the guest memory does not hold).
     const auto index_it = storage_index.find(pool.serial);
     if (index_it == storage_index.end()) {
         return;
@@ -1556,7 +1525,7 @@ void Context::Impl::NotifyTextureWrittenNow(u64 texture_serial) {
     }
     Storage& storage = *it->second->storage;
     if (storage.sparse) {
-        storage.sparse->MarkAllDirty(); // the game wrote texels: the tiles are uploaded again
+        storage.sparse->MarkAllDirty();
         return;
     }
     storage.force_upload = true;
@@ -1763,39 +1732,132 @@ void Context::Impl::HintColdUploadedGuestRanges(u64 presents) {
     }
 }
 
+void Context::Impl::PoolIndex::Insert(Storage& storage) {
+    const u64 begin = storage.pool_offset;
+    const u64 size = storage.layout.size;
+    spans.emplace(begin, &storage);
+    max_size = (std::max)(max_size, size);
+
+    constexpr u64 LIMIT = MAX_PAGES * PAGE_SIZE;
+    if (begin >= LIMIT || size == 0) {
+        return;
+    }
+    const u64 first = begin / PAGE_SIZE + 1;
+    const u64 last = (begin + (std::min)(size, LIMIT - begin) - 1) / PAGE_SIZE;
+    if (first > last) {
+        return;
+    }
+    if (last >= lookback.size()) {
+        lookback.resize(last + 1);
+    }
+    for (u64 page = first; page <= last; ++page) {
+        lookback[page] = (std::max)(lookback[page], page * PAGE_SIZE - begin);
+    }
+}
+
+void Context::Impl::PoolIndex::AddImage(Storage& storage) {
+    images.emplace(storage.pool_offset, &storage);
+}
+
+void Context::Impl::PoolIndex::RemoveImage(Storage& storage) {
+    const auto [first, last] = images.equal_range(storage.pool_offset);
+    const auto it = std::find_if(first, last, [&](const auto& span) {
+        return span.second == &storage;
+    });
+    if (it != last) {
+        images.erase(it);
+    }
+}
+
+void Context::Impl::CacheStorage(const StorageKey& key, const std::shared_ptr<Storage>& storage) {
+    const auto [entry, inserted] = storage_cache.emplace(key, storage);
+    ASSERT(inserted);
+    storage->cached = true;
+    storage->cache_slot = storage_entries.size();
+    storage_entries.push_back(entry);
+    if (storage->sparse) {
+        storage_index[storage->pool_serial].AddImage(*storage);
+    } else if (storage->image) {
+        AccountImage(*storage);
+    }
+}
+void Context::Impl::SwapStorageSlots(size_t a, size_t b) {
+    if (a != b) {
+        std::swap(storage_entries[a], storage_entries[b]);
+        storage_entries[a]->second->cache_slot = a;
+        storage_entries[b]->second->cache_slot = b;
+    }
+}
+void Context::Impl::AccountImage(Storage& storage) {
+    DEBUG_ASSERT(storage.cached && storage.image && !storage.sparse);
+    if (storage.cache_slot >= resident_count) {
+        storage_index[storage.pool_serial].AddImage(storage);
+        SwapStorageSlots(storage.cache_slot, resident_count++);
+    }
+    storage_cache_bytes += storage.vram_bytes;
+}
+void Context::Impl::UnaccountImage(Storage& storage) {
+    if (!storage.cached || storage.cache_slot >= resident_count) {
+        return;
+    }
+    if (!storage.HasNewerTwin()) {
+        DropResident(storage);
+    }
+    storage_cache_bytes -= (std::min)(storage_cache_bytes, storage.vram_bytes);
+}
+void Context::Impl::DropResident(Storage& storage) {
+    if (const auto index = storage_index.find(storage.pool_serial); index != storage_index.end()) {
+        index->second.RemoveImage(storage);
+    }
+    SwapStorageSlots(storage.cache_slot, --resident_count);
+}
+
+void Context::Impl::UncacheStorage(Storage& storage) {
+    if (storage.image) {
+        UnaccountImage(storage);
+    }
+    if (storage.cache_slot < resident_count) {
+        DropResident(storage);
+    }
+    SwapStorageSlots(storage.cache_slot, storage_entries.size() - 1);
+    storage_entries.pop_back();
+    storage.cached = false;
+}
 void Context::Impl::EvictPoolStorages(u64 pool_serial) {
     const auto index_it = storage_index.find(pool_serial);
     if (index_it == storage_index.end()) {
         return;
     }
-    std::vector<Storage*> doomed;
-    for (const auto& [begin, storage] : index_it->second.spans) {
-        doomed.push_back(storage);
-    }
     storage_index.erase(index_it);
     if (sparse_virtual_pools.erase(pool_serial) != 0) {
-        mkw_sparse_users_dirty = true;
+        sparse_users_dirty = true;
     }
     ++storage_index_epoch;
-    for (auto it = storage_cache.begin(); it != storage_cache.end();) {
-        if (it->first.pool_serial == pool_serial) {
-            Storage& storage = *it->second;
-            if (storage.image && !storage.sparse) {
-                storage_cache_bytes -= (std::min)(storage_cache_bytes, storage.vram_bytes);
-            }
-            storage.cached = false;
-            stats.storages_evicted.fetch_add(1, std::memory_order_relaxed);
-            it = storage_cache.erase(it);
-        } else {
-            ++it;
+    StorageKey first{};
+    first.pool_serial = pool_serial;
+    const u64 done = completed_seq.load(std::memory_order_acquire);
+    const u64 presents = stats.presents.load(std::memory_order_relaxed);
+    const bool retain = !trim_legacy && !trim_device_excess &&
+                        presents >= trim_slack_credit_resume_present && storage_cache_budget != 0;
+    auto it = storage_cache.lower_bound(first);
+    while (it != storage_cache.end() && it->first.pool_serial == pool_serial) {
+        Storage& storage = *it->second;
+        UncacheStorage(storage);
+        stats.storages_evicted.fetch_add(1, std::memory_order_relaxed);
+        if (retain && storage.image && storage.device_local && !storage.sparse &&
+            storage.vram_bytes <= (u64{4} << 20) && !storage.InUseAfter(done) &&
+            storage.views.expired() && it->second.use_count() == 1) {
+            RecycleImage(storage, (std::min)(storage_cache_budget / 16,
+                                             StorageTrimPlan::FULL_RECYCLE_BUDGET));
         }
+        it = storage_cache.erase(it);
     }
     stats.storage_cache_bytes.store(storage_cache_bytes, std::memory_order_relaxed);
 }
 
 bool Context::Impl::StorageSuperseded(const Storage& s) const {
-    // Only what the GPU wrote and what can take part in an overlap transfer is judged.
-    if (s.origin != StorageOrigin::Gpu || s.gpu_write_gen == 0 || !s.image || s.sparse ||
+    if (s.origin != StorageOrigin::Gpu || s.gpu_write_gen == 0 ||
+        (!s.image && !s.HasNewerTwin()) || s.sparse ||
         s.samples != VK_SAMPLE_COUNT_1_BIT || s.layout.size == 0) {
         return false;
     }
@@ -1806,21 +1868,28 @@ bool Context::Impl::StorageSuperseded(const Storage& s) const {
     const PoolIndex& index = index_it->second;
     const u64 begin = s.pool_offset;
     const u64 end = begin + s.layout.size;
-    const u64 scan_from = begin > index.max_size ? begin - index.max_size : 0;
+    const u64 scan_from = index.ScanFrom(begin);
     thread_local std::vector<std::pair<u64, u64>> covers;
     covers.clear();
-    for (auto it = index.spans.lower_bound(scan_from); it != index.spans.end() && it->first < end;
+    for (auto it = index.images.lower_bound(scan_from); it != index.images.end() && it->first < end;
          ++it) {
         const Storage& other = *it->second;
         const u64 other_end = it->first + other.layout.size;
-        if (&other == &s || other_end <= begin || !other.image || other.sparse ||
+        if (&other == &s || other_end <= begin || (!other.image && !other.HasNewerTwin()) ||
+            other.sparse ||
             other.samples != VK_SAMPLE_COUNT_1_BIT || other.origin != StorageOrigin::Gpu ||
             other.gpu_write_gen <= s.gpu_write_gen) {
             continue;
         }
-        // A pair whose contents no transfer could carry (ResolveOverlaps logged it) did not take
-        // this storage's texels over.
-        if (alias_logged.contains({reinterpret_cast<u64>(&s), reinterpret_cast<u64>(&other)})) {
+        if (alias_logged.contains({reinterpret_cast<u64>(&s), reinterpret_cast<u64>(&other)}) ||
+            alias_logged.contains({reinterpret_cast<u64>(&other), reinterpret_cast<u64>(&s)})) {
+            continue;
+        }
+        if (s.scaled) {
+            if (it->first <= begin && other_end >= end && other.contents_valid &&
+                !other.force_upload && CanRestoreFrom(other, s)) {
+                return true;
+            }
             continue;
         }
         covers.emplace_back((std::max)(begin, it->first), (std::min)(end, other_end));
@@ -1829,101 +1898,127 @@ bool Context::Impl::StorageSuperseded(const Storage& s) const {
 }
 
 void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
-    // A pass walks the whole cache: it runs when the cache has grown since the last one or after
-    // a few presents, not at every storage created.
     constexpr u64 PASS_INTERVAL_PRESENTS = 120;
+    constexpr u64 DEMOTE_INTERVAL_PRESENTS = 8;
     constexpr u64 HARD_PRESSURE_INTERVAL_PRESENTS = 2;
-    // Superseded-storage tests per pass (each scans the storages over the tested one's bytes).
-    constexpr size_t MAX_SUPERSEDED_TESTS = 1024;
+    constexpr u64 SOFT_PRESSURE_INTERVAL_PRESENTS = 4;
+    constexpr u64 ALLOCATION_PRESSURE_CREDIT_COOLDOWN = 120;
     const u64 presents = stats.presents.load(std::memory_order_relaxed);
     const bool over_budget = storage_cache_bytes > storage_cache_budget;
+    std::optional<Device::DeviceMemoryPressure> memory;
     if (trim_legacy) {
         if (at_present || !over_budget ||
             (storage_cache_bytes < trim_floor_bytes && presents < trim_next_present)) {
             return;
         }
     } else if (at_present) {
+        if (draw_resources) {
+            draw_resources->TrimScratchImages(presents, trim_device_excess != 0
+                                                           ? StorageTrimPlan::PRESSURE_IDLE
+                                                           : StorageTrimPlan::BUDGET_IDLE);
+        }
         HintColdUploadedGuestRanges(presents);
-        // The periodic pass: textures died, storages aged, the device budget moved. Strict
-        // device-local allocations over the budget (EDEN_NX2_TRY_VMA_DEVICE_STRICT) bring it
-        // forward: the driver pages until the cache sheds what it can rebuild.
         const u64 strict_over_budget = spills.over_budget_count.load(std::memory_order_relaxed);
+        const u32 allocator_pressure = allocator->MemoryPressureEvents();
+        const bool allocation_pressure = allocator_pressure != trim_seen_allocator_pressure;
+        const bool allocator_pressure_due = allocation_pressure &&
+                                            presents >= trim_allocator_next_present;
+        if (allocation_pressure) {
+            trim_slack_credit_resume_present = presents + ALLOCATION_PRESSURE_CREDIT_COOLDOWN;
+        }
+        if (allocator_pressure_due) {
+            trim_seen_allocator_pressure = allocator_pressure;
+            trim_allocator_next_present = presents + SOFT_PRESSURE_INTERVAL_PRESENTS;
+        }
         bool hard_pressure_due = false;
         if (presents >= trim_hard_next_present) {
-            const u64 budget = device.GetDeviceMemoryBudget();
-            if (budget != 0 &&
-                device.GetDeviceMemoryUsage() + device.GetDeviceMemorySlack() > budget) {
+            memory = device.GetDeviceMemoryPressure(vma);
+            if (memory->budget != 0 && memory->occupied > memory->budget) {
                 hard_pressure_due = true;
             } else {
                 trim_hard_next_present = presents + HARD_PRESSURE_INTERVAL_PRESENTS;
             }
         }
+        const bool demotion_due = over_budget && presents >= trim_demote_present;
         if (presents < trim_next_present && strict_over_budget == trim_seen_over_budget &&
-            !hard_pressure_due) {
+            !allocator_pressure_due && !hard_pressure_due && !demotion_due) {
             return;
         }
+        trim_demote_present = ~u64{0};
         trim_seen_over_budget = strict_over_budget;
     } else if ((!over_budget && trim_device_excess == 0) ||
                (storage_cache_bytes < trim_floor_bytes && presents < trim_next_present)) {
         return;
     }
-    // The device near its memory budget (85% soft threshold, 100% hard threshold via
-    // VK_EXT_memory_budget; the allocator's empty block space counts and the driver counts it too)
-    // sheds rebuildable storages before spills begin.
-    u64 device_budget = 0;
-    u64 device_used = 0;
     trim_device_excess = 0;
-    bool hard_pressure = false;
-    const auto refresh_pressure = [&](bool count_pass) {
-        if (trim_legacy || device_budget == 0) {
-            return;
-        }
-        device_used = device.GetDeviceMemoryUsage() + device.GetDeviceMemorySlack();
-        const u64 pressure_threshold = device_budget - (device_budget * 15) / 100;
-        hard_pressure = device_used > device_budget;
-        if (device_used > pressure_threshold) {
-            trim_device_excess = device_used - pressure_threshold;
-            if (count_pass && !(!at_present && !over_budget && !hard_pressure)) {
-                stats.storage_trim_pressure_passes.fetch_add(1, std::memory_order_relaxed);
-            }
-        } else {
-            trim_device_excess = 0;
-        }
+    const auto pressure = [&](const Device::DeviceMemoryPressure& snapshot) {
+        const u64 slack = presents >= trim_slack_credit_resume_present
+                              ? snapshot.replay_allocator_slack
+                              : 0;
+        return MeasureStoragePressure(snapshot.budget, snapshot.occupied, slack);
     };
+    StoragePressure current_pressure{};
     if (!trim_legacy) {
-        device_budget = device.GetDeviceMemoryBudget();
-        refresh_pressure(true);
+        if (!memory) {
+            memory = device.GetDeviceMemoryPressure(vma);
+        }
+        current_pressure = pressure(*memory);
     }
-    if (!at_present && !over_budget && !hard_pressure) {
+    trim_device_excess = current_pressure.excess;
+    if (!at_present && !over_budget && !current_pressure.hard) {
         return;
     }
-    if (trim_device_excess != 0) {
+    if (current_pressure.excess != 0) {
+        stats.storage_trim_pressure_passes.fetch_add(1, std::memory_order_relaxed);
         RetireCompleted();
-        if (image_recycle_count != 0) {
-            ClearRecycledImages();
+        memory = device.GetDeviceMemoryPressure(vma);
+        current_pressure = pressure(*memory);
+        trim_device_excess = current_pressure.excess;
+    }
+    auto plan = PlanStorageTrim(storage_cache_bytes, storage_cache_budget,
+                                memory ? memory->budget : 0, current_pressure);
+    if (!at_present && trim_budget_pending && !plan.pressure && presents < trim_next_present) {
+        trim_floor_bytes = storage_cache_bytes + (std::max)(storage_cache_budget / 32, u64{1});
+        return;
+    }
+    if (trim_budget_pending && !plan.pressure) {
+        plan.target = (std::min)(plan.target, plan.budget_target);
+    }
+    if (presents < trim_slack_credit_resume_present) {
+        plan.recycle_budget = 0;
+    }
+    TrimRecycledImages(plan.recycle_budget, presents);
+    const bool incomplete = TrimResidentImages(plan, at_present, retire_seq);
+    if (!trim_legacy && !at_present && storage_cache_bytes > storage_cache_budget) {
+        trim_demote_present = (std::min)(trim_demote_present, presents + DEMOTE_INTERVAL_PRESENTS);
+    }
+    trim_floor_bytes = storage_cache_bytes + (std::max)(storage_cache_budget / 32, u64{1});
+    trim_budget_pending = incomplete && !plan.pressure;
+    const u64 interval = trim_budget_pending ? 1
+                         : incomplete        ? SOFT_PRESSURE_INTERVAL_PRESENTS
+                                             : PASS_INTERVAL_PRESENTS;
+    trim_next_present = presents + interval;
+    if (plan.hard) {
+        trim_hard_next_present = presents + HARD_PRESSURE_INTERVAL_PRESENTS;
+        if (Debug::Get().storage_census && presents >= census_next_present) {
+            LogStorageCensus();
+            census_next_present = presents + 20;
         }
-        refresh_pressure(false);
     }
-    const bool emergency_pressure =
-        hard_pressure && device_budget != 0 && device_used > device_budget + device_budget / 4;
-    constexpr size_t MAX_SOFT_PRESSURE_OPS_PER_PASS = 48;
-    constexpr u64 SOFT_PRESSURE_INTERVAL_PRESENTS = 4;
-    const bool soft_pressure_capped = trim_device_excess != 0 && !hard_pressure;
-    size_t pressure_ops = 0;
-    const u64 budget_target = storage_cache_budget / 10 * 9;
-    u64 target = over_budget ? budget_target : storage_cache_bytes;
-    if (hard_pressure) {
-        const u64 hard_target_device = device_budget - device_budget / 16;
-        const u64 hard_excess = device_used > hard_target_device ? device_used - hard_target_device : 0;
-        const u64 shed = hard_excess + device_budget / 16;
-        const u64 min_target = emergency_pressure ? device_budget / 4 : device_budget / 2;
-        target = (std::min)(
-            target, (std::max)(min_target, storage_cache_bytes - (std::min)(storage_cache_bytes, shed)));
-    } else if (trim_device_excess != 0) {
-        // The excess and a margin, so that the next pass does not find the device over at once.
-        const u64 shed = trim_device_excess + device_budget / 32;
-        target = (std::min)(target, storage_cache_bytes - (std::min)(storage_cache_bytes, shed));
-    }
+    stats.storage_cache_bytes.store(storage_cache_bytes, std::memory_order_relaxed);
+}
+
+bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_present, u64 retire_seq) {
+    constexpr size_t MAX_SUPERSEDED_TESTS = 1024;
+    constexpr u64 DEMOTE_INTERVAL_PRESENTS = 8;
+    const u64 presents = stats.presents.load(std::memory_order_relaxed);
+    const u64 target = plan.target;
+    const u64 budget_target = plan.budget_target;
+    constexpr size_t BUDGET_OPS = 128;
+    const size_t max_ops = plan.pressure ? (plan.hard ? 192 : 48)
+                           : trim_legacy ? std::numeric_limits<size_t>::max()
+                                         : BUDGET_OPS;
+    size_t operations = 0;
     const bool trim_for_budget = storage_cache_bytes > target;
     const bool trim_for_age = !trim_legacy && trim_age_presents != 0;
     const auto aged = [&](const Storage& storage) {
@@ -1932,40 +2027,118 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     };
     constexpr VkImageUsageFlags TARGET_USAGE =
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    constexpr u64 PRESSURE_KEEP_PRESENTS = 4;
+    constexpr u64 DEMOTE_KEEP_GPU_PRESENTS = 60;
+    const bool can_demote = at_present && (trim_for_budget || plan.pressure);
+    const u64 done_seq = completed_seq.load(std::memory_order_acquire);
     struct Candidate {
         u64 last_used;
-        StorageKey key;
+        decltype(storage_cache)::iterator entry;
+        u64 keep_below{};
     };
     std::vector<Candidate> gpu_written;
     std::vector<Candidate> from_guest;
-    for (const auto& [key, storage] : storage_cache) {
-        // Only the cache holds it: no texture and no submission in flight uses it.
-        if (storage.use_count() != 1 || !storage->image || storage->sparse) {
+    std::vector<Candidate> demotable;
+    std::vector<Candidate> live_gpu_demotable;
+    std::vector<Candidate> rebuilt_targets;
+    std::vector<Candidate> cold_scaled;
+    const auto idle_target = [&](const Storage& s) {
+        return !s.InUseAfter(done_seq) && s.bindless_active_count == 0 &&
+               presents >= s.last_used_present &&
+               presents - s.last_used_present >= DEMOTE_KEEP_GPU_PRESENTS;
+    };
+    if (plan.pressure || !trim_for_budget) {
+        trim_candidates.clear();
+    }
+    const bool resume = !trim_candidates.empty();
+    const size_t scan_count = resume ? (std::min)(trim_candidates.size(), max_ops) : resident_count;
+    for (size_t i = 0; i < scan_count; ++i) {
+        size_t slot = i;
+        if (resume) {
+            const auto candidate = std::move(trim_candidates.back());
+            trim_candidates.pop_back();
+            const auto image = candidate.storage.lock();
+            if (!image || !image->cached || image->cache_slot >= resident_count ||
+                image->last_used_seq != candidate.last_used || image->origin == StorageOrigin::Gpu) {
+                continue;
+            }
+            slot = image->cache_slot;
+        }
+        const auto it = storage_entries[slot];
+        const auto& storage = it->second;
+        const bool live = storage.use_count() > 1;
+        if ((live && !can_demote) || storage->sparse || storage->InUseAfter(done_seq) ||
+            storage->bindless_active_count != 0 ||
+            (!live && storage->scaled && (storage->scaled.use_count() > 1 ||
+                                           storage->scaled->InUseAfter(done_seq)))) {
             continue;
         }
         const bool gpu = storage->origin == StorageOrigin::Gpu;
+        if (at_present && plan.pressure && gpu && storage->scaled && storage->scaled->image &&
+            storage->contents_valid && !storage->force_upload && storage->linear_writeback_seq == 0 &&
+            idle_target(*storage) && idle_target(*storage->scaled)) {
+            cold_scaled.push_back({storage->last_used_seq, it});
+            continue;
+        }
+        if (!storage->image) {
+            continue;
+        }
+        if (live) {
+            if (storage->touched_seq == ~u64{0} || presents < storage->last_used_present) {
+                continue;
+            }
+            const u64 idle = presents - storage->last_used_present;
+            if (storage->scaled) {
+                continue;
+            }
+            if (storage->origin == StorageOrigin::Cpu) {
+                const u64 keep_below =
+                    plan.GuestImageTarget(idle, storage->device_local, storage->host.bc_standin);
+                if (storage_cache_bytes > keep_below) {
+                    demotable.push_back({storage->last_used_seq, it, keep_below});
+                }
+            } else if (gpu && idle >= DEMOTE_KEEP_GPU_PRESENTS) {
+                auto& candidates = plan.DeferRebuiltTarget(presents, storage->last_demoted_present,
+                                                            idle)
+                                       ? rebuilt_targets
+                                       : live_gpu_demotable;
+                candidates.push_back({storage->last_used_seq, it});
+            }
+            continue;
+        }
         if (!trim_for_budget &&
             (!trim_for_age || !aged(*storage) || (!gpu && (storage->usage & TARGET_USAGE) == 0))) {
             continue;
         }
-        if (gpu) {
-            gpu_written.push_back({storage->last_used_seq, key});
-        } else {
-            from_guest.push_back({storage->last_used_seq, key});
-        }
+        (gpu ? gpu_written : from_guest).push_back({storage->last_used_seq, it});
     }
-    const auto by_age = [](const Candidate& a, const Candidate& b) { return a.last_used < b.last_used; };
-    enum class Reason { Budget, Superseded, Aged };
-    const auto evict = [&](const StorageKey& key, Reason reason) {
-        const auto it = storage_cache.find(key);
-        if (it == storage_cache.end()) {
+    const auto by_age = [](const Candidate& a, const Candidate& b) {
+        return a.keep_below != b.keep_below ? a.keep_below < b.keep_below
+                                            : a.last_used < b.last_used;
+    };
+    const auto defer = [&](std::span<const Candidate> pending) {
+        if (plan.pressure || resume || storage_cache_bytes <= target) {
             return;
         }
+        u64 remaining = storage_cache_bytes - target;
+        for (const Candidate& candidate : pending) {
+            const auto& storage = candidate.entry->second;
+            trim_candidates.push_back({storage, candidate.last_used});
+            if (storage->vram_bytes >= remaining) {
+                break;
+            }
+            remaining -= storage->vram_bytes;
+        }
+        std::reverse(trim_candidates.begin(), trim_candidates.end());
+    };
+    enum class Reason { Budget, Superseded, Aged };
+    const auto evict = [&](Candidate& candidate, Reason reason) {
+        const auto it = std::exchange(candidate.entry, storage_cache.end());
         Storage& storage = *it->second;
         if (reason != Reason::Aged && storage_cache_bytes <= budget_target) {
             stats.storages_pressure_evicted.fetch_add(1, std::memory_order_relaxed);
         }
-        storage_cache_bytes -= (std::min)(storage_cache_bytes, storage.vram_bytes);
+        UncacheStorage(storage);
         if (const auto index = storage_index.find(storage.pool_serial); index != storage_index.end()) {
             auto range = index->second.spans.equal_range(storage.pool_offset);
             for (auto s = range.first; s != range.second; ++s) {
@@ -1975,24 +2148,21 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
                 }
             }
         }
-        storage.cached = false;
         stats.storages_evicted.fetch_add(1, std::memory_order_relaxed);
         if (reason == Reason::Superseded) {
             stats.storages_superseded_evicted.fetch_add(1, std::memory_order_relaxed);
         } else if (reason == Reason::Aged) {
             stats.storages_aged_evicted.fetch_add(1, std::memory_order_relaxed);
         }
-        if (trim_device_excess == 0 && !storage.sparse && storage.image &&
+        if (!plan.pressure && !storage.sparse && storage.image &&
             it->second.use_count() == 1 &&
-            storage.last_used_seq <= completed_seq.load(std::memory_order_acquire)) {
-            RecycleImage(storage);
+            !storage.InUseAfter(completed_seq.load(std::memory_order_acquire))) {
+            RecycleImage(storage, plan.recycle_budget);
         }
         storage_cache.erase(it);
-        ++pressure_ops;
+        ++operations;
     };
     size_t tests = 0;
-    // Whether a later GPU write replaced every byte of a GPU-written storage (null: the pass is
-    // out of tests, or nothing was written in its pool since it was found to be live).
     const auto superseded = [&](Storage& storage) -> std::optional<bool> {
         const auto index = storage_index.find(storage.pool_serial);
         const u64 gen = index != storage_index.end() ? index->second.write_gen : 0;
@@ -2006,78 +2176,40 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
         storage.trim_checked_gen = gen;
         return false;
     };
-    // Unless under hard device-memory pressure (used > device_budget), storages used in the last
-    // few presents stay: transient/aliased targets a game re-uses every frame would otherwise be
-    // evicted, recreated, and alias-transferred every frame.
-    constexpr u64 PRESSURE_KEEP_PRESENTS = 4;
     const auto kept_recently_used = [&](const Storage& storage) {
-        return !hard_pressure && storage_cache_bytes <= budget_target &&
+        return storage_cache_bytes <= budget_target &&
                presents >= storage.last_used_present &&
                presents - storage.last_used_present < PRESSURE_KEEP_PRESENTS;
     };
-    // First the render targets the GPU wrote again since (the game re-uses the bytes for other
-    // shapes; each shape keeps an image of its own): their texels live in the newer storages, so
-    // they cost nothing but the image. Storages the GPU wrote that nothing replaced hold data no
-    // guest bytes can rebuild: they are kept.
     std::sort(gpu_written.begin(), gpu_written.end(), by_age);
-    for (const Candidate& candidate : gpu_written) {
+    for (Candidate& candidate : gpu_written) {
         if (storage_cache_bytes <= target || tests >= MAX_SUPERSEDED_TESTS ||
-            (soft_pressure_capped && pressure_ops >= MAX_SOFT_PRESSURE_OPS_PER_PASS)) {
+            operations >= max_ops) {
             break;
         }
-        const auto it = storage_cache.find(candidate.key);
-        if (it != storage_cache.end() && !kept_recently_used(*it->second) &&
-            superseded(*it->second).value_or(false)) {
-            evict(candidate.key, Reason::Superseded);
+        const auto it = candidate.entry;
+        if (!kept_recently_used(*it->second) && superseded(*it->second).value_or(false)) {
+            evict(candidate, Reason::Superseded);
         }
     }
-    // Then the storages that hold guest bytes (the next use uploads them again).
     std::sort(from_guest.begin(), from_guest.end(), by_age);
-    for (const Candidate& candidate : from_guest) {
-        if (storage_cache_bytes <= target ||
-            (soft_pressure_capped && pressure_ops >= MAX_SOFT_PRESSURE_OPS_PER_PASS)) {
+    for (size_t i = 0; i < from_guest.size() && storage_cache_bytes > target; ++i) {
+        if (operations >= max_ops) {
+            defer(std::span{from_guest}.subspan(i));
             break;
         }
-        const auto it = storage_cache.find(candidate.key);
-        if (it != storage_cache.end() && !kept_recently_used(*it->second)) {
-            evict(candidate.key, Reason::Budget);
+        auto& candidate = from_guest[i];
+        const auto it = candidate.entry;
+        if (!kept_recently_used(*it->second)) {
+            evict(candidate, Reason::Budget);
         }
     }
-    // If live CPU-sourced (guest memory) textures keep the cache over target (e.g., MKW keeping
-    // thousands of Texture objects registered), demote the oldest idle images at present boundaries
-    // while keeping the Storage entry intact so EnsureImage can rebuild them on future use.
-    if ((at_present || emergency_pressure) && storage_cache_bytes > target &&
-        !(soft_pressure_capped && pressure_ops >= MAX_SOFT_PRESSURE_OPS_PER_PASS)) {
-        const u64 done_seq = completed_seq.load(std::memory_order_acquire);
-        constexpr u64 DEMOTE_KEEP_PRESENTS_PRESSURE = 60;
-        constexpr u64 DEMOTE_KEEP_PRESENTS_BUDGET = 180;
-        constexpr size_t MAX_MIDFRAME_DEMOTE_OPS = 32;
-        const bool midframe_demote = !at_present && emergency_pressure;
+    if (can_demote && (storage_cache_bytes > target || !cold_scaled.empty()) &&
+        operations < max_ops) {
+        constexpr size_t demote_limit = 192;
         size_t demote_ops = 0;
-        const u64 demote_keep = hard_pressure           ? PRESSURE_KEEP_PRESENTS
-                              : trim_device_excess != 0 ? DEMOTE_KEEP_PRESENTS_PRESSURE
-                                                        : DEMOTE_KEEP_PRESENTS_BUDGET;
-        std::vector<Candidate> demotable;
-        std::vector<Candidate> live_gpu_demotable;
-        for (const auto& [key, storage] : storage_cache) {
-            if (storage.use_count() <= 1 || !storage->image || storage->sparse || storage->scaled ||
-                storage->last_used_seq > done_seq || storage->touched_seq > done_seq ||
-                storage->bindless_active_count != 0) {
-                continue;
-            }
-            if (presents < storage->last_used_present) {
-                continue;
-            }
-            const u64 idle_presents = presents - storage->last_used_present;
-            if (storage->origin == StorageOrigin::Cpu) {
-                if (idle_presents >= demote_keep) {
-                    demotable.push_back({storage->last_used_seq, key});
-                }
-            } else if (storage->origin == StorageOrigin::Gpu && idle_presents >= 60) {
-                live_gpu_demotable.push_back({storage->last_used_seq, key});
-            }
-        }
-        const auto demote_storage = [&](Storage& s, bool is_superseded) {
+        enum class Release { Guest, Superseded, StaleNative };
+        const auto detach = [&](Storage& s, bool recycle) {
             const u64 fb_epoch_before =
                 draw_resources ? draw_resources->framebuffer_views_epoch : 0;
             std::vector<vk::ImageView> views = draw_resources
@@ -2094,97 +2226,129 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
                                        *old_image = vk::Image{};
                                    }});
             } else {
-                // GPU already completed every submission touching `s` and no framebuffer holds it:
-                // drop views before the image right now to release device memory immediately.
                 views.clear();
+                if (recycle) {
+                    RecycleImage(s, plan.recycle_budget);
+                }
             }
             s.image = vk::Image{};
             s.current_layout = VK_IMAGE_LAYOUT_UNDEFINED;
-            s.contents_valid = false;
-            s.origin = StorageOrigin::None;
             ++s.image_gen;
             NoteBindlessStorageChanged(s);
-            if (is_superseded) {
+        };
+        const auto demote_storage = [&](Storage& s, Release reason) {
+            const bool native = bool(s.image);
+            if (reason == Release::Superseded && s.scaled) {
+                detach(*s.scaled, false);
+                s.scale_state = Rescale::State::Native;
+            }
+            if (native) {
+                detach(s, reason == Release::Guest);
+            }
+            if (reason != Release::StaleNative) {
+                s.contents_valid = false;
+                s.origin = StorageOrigin::None;
+            }
+            if (reason == Release::Superseded) {
+                s.last_demoted_present = presents;
+                s.gpu_write_gen = s.sync_gen = 0;
+                s.pool_gen_seen = ~u64{0};
+                s.gpu_guest_sig_valid = s.gpu_takeover_armed = false;
+                s.watch_valid = false;
+                NoteBindlessStorageChanged(s);
                 stats.storages_superseded_evicted.fetch_add(1, std::memory_order_relaxed);
             }
-            if (trim_device_excess != 0 || storage_cache_bytes <= budget_target) {
+            if (plan.pressure || storage_cache_bytes <= budget_target) {
                 stats.storages_pressure_evicted.fetch_add(1, std::memory_order_relaxed);
             }
-            storage_cache_bytes -= (std::min)(storage_cache_bytes, s.vram_bytes);
+            if (native) {
+                UnaccountImage(s);
+            } else {
+                DropResident(s);
+            }
             stats.storages_evicted.fetch_add(1, std::memory_order_relaxed);
-            ++pressure_ops;
+            ++operations;
             ++demote_ops;
         };
-        std::sort(live_gpu_demotable.begin(), live_gpu_demotable.end(), by_age);
-        for (const Candidate& candidate : live_gpu_demotable) {
-            if (storage_cache_bytes <= target || tests >= MAX_SUPERSEDED_TESTS ||
-                (soft_pressure_capped && pressure_ops >= MAX_SOFT_PRESSURE_OPS_PER_PASS) ||
-                (midframe_demote && demote_ops >= MAX_MIDFRAME_DEMOTE_OPS)) {
+        std::sort(cold_scaled.begin(), cold_scaled.end(), by_age);
+        for (Candidate& candidate : cold_scaled) {
+            if (operations >= max_ops) {
                 break;
             }
-            const auto it = storage_cache.find(candidate.key);
-            if (it == storage_cache.end() || !it->second->image ||
-                !superseded(*it->second).value_or(false)) {
-                continue;
+            const auto& storage = candidate.entry->second;
+            if (superseded(*storage).value_or(false)) {
+                if (storage.use_count() == 1 && storage->scaled.use_count() == 1) {
+                    evict(candidate, Reason::Superseded);
+                } else {
+                    demote_storage(*storage, Release::Superseded);
+                }
+            } else if (storage_cache_bytes > target && storage->image && storage->HasNewerTwin()) {
+                demote_storage(*storage, Release::StaleNative);
             }
-            demote_storage(*it->second, true);
         }
+        const auto reclaim_targets = [&](std::vector<Candidate>& candidates) {
+            if (storage_cache_bytes <= target || operations >= max_ops) {
+                return;
+            }
+            std::sort(candidates.begin(), candidates.end(), by_age);
+            for (const Candidate& candidate : candidates) {
+                if (storage_cache_bytes <= target || tests >= MAX_SUPERSEDED_TESTS ||
+                    operations >= max_ops || demote_ops >= demote_limit) {
+                    break;
+                }
+                Storage& storage = *candidate.entry->second;
+                if (superseded(storage).value_or(false)) {
+                    demote_storage(storage, Release::Superseded);
+                }
+            }
+        };
+        reclaim_targets(live_gpu_demotable);
         std::sort(demotable.begin(), demotable.end(), by_age);
-        for (const Candidate& candidate : demotable) {
-            if (storage_cache_bytes <= target ||
-                (soft_pressure_capped && pressure_ops >= MAX_SOFT_PRESSURE_OPS_PER_PASS) ||
-                (midframe_demote && demote_ops >= MAX_MIDFRAME_DEMOTE_OPS)) {
+        for (size_t i = 0; i < demotable.size(); ++i) {
+            const auto& candidate = demotable[i];
+            if (storage_cache_bytes <= candidate.keep_below || demote_ops >= demote_limit) {
                 break;
             }
-            const auto it = storage_cache.find(candidate.key);
-            if (it == storage_cache.end() || !it->second->image) {
-                continue;
+            if (operations >= max_ops) {
+                defer(std::span{demotable}.subspan(i));
+                break;
             }
-            demote_storage(*it->second, false);
+            demote_storage(*candidate.entry->second, Release::Guest);
+        }
+        reclaim_targets(rebuilt_targets);
+        if (at_present && demote_ops >= demote_limit && storage_cache_bytes > storage_cache_budget) {
+            trim_demote_present = presents + DEMOTE_INTERVAL_PRESENTS;
         }
     }
-    // Under the budget too: render targets nothing used for `trim_age_presents` that cost nothing
-    // to rebuild. Ones that hold guest bytes (or nothing) upload them again; GPU-written ones go
-    // only when superseded, never with texels no other storage holds.
     if (trim_for_age) {
-        for (const Candidate& candidate : from_guest) {
-            if (soft_pressure_capped && pressure_ops >= MAX_SOFT_PRESSURE_OPS_PER_PASS) {
+        for (Candidate& candidate : from_guest) {
+            if (operations >= max_ops) {
                 break;
             }
-            const auto it = storage_cache.find(candidate.key);
+            const auto it = candidate.entry;
             if (it != storage_cache.end() && (it->second->usage & TARGET_USAGE) != 0 &&
                 aged(*it->second)) {
-                evict(candidate.key, Reason::Aged);
+                evict(candidate, Reason::Aged);
             }
         }
-        for (const Candidate& candidate : gpu_written) {
+        for (Candidate& candidate : gpu_written) {
             if (tests >= MAX_SUPERSEDED_TESTS ||
-                (soft_pressure_capped && pressure_ops >= MAX_SOFT_PRESSURE_OPS_PER_PASS)) {
+                operations >= max_ops) {
                 break;
             }
-            const auto it = storage_cache.find(candidate.key);
+            const auto it = candidate.entry;
             if (it != storage_cache.end() && aged(*it->second) &&
                 superseded(*it->second).value_or(false)) {
                 stats.storages_superseded_evicted.fetch_add(1, std::memory_order_relaxed);
-                evict(candidate.key, Reason::Aged);
+                evict(candidate, Reason::Aged);
             }
         }
     }
-    const bool soft_pressure_incomplete = soft_pressure_capped &&
-                                          pressure_ops >= MAX_SOFT_PRESSURE_OPS_PER_PASS &&
-                                          storage_cache_bytes > target;
-    trim_floor_bytes = storage_cache_bytes + (std::max)(storage_cache_budget / 32, u64{1});
-    trim_next_present =
-        presents + (soft_pressure_incomplete ? SOFT_PRESSURE_INTERVAL_PRESENTS
-                                             : PASS_INTERVAL_PRESENTS);
-    if (hard_pressure) {
-        trim_hard_next_present = presents + HARD_PRESSURE_INTERVAL_PRESENTS;
-        if (Debug::Get().storage_census && presents >= census_next_present) {
-            LogStorageCensus();
-            census_next_present = presents + 20;
-        }
+    if (storage_cache_bytes <= target) {
+        trim_candidates.clear();
+        return false;
     }
-    stats.storage_cache_bytes.store(storage_cache_bytes, std::memory_order_relaxed);
+    return resume || operations >= max_ops;
 }
 
 std::unordered_map<const Storage*, VC::TextureHolder> Context::Impl::StorageHolders() const {
@@ -2204,7 +2368,6 @@ std::unordered_map<const Storage*, VC::TextureHolder> Context::Impl::StorageHold
             note(texture->storage.get(), holder_of(serial));
         }
     }
-    // A render-target alias goes with the texture it was made for.
     for (const auto& [key, texture] : target_aliases) {
         if (texture && texture->storage) {
             note(texture->storage.get(), holder_of(std::get<0>(key)));
@@ -2223,12 +2386,14 @@ void Context::Impl::NoteTextureHoldersNow(VC::TextureHolderReport& report) {
     std::array<u64, VC::TEXTURE_HOLDER_KINDS> count{};
     std::array<u64, VC::TEXTURE_HOLDER_KINDS> bytes{};
     for (const auto& [storage, holder] : StorageHolders()) {
-        if (!storage->image) {
+        if (!storage->image && !storage->HasNewerTwin()) {
             continue;
         }
         const size_t i = static_cast<size_t>(holder);
         ++count[i];
-        bytes[i] += storage->vram_bytes;
+        if (storage->image) {
+            bytes[i] += storage->vram_bytes;
+        }
         if (storage->scaled && storage->scaled->image) {
             bytes[i] += storage->scaled->vram_bytes;
         }
@@ -2247,7 +2412,7 @@ void Context::Impl::LogStorageCensus() {
         u64 bytes{};
     };
     Kind sparse, targets, depth, astc, other, gpu_written;
-    std::array<Kind, ASTC_STANDIN_COUNT> astc_bc{}; // by AstcStandin
+    std::array<Kind, ASTC_STANDIN_COUNT> held_by_format{};
     u64 sparse_bound = 0;
     std::vector<const Storage*> largest;
     const auto add = [&](const Storage& s) {
@@ -2262,7 +2427,7 @@ void Context::Impl::LogStorageCensus() {
         ++kind.count;
         kind.bytes += s.vram_bytes;
         if (s.host.bc_standin) {
-            Kind& bc = astc_bc[static_cast<size_t>(BcStandinOf(s.host))];
+            Kind& bc = held_by_format[static_cast<size_t>(BcStandinOf(s.host))];
             ++bc.count;
             bc.bytes += s.vram_bytes;
         }
@@ -2287,12 +2452,10 @@ void Context::Impl::LogStorageCensus() {
     std::partial_sort(largest.begin(), largest.begin() + top, largest.end(),
                       [](const Storage* a, const Storage* b) { return a->vram_bytes > b->vram_bytes; });
     const auto mib = [](u64 bytes) { return bytes >> 20; };
-    // The BC stand-ins by format ("as BC3 <MiB> (<n>)", one entry per format held), else what
-    // new ones become.
     std::string as_bc;
     for (const AstcStandin bc : {AstcStandin::Bc1, AstcStandin::Bc3, AstcStandin::Bc4,
                                  AstcStandin::Bc5, AstcStandin::Bc7}) {
-        const Kind& held = astc_bc[static_cast<size_t>(bc)];
+        const Kind& held = held_by_format[static_cast<size_t>(bc)];
         if (held.count != 0) {
             as_bc += fmt::format("{}as {} {} ({})", as_bc.empty() ? "" : ", ", AstcStandinName(bc),
                                  mib(held.bytes), held.count);
@@ -2329,9 +2492,6 @@ void Context::Impl::LogStorageCensus() {
                  total(smart_total.pinned));
     }
     {
-        // The GPU-written images only the cache holds (no texture, no submission in flight), and
-        // how many of the first ones a later GPU write replaced (TrimStorageCache drops those
-        // first when the cache is over budget).
         constexpr u64 TESTED_LIMIT = 1024;
         u64 idle = 0, idle_bytes = 0, tested = 0, superseded = 0, superseded_bytes = 0;
         for (const auto& [key, storage] : storage_cache) {
@@ -2365,9 +2525,6 @@ void Context::Impl::LogStorageCensus() {
                  mib(widest));
     }
     {
-        // Why the cache cannot reach its budget: who holds the cached images (only the cache
-        // holds the ones a trim may drop), where their bytes came from, how long ago the render
-        // targets were used, and the twins of the Resolution setting (not in the cache's count).
         std::unordered_set<const Storage*> live;
         for (const auto& [serial, texture] : textures) {
             if (texture && texture->storage) {
@@ -2381,14 +2538,10 @@ void Context::Impl::LogStorageCensus() {
         }
         Kind held_live, held_other, idle_gpu, idle_rebuild, twins;
         std::array<Kind, 3> origin{};
-        // Presents since the last use: < 60, < 300, < 1800, older.
         constexpr std::array<u64, 3> AGE_LIMITS{60, 300, 1800};
         std::array<Kind, 4> target_age{};
         std::array<Kind, 4> live_target_age{};
         std::array<Kind, 4> idle_gpu_target_age{};
-        // The render targets textures hold, by the strongest holder of their storage (the
-        // recorder's last report: the game's texture, one waiting for its submissions, one only
-        // recorded lists keep, one the game re-initialised without a finalize).
         const std::unordered_map<const Storage*, VC::TextureHolder> holders = StorageHolders();
         std::array<std::array<Kind, 4>, VC::TEXTURE_HOLDER_KINDS> holder_target_age{};
         const u64 presents = stats.presents.load(std::memory_order_relaxed);
@@ -2501,14 +2654,13 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
         return;
     }
     Storage& s = *texture_it->second->storage;
-    // The game reads a texture the Resolution setting scaled: the guest-sized image first.
     if (s.origin == StorageOrigin::Gpu && Rescale::NativeIsStale(s.scale_state) &&
         !DownscaleNow(s)) {
         finish(false);
         return;
     }
     if (s.origin != StorageOrigin::Gpu || !s.image) {
-        finish(true); // the guest bytes are what the texture holds
+        finish(true);
         return;
     }
     const auto pool_it = pools.find(s.pool_serial);
@@ -2532,7 +2684,6 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
         finish(false);
         return;
     }
-    // One staging buffer for every layer and level, copied out in one submission.
     const bool linear = IsLinearStorage(s.desc);
     struct Piece {
         u32 level;
@@ -2547,7 +2698,6 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
     u64 total = 0;
     const u32 layer_count = linear ? 1 : s.layers;
     const u32 level_count = linear ? 1 : s.levels;
-    // Region offsets: a multiple of the texel block size too (12-byte formats).
     const u64 region_alignment = std::lcm(u64{64}, u64{block.bytes});
     for (u32 layer = 0; layer < layer_count; ++layer) {
         for (u32 level = 0; level < level_count; ++level) {
@@ -2642,8 +2792,6 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
         finish(false);
         return;
     }
-    // Swizzle into guest memory (the whole storage is read-modify-written: GOB padding stays). A
-    // storage that leaves its pool (the driver does not check) only has its inside written.
     if (s.pool_offset >= pool.size) {
         finish(false);
         return;
@@ -2694,7 +2842,8 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
             }
             Tegra::Texture::SwizzleTexture(std::span<u8>{target, static_cast<size_t>(needed)},
                                            source, block.bytes, piece.cols, piece.rows,
-                                           piece.slices, piece.tile_h, piece.tile_d, 0, true);
+                                           piece.slices, piece.tile_h, piece.tile_d, 0,
+                                           !s.desc.maxwell_gob_layout);
             if (!padded.empty()) {
                 std::memcpy(storage_bytes + piece.guest_offset, padded.data(),
                             static_cast<size_t>(available));
@@ -2706,7 +2855,6 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
         finish(false);
         return;
     }
-    // An untracked write: a mirror pool hashes these pages again at their next use.
     if (!pool.mirror_pages.empty()) {
         const u64 end = s.pool_offset + storage_size;
         for (u64 page = s.pool_offset / Pool::MIRROR_PAGE; page * Pool::MIRROR_PAGE < end; ++page) {
@@ -2715,11 +2863,11 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
             mirror_page.checked = 0;
         }
     }
-    // The guest bytes are the texture's contents now: from here on it is a CPU-sourced storage.
     s.origin = StorageOrigin::Cpu;
     s.linear_writeback_seq = 0;
     s.guest_hash = HashGuestBytes(storage_bytes, storage_size);
     s.sample_hash = SampleGuestBytes(storage_bytes, storage_size, mario_kart_world);
+    s.coherency_unhashed = false;
     s.cpu_trusted_gen = 0;
     s.page_hashes.clear();
     s.unchanged_checks = 0;
@@ -2729,4 +2877,4 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
     finish(true);
 }
 
-} // namespace Vulkan::Nvn
+}

@@ -8,6 +8,7 @@
 // SPDX-FileCopyrightText: 2021 Skyline Team and Contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <cstring>
 #include <utility>
 
 #include <fmt/ranges.h>
@@ -20,6 +21,7 @@
 #include "core/hle/service/nvdrv/devices/nvhost_as_gpu.h"
 #include "core/hle/service/nvdrv/devices/nvhost_ctrl.h"
 #include "core/hle/service/nvdrv/devices/nvhost_ctrl_gpu.h"
+#include "core/savestate/enabled.h"
 #include "core/hle/service/nvdrv/devices/nvhost_gpu.h"
 #include "core/hle/service/nvdrv/devices/nvhost_nvdec.h"
 #include "core/hle/service/nvdrv/devices/nvhost_nvdec_common.h"
@@ -122,7 +124,6 @@ void LoopProcess(Core::System& system) {
     server_manager->RegisterNamedService("nvmemp", std::make_shared<NVMEMP>(system));
     server_manager->RegisterNamedService("nvgem:c", std::make_shared<NVGEM_C>(system));
     server_manager->RegisterNamedService("nvgem:cd", std::make_shared<NVGEM_CD>(system));
-    // +10.0.0
     if (FirmwareManager::GetFirmwareVersion(system).first.major >= 10) {
         server_manager->RegisterNamedService("nvdbg:d", std::make_shared<NVDBG_D>(system));
     }
@@ -131,9 +132,6 @@ void LoopProcess(Core::System& system) {
 
 Module::Module(Core::System& system)
     : container{system.Host1x()}, service_context{system, "nvdrv"}, events_interface{*this} {
-    // Switch 2 state kept in globals belongs to one emulation session. A game started after another
-    // in the same window inherited the previous game's GPU mappings and queue semaphore regions
-    // (their table filled up, so the new game's GPU waits never completed) and the Switch 2 flags.
     Devices::Nx2GpuMemoryRegistry::Get().Reset();
     Tegra::Nx2ClearSemaphoreRegions();
     Tegra::Nx2ClearSparseRegions();
@@ -188,6 +186,148 @@ Module::Module(Core::System& system)
 
 Module::~Module() {}
 
+namespace {
+JournalDevice JournalDeviceOf(const ::Common::unordered_map<DeviceFD, JournalDevice>& devices,
+                              DeviceFD fd) {
+    const auto it = devices.find(fd);
+    return it != devices.end() ? it->second : JournalDevice::Other;
+}
+}
+
+bool Module::ReplayIoctlJournal(std::span<const IoctlJournal::Entry> entries, std::string& error) {
+    const auto read_u32 = [](const std::vector<u8>& bytes, size_t offset) {
+        u32 value{};
+        if (offset + sizeof(value) <= bytes.size()) {
+            std::memcpy(&value, bytes.data() + offset, sizeof(value));
+        }
+        return value;
+    };
+    const auto read_u64 = [](const std::vector<u8>& bytes, size_t offset) {
+        u64 value{};
+        if (offset + sizeof(value) <= bytes.size()) {
+            std::memcpy(&value, bytes.data() + offset, sizeof(value));
+        }
+        return value;
+    };
+    for (size_t index = 0; index < entries.size(); ++index) {
+        const auto& entry = entries[index];
+        const auto device = static_cast<JournalDevice>(entry.device);
+        DeviceFD fd = entry.fd;
+        if (fd < 0 && device == JournalDevice::Nvmap) {
+            std::scoped_lock lk{journal_devices_mutex};
+            for (const auto& [open_fd, kind] : journal_devices) {
+                if (kind == JournalDevice::Nvmap) {
+                    fd = open_fd;
+                    break;
+                }
+            }
+        }
+        if (GetJournalDevice(fd) != device) {
+            error = fmt::format("entry {}: fd {} is not open as device kind {}", index, entry.fd,
+                                entry.device);
+            return false;
+        }
+        Ioctl command{};
+        command.raw = entry.command;
+        if (!IoctlJournal::IsRecordable(device, command, entry.kind)) {
+            error = fmt::format("entry {}: fd {} ioctl {:08X} is not one the journal records",
+                                index, entry.fd, entry.command);
+            return false;
+        }
+        if ((entry.kind != 3 && entry.inline_output_size != 0) ||
+            entry.inline_output_size > IoctlJournal::MaxInlineOutputSize) {
+            error = fmt::format("entry {}: invalid inline output size {}", index,
+                                entry.inline_output_size);
+            return false;
+        }
+        const bool nvmap_create = device == JournalDevice::Nvmap && command.group == 0x1 &&
+                                  command.cmd == 0x1;
+        if (nvmap_create) {
+            const u32 handle = read_u32(entry.output, 4);
+            auto& nvmap = container.GetNvMapFile();
+            if (nvmap.GetHandle(handle)) {
+                error = fmt::format("entry {}: nvmap handle {:#x} already exists", index, handle);
+                return false;
+            }
+            nvmap.SetNextHandleIdForSaveState(handle);
+        }
+        if (device == JournalDevice::AsGpu && command.group == 'A' &&
+            (command.cmd == 0x2 || command.cmd == 0x6)) {
+            const u32 flags = read_u32(entry.input, command.cmd == 0x2 ? 8 : 0);
+            const bool fixed = (flags & 1) != 0;
+            const bool remap = command.cmd == 0x6 && (flags & (1u << 8)) != 0;
+            if (!fixed && !remap) {
+                const u64 offset = read_u64(entry.output, command.cmd == 0x2 ? 16 : 32);
+                GetDevice<Devices::nvhost_as_gpu>(fd)->ForceNextOffsetForSaveState(offset);
+            }
+        }
+        if (device == JournalDevice::AsGpu && entry.kind == 1 && command.group == 'A' &&
+            command.cmd == 0x1) {
+            const s32 channel_fd = static_cast<s32>(read_u32(entry.input, 0));
+            if (GetJournalDevice(channel_fd) != JournalDevice::Gpu) {
+                LOG_WARNING(Service_NVDRV,
+                            "Save state: nvdrv journal entry {} binds fd {} to an address space, "
+                            "but that channel was closed before the save; skipped",
+                            index, channel_fd);
+                continue;
+            }
+        }
+        std::vector<u8> output(entry.output);
+        std::vector<u8> inline_output(entry.inline_output_size);
+        NvResult result{};
+        switch (entry.kind) {
+        case 1:
+            result = Ioctl1(fd, command, entry.input, output);
+            break;
+        case 2:
+            result = Ioctl2(fd, command, entry.input, entry.inline_input, output);
+            break;
+        case 3:
+            result = Ioctl3(fd, command, entry.input, output, inline_output);
+            break;
+        default:
+            error = fmt::format("entry {}: bad ioctl variant {}", index, entry.kind);
+            return false;
+        }
+        if (device == JournalDevice::AsGpu) {
+            GetDevice<Devices::nvhost_as_gpu>(fd)->ForceNextOffsetForSaveState(std::nullopt);
+        }
+        if (result != NvResult::Success) {
+            error = fmt::format("entry {}: fd {} ioctl {:08X} returned {}", index, fd,
+                                entry.command, static_cast<u32>(result));
+            return false;
+        }
+        if (entry.compare_output != 0 && output != entry.output) {
+            error = fmt::format("entry {}: fd {} ioctl {:08X} gave a different output than saved",
+                                index, fd, entry.command);
+            return false;
+        }
+    }
+    return true;
+}
+
+JournalDevice Module::JournalKind(DeviceFD fd) const {
+    std::scoped_lock lk{journal_devices_mutex};
+    return JournalDeviceOf(journal_devices, fd);
+}
+
+std::optional<JournalDevice> Module::GetJournalDevice(DeviceFD fd) const {
+    if (!open_files.contains(fd)) {
+        return std::nullopt;
+    }
+    return JournalKind(fd);
+}
+
+bool Module::HasOpenJournalDevice(JournalDevice device) const {
+    std::scoped_lock lk{journal_devices_mutex};
+    for (const auto& [fd, kind] : journal_devices) {
+        if (kind == device && open_files.contains(fd)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 NvResult Module::VerifyFD(DeviceFD fd) const {
     if (fd < 0) {
         LOG_ERROR(Service_NVDRV, "Invalid DeviceFD={}!", fd);
@@ -205,11 +345,13 @@ NvResult Module::VerifyFD(DeviceFD fd) const {
 DeviceFD Module::Open(const std::string& device_name, NvCore::SessionId session_id) {
     auto it = builders.find(device_name);
     if (it == builders.end() && device_name.starts_with("/dev/nvhost-")) {
-        // Newer nvgpu nodes used by Switch 2 drivers (e.g. /dev/nvhost-tsg-gpu): serve them with
-        // a logged stub instead of failing the open.
         LOG_WARNING(Service_NVDRV, "Opening unknown device {} as a Switch 2 stub", device_name);
         const DeviceFD fd = next_fd++;
         auto device = nx2_stub_builder(fd, device_name);
+        if (Core::SaveState::Enabled()) {
+            std::scoped_lock lk{journal_devices_mutex};
+            journal_devices[fd] = JournalDevice::Stub;
+        }
         device->OnOpen(session_id, fd);
         return fd;
     }
@@ -221,6 +363,10 @@ DeviceFD Module::Open(const std::string& device_name, NvCore::SessionId session_
     const DeviceFD fd = next_fd++;
     auto& builder = it->second;
     auto device = builder(fd)->second;
+    if (Core::SaveState::Enabled()) {
+        std::scoped_lock lk{journal_devices_mutex};
+        journal_devices[fd] = IoctlJournal::DeviceFor(device_name);
+    }
 
     device->OnOpen(session_id, fd);
 
@@ -241,7 +387,11 @@ NvResult Module::Ioctl1(DeviceFD fd, Ioctl command, std::span<const u8> input,
         return NvResult::NotImplemented;
     }
 
-    return itr->second->Ioctl1(fd, command, input, output);
+    const NvResult result = itr->second->Ioctl1(fd, command, input, output);
+    if (Core::SaveState::Enabled()) {
+        journal.Record(fd, JournalKind(fd), command, 1, input, {}, output, 0, result);
+    }
+    return result;
 }
 
 NvResult Module::Ioctl2(DeviceFD fd, Ioctl command, std::span<const u8> input,
@@ -258,7 +408,11 @@ NvResult Module::Ioctl2(DeviceFD fd, Ioctl command, std::span<const u8> input,
         return NvResult::NotImplemented;
     }
 
-    return itr->second->Ioctl2(fd, command, input, inline_input, output);
+    const NvResult result = itr->second->Ioctl2(fd, command, input, inline_input, output);
+    if (Core::SaveState::Enabled()) {
+        journal.Record(fd, JournalKind(fd), command, 2, input, inline_input, output, 0, result);
+    }
+    return result;
 }
 
 NvResult Module::Ioctl3(DeviceFD fd, Ioctl command, std::span<const u8> input, std::span<u8> output,
@@ -275,7 +429,11 @@ NvResult Module::Ioctl3(DeviceFD fd, Ioctl command, std::span<const u8> input, s
         return NvResult::NotImplemented;
     }
 
-    return itr->second->Ioctl3(fd, command, input, output, inline_output);
+    const NvResult result = itr->second->Ioctl3(fd, command, input, output, inline_output);
+    if (Core::SaveState::Enabled()) {
+        journal.Record(fd, JournalKind(fd), command, 3, input, {}, output, inline_output.size(), result);
+    }
+    return result;
 }
 
 NvResult Module::Close(DeviceFD fd) {
@@ -292,6 +450,11 @@ NvResult Module::Close(DeviceFD fd) {
     }
 
     itr->second->OnClose(fd);
+    if (Core::SaveState::Enabled()) {
+        journal.OnClose(fd, JournalKind(fd));
+        std::scoped_lock lk{journal_devices_mutex};
+        journal_devices.erase(fd);
+    }
 
     open_files.erase(itr);
 
@@ -318,4 +481,4 @@ NvResult Module::QueryEvent(DeviceFD fd, u32 event_id, Kernel::KEvent*& event) {
     return NvResult::Success;
 }
 
-} // namespace Service::Nvidia
+}

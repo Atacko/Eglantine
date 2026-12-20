@@ -10,7 +10,6 @@ namespace Service::Glue::Time {
 
 PmStateChangeHandler::PmStateChangeHandler(AlarmWorker& alarm_worker)
     : m_alarm_worker{alarm_worker} {
-    // TODO Initialize IPmModule, dependent on Rtc and Fs
 }
 
-} // namespace Service::Glue::Time
+}

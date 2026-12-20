@@ -40,4 +40,4 @@ private:
     u32 num_audio_devices{0};
 };
 
-} // namespace Service::Audio
+}

@@ -32,4 +32,4 @@ Result UnmapInsecureMemory64From32(Core::System& system, uint32_t address, uint3
     R_RETURN(UnmapInsecureMemory(system, address, size));
 }
 
-} // namespace Kernel::Svc
+}

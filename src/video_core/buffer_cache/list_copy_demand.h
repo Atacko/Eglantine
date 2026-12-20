@@ -10,7 +10,6 @@
 
 namespace VideoCommon {
 
-// Predicts useful eager copies only. A miss must retain the normal version check and flush path.
 class ListCopyDemand {
 public:
     void NoteWrite(u64 writer) {
@@ -39,4 +38,4 @@ private:
     bool saturated{};
 };
 
-} // namespace VideoCommon
+}

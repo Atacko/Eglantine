@@ -16,7 +16,7 @@ Are you just a casual user? Take a look at our [User Documentation](./user/Quick
 
 :::tip[Contributors]
 
-If you want to register/signup as a contributor, take a gander at [CONTRIBUTING.md](https://github.com/Eglantine-Community/Eglantine/blob/master/CONTRIBUTING.md).
+If you want to register/signup as a contributor, take a gander at [CONTRIBUTING.md](https://github.com/Eglantine-Community/Eglantine/blob/nx2/CONTRIBUTING.md).
 
 :::
 
@@ -30,6 +30,8 @@ This documentation includes user guides, build instructions, development guideli
 | [CMake Options](./Options) | Configure build options |
 | [Cross Compiling](./CrossCompile) | Cross-compilation guidance |
 | [Development Guidelines](./Development) | Development practices |
+| [Qt UI Verification](./developer/qt-ui-verification) | Isolated Qt Widgets tests, evidence, and the verification skill |
+| [NVN verification](./developer/nvn-verification) | NVN HLE, recorder, and Vulkan replay tests, feature map, and platform matrix |
 | [Dependencies](./Deps) | Project dependencies |
 | [Debug Guidelines](./Debug) | Includes [RenderDoc guidance](./Debug#renderdoc) |
 | [CPM - CMake Package Manager](./CPMUtil) | CPM instructions |
@@ -45,6 +47,9 @@ This documentation includes user guides, build instructions, development guideli
 | [NX2 Benchmarks](./nx2/benchmarks) | Replay save routes and compare GPU paths with recorded performance overlays |
 | [NX2 Benchmark Save Bank](./nx2/save-bank) | Save export layout and downloads |
 | [NX2 Emulated Bindless Table](./nx2/bindless-table) | Run-time texture handles on the emulated GPU path |
+| [Architecture Decision Records](./adr/README) | Decisions that used to live in code comments |
+| [Switchbrew references](./developer/switchbrew) | Where HLE behaviour comes from on Switchbrew and libnx |
+| [NX2 Determinism Log](./nx2/determinism-log) | Per-present state hashes and SVC/IPC traces to compare two runs; deterministic single-core mode |
 
 ## User Resources
 
@@ -52,6 +57,7 @@ This documentation includes user guides, build instructions, development guideli
 | --- | --- |
 | [Quick Start](./user/QuickStart) | Get started with Eglantine |
 | [Basics](./user/Basics) | Basic concepts |
+| [Save States](./user/SaveStates) | Saving, loading, slots, and hotkeys |
 | [Architecture](./user/Architectures) | CPU/GPU architectures |
 | [Controllers](./user/Controllers) | Input configuration |
 | [Graphics](./user/Graphics) | Graphics settings and features |
@@ -66,6 +72,7 @@ This documentation includes user guides, build instructions, development guideli
 | [macOS](./user/MacOS) | Apple Silicon and MoltenVK notes |
 | [Linux Packaging](./user/LinuxPackaging) | AppImage, tar, and community packages |
 | [Settings](./user/Settings) | Configuration options |
+| [Environment Variables](./user/EnvironmentVariables) | Settings overridden by environment variables |
 | [Discord Rich Presence](./user/DiscordPresence) | Sharing your current game on Discord |
 | [Update Management](./user/UpdateManagement) | Release channels and experimental branches |
 

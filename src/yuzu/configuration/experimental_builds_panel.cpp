@@ -39,7 +39,7 @@ QString Title() {
     return QObject::tr("Experimental Builds");
 }
 
-} // namespace
+}
 
 ExperimentalBuildsPanel::ExperimentalBuildsPanel(QWidget* parent) : QWidget(parent) {
     m_folder = new QLineEdit;
@@ -68,7 +68,6 @@ ExperimentalBuildsPanel::ExperimentalBuildsPanel(QWidget* parent) : QWidget(pare
     m_empty->setWordWrap(true);
     m_empty->setEnabled(false);
 
-    // What can be done with the selected build.
     m_launch = new QPushButton(tr("Launch"));
     m_delete_one = new QPushButton(tr("Delete"));
     m_selection_buttons = new QWidget;
@@ -207,7 +206,6 @@ void ExperimentalBuildsPanel::ChangeFolder(const QString& folder) {
         m_folder->setText(PathText(old_root));
         return;
     }
-    // A folder with other things in it gets a folder of its own inside it.
     if (fs::is_directory(new_root, ec) && !fs::is_empty(new_root, ec) &&
         !TesterBuild::HasContent(TesterBuild::MakeLayout(new_root))) {
         new_root /= "eglantine-experimental";
@@ -283,7 +281,6 @@ void ExperimentalBuildsPanel::ChangeFolder(const QString& folder) {
 
     std::error_code save_ec;
     TesterBuild::SaveState(TesterLauncher::StateFile(), state, save_ec);
-    // The default folder is saved as no choice, so it follows the default if that moves.
     const bool is_default = new_root == TesterBuild::DefaultRoot();
     if (!TesterBuild::SaveRootSetting(TesterLauncher::RootSettingFile(),
                                       is_default ? fs::path{} : new_root, save_ec)) {

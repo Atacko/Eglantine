@@ -55,7 +55,7 @@ FileSys::PatchManager::Metadata GetApplicationMetadata(Core::System& system, u64
     return FileSys::PatchManager::GetMetadataFromBaseOrUpdate(system, application_id);
 }
 
-} // Anonymous namespace
+}
 
 IApplicationFunctions::IApplicationFunctions(Core::System& system_, std::shared_ptr<Applet> applet)
     : ServiceFramework{system_, "IApplicationFunctions"}, m_applet{std::move(applet)} {
@@ -124,13 +124,13 @@ IApplicationFunctions::IApplicationFunctions(Core::System& system_, std::shared_
         {190, &IApplicationFunctions::StubReplyZeroed, "SendServerMaintenanceOverlayNotification"},
         {200, &IApplicationFunctions::StubReplyZeroed, "GetLastApplicationExitReason"},
         {210, D<&IApplicationFunctions::GetOperationModeRefreshEvent>, "GetOperationModeRefreshEvent (guessed)"},
-        {220, &IApplicationFunctions::StubReplyZeroed, "Unknown220"}, // [20.0.0+]
+        {220, &IApplicationFunctions::StubReplyZeroed, "Unknown220"},
         {230, D<&IApplicationFunctions::IsTensorRtSupported>, "IsTensorRtSupported"},
-        {300, &IApplicationFunctions::StubReplyInterface, "CreateMovieWriter"}, // [19.0.0+]
-        {310, &IApplicationFunctions::StubReplyZeroed, "Unknown310"}, // [20.0.0+]
-        {320, D<&IApplicationFunctions::Unknown320>, "Unknown320"}, // [20.0.0+]
-        {321, D<&IApplicationFunctions::Unknown321>, "Unknown321"}, // Switch 2
-        {330, D<&IApplicationFunctions::Unknown330>, "Unknown330"}, // [20.0.0+]
+        {300, &IApplicationFunctions::StubReplyInterface, "CreateMovieWriter"},
+        {310, &IApplicationFunctions::StubReplyZeroed, "Unknown310"},
+        {320, D<&IApplicationFunctions::Unknown320>, "Unknown320"},
+        {321, D<&IApplicationFunctions::Unknown321>, "Unknown321"},
+        {330, D<&IApplicationFunctions::Unknown330>, "Unknown330"},
         {500, &IApplicationFunctions::StubReplyEvent, "StartContinuousRecordingFlushForDebug"},
         {1000, &IApplicationFunctions::StubReplyInterface, "CreateMovieMaker"},
         {1001, D<&IApplicationFunctions::PrepareForJit>, "PrepareForJit"},
@@ -183,31 +183,28 @@ Result IApplicationFunctions::EnsureSaveData(Out<u64> out_size, Common::UUID use
 }
 
 Result IApplicationFunctions::GetDesiredLanguage(Out<u64> out_language_code) {
-    // FIXME: all of this stuff belongs to ns
-    // TODO(bunnei): This should be configurable
     LOG_DEBUG(Service_AM, "called");
 
-    // Get supported languages from NACP, if possible
-    // Default to 0 (all languages supported)
     u32 supported_languages = 0;
 
-    const auto res = GetApplicationMetadata(system, m_applet->program_id);
+    auto res = GetApplicationMetadata(system, m_applet->program_id);
+    if (res.first == nullptr) {
+        res = FileSys::PatchManager::GetRunningApplicationLoaderMetadata(system,
+                                                                          m_applet->program_id);
+    }
     if (res.first != nullptr) {
         supported_languages = res.first->GetSupportedLanguages();
     }
 
-    // Call IApplicationManagerInterface implementation.
     auto& service_manager = system.ServiceManager();
     auto ns_am2 = service_manager.GetService<NS::IServiceGetterInterface>("ns:am2");
 
     std::shared_ptr<NS::IApplicationManagerInterface> app_man;
     R_TRY(ns_am2->GetApplicationManagerInterface(&app_man));
 
-    // Get desired application language
     NS::ApplicationLanguage desired_language{};
     R_TRY(app_man->GetApplicationDesiredLanguage(&desired_language, supported_languages));
 
-    // Convert to settings language code.
     R_TRY(app_man->ConvertApplicationLanguageToLanguageCode(out_language_code, desired_language));
 
     LOG_DEBUG(Service_AM, "got desired_language={:016X}", *out_language_code);
@@ -226,8 +223,6 @@ Result IApplicationFunctions::SetTerminateResult(Result terminate_result) {
     R_SUCCEED();
 }
 
-// A loose ExeFS/RomFS dump has no installed control data: its loader's (a control.nacp next to the
-// dump, else the RomFS's version tag). Only for the program it loaded, not for library applets.
 bool IApplicationFunctions::LooseDumpDisplayVersion(std::string& version) {
     auto& loader = system.GetAppLoader();
     u64 program_id{};
@@ -265,8 +260,6 @@ Result IApplicationFunctions::ExtendSaveData(Out<u64> out_required_size, FileSys
     system.GetFileSystemController().OpenSaveDataController()->WriteSaveDataSize(
         type, m_applet->program_id, user_id, {normal_size, journal_size});
 
-    // The following value is used to indicate the amount of space remaining on failure
-    // due to running out of space. Since we always succeed, this should be 0.
     *out_required_size = 0;
 
     R_SUCCEED();
@@ -291,7 +284,7 @@ Result IApplicationFunctions::CreateCacheStorage(Out<u32> out_target_media,
     LOG_WARNING(Service_AM, "(STUBBED) called with index={} size={:#x} journal_size={:#x}", index,
                 normal_size, journal_size);
 
-    *out_target_media = 1; // Nand
+    *out_target_media = 1;
     *out_required_size = 0;
 
     R_SUCCEED();
@@ -375,12 +368,9 @@ Result IApplicationFunctions::GetPseudoDeviceId(Out<Common::UUID> out_pseudo_dev
     LOG_WARNING(Service_AM, "(stubbed)");
     R_UNLESS(out_pseudo_device_id != nullptr, ResultUnknown);
 
-    // This should be hashed with the device specific hash
-    // for now this will do
     const auto res = FileSys::PatchManager::GetMetadataFromBaseOrUpdate(system, m_applet->program_id);
     std::array<u8, EVP_MAX_MD_SIZE> hash;
     unsigned int hash_len = 0;
-    // Loose ExeFS boots have no control.nacp; seed from the program id instead of failing.
     auto const seed = res.first != nullptr ? res.first->raw.seed_for_pseudo_device_id
                                            : m_applet->program_id;
     EVP_MD_CTX *ctx = EVP_MD_CTX_new();
@@ -474,13 +464,11 @@ Result IApplicationFunctions::ExecuteProgram(ProgramSpecifyKind kind, u64 value)
     ASSERT(kind == ProgramSpecifyKind::ExecuteProgram ||
            kind == ProgramSpecifyKind::RestartProgram);
 
-    // Copy user channel ownership into the system so that it will be preserved
     system.GetUserChannel() = m_applet->user_channel_launch_parameter;
     system.ExecuteProgram(value);
     R_SUCCEED();
 }
 
-// https://switchbrew.org/wiki/Applet_Manager_services#CreateApplicationAndRequestToStart
 Result IApplicationFunctions::CreateApplicationAndRequestToStart(u64 application_id) {
     LOG_INFO(Service_AM, "called, application_id={:016X} current_program_id={:016X}", application_id, m_applet->program_id);
 
@@ -564,9 +552,6 @@ Result IApplicationFunctions::GetHealthWarningDisappearedSystemEvent(
     R_SUCCEED();
 }
 
-// The Switch 2 nn::oe::GetOperationMode caches the mode and only asks ICommonStateGetter again
-// once this event is signaled, so it has to fire on every docked/handheld change. Switch 1 titles
-// keep the event that never fires, as its use there is unknown.
 Result IApplicationFunctions::GetOperationModeRefreshEvent(
     OutCopyHandle<Kernel::KReadableEvent> out_event) {
     LOG_DEBUG(Service_AM, "called");
@@ -580,22 +565,18 @@ Result IApplicationFunctions::GetOperationModeRefreshEvent(
 }
 
 Result IApplicationFunctions::IsTensorRtSupported(Out<bool> out_is_supported) {
-    // Switch 2 hardware runs TensorRT networks (DLSS); the zeroed stub told titles it can't.
     LOG_DEBUG(Service_AM, "called");
     *out_is_supported = true;
     R_SUCCEED();
 }
 
 Result IApplicationFunctions::Unknown320(Out<u16> out) {
-    // Called by Switch 2 titles during nn::oe::Initialize. It returns two bytes of data (meaning
-    // unknown); a reply without them left the caller reading stale message words.
     LOG_WARNING(Service_AM, "(STUBBED) called");
     *out = 0;
     R_SUCCEED();
 }
 
 Result IApplicationFunctions::Unknown321(Out<u8> out) {
-    // Called by Switch 2 titles right after 320; returns one byte (meaning unknown).
     LOG_WARNING(Service_AM, "(STUBBED) called");
     *out = 0;
     R_SUCCEED();
@@ -616,4 +597,4 @@ Result IApplicationFunctions::PrepareForJit() {
     R_SUCCEED();
 }
 
-} // namespace Service::AM
+}

@@ -6,8 +6,6 @@
 
 #pragma once
 
-// a simple lockless thread-safe,
-// single reader, single writer queue
 
 #include <atomic>
 #include <condition_variable>
@@ -25,7 +23,6 @@ public:
         write_ptr = read_ptr = new ElementPtr();
     }
     ~SPSCQueue() {
-        // this will empty out the whole queue
         delete read_ptr;
     }
 
@@ -43,19 +40,12 @@ public:
 
     template <typename Arg>
     void Push(Arg&& t) {
-        // create the element, add it to the queue
         write_ptr->current = std::move(t);
-        // set the next pointer to a new element ptr
-        // then advance the write pointer
         ElementPtr* new_ptr = new ElementPtr();
         write_ptr->next.store(new_ptr, std::memory_order_release);
         write_ptr = new_ptr;
         ++size;
 
-        // cv_mutex must be held or else there will be a missed wakeup if the other thread is in the
-        // line before cv.wait
-        // TODO(bunnei): This can be replaced with C++20 waitable atomics when properly supported.
-        // See discussion on https://github.com/yuzu-emu/yuzu/pull/3173 for details.
         std::scoped_lock lock{cv_mutex};
         cv.notify_one();
     }
@@ -64,11 +54,9 @@ public:
         --size;
 
         ElementPtr* tmpptr = read_ptr;
-        // advance the read pointer
         read_ptr = tmpptr->next.load();
-        // set the next element to nullptr to stop the recursive deletion
         tmpptr->next.store(nullptr);
-        delete tmpptr; // this also deletes the element
+        delete tmpptr;
     }
 
     bool Pop(T& t) {
@@ -116,7 +104,6 @@ public:
         return t;
     }
 
-    // not thread-safe
     void Clear() {
         size.store(0);
         delete read_ptr;
@@ -124,8 +111,6 @@ public:
     }
 
 private:
-    // stores a pointer to element
-    // and a pointer to the next ElementPtr
     class ElementPtr {
     public:
         ElementPtr() {}
@@ -147,8 +132,6 @@ private:
     std::conditional_t<with_stop_token, std::condition_variable_any, std::condition_variable> cv;
 };
 
-// a simple thread-safe,
-// single reader, multiple writer queue
 
 template <typename T, bool with_stop_token = false>
 class MPSCQueue {
@@ -191,7 +174,6 @@ public:
         return spsc_queue.PopWait(stop_token);
     }
 
-    // not thread-safe
     void Clear() {
         spsc_queue.Clear();
     }
@@ -200,4 +182,4 @@ private:
     SPSCQueue<T, with_stop_token> spsc_queue;
     std::mutex write_lock;
 };
-} // namespace Common
+}

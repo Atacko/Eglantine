@@ -17,7 +17,7 @@ namespace Dynarmic::Backend::X64 {
 #if defined(__linux__) && !defined(__ANDROID__)
 namespace detail {
 void PerfMapRegister(const void* start, const void* end, std::string_view friendly_name);
-}  // namespace detail
+}
 bool PerfMapEnabled() noexcept;
 template<typename T>
 void PerfMapRegister(T start, const void* end, std::string_view friendly_name) noexcept {
@@ -26,9 +26,8 @@ void PerfMapRegister(T start, const void* end, std::string_view friendly_name) n
 void PerfMapClear();
 #else
 constexpr bool PerfMapEnabled() noexcept { return false; }
-// Resolve to no-op (compiler thinks fmt has side effects)
 template<typename T> inline void PerfMapRegister(T, const void*, std::string_view) noexcept {}
 inline void PerfMapClear() noexcept {}
 #endif
 
-}  // namespace Dynarmic::Backend::X64
+}

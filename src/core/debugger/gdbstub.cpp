@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
-#include <codecvt>
 #include <locale>
 #include <numeric>
 #include <optional>
@@ -133,22 +132,18 @@ std::vector<DebuggerAction> GDBStub::ClientData(std::span<const u8> data) {
 
 void GDBStub::ProcessData(std::vector<DebuggerAction>& actions) {
     const char c = current_command[0];
-    // Acknowledgement
     if (c == GDB_STUB_ACK || c == GDB_STUB_NACK) {
         current_command.erase(current_command.begin());
-    // Interrupt
     } else if (c == GDB_STUB_INT3) {
         LOG_INFO(Debug_GDBStub, "Received interrupt");
         current_command.erase(current_command.begin());
         actions.push_back(DebuggerAction::Interrupt);
         SendStatus(GDB_STUB_ACK);
-    // Otherwise, require the data to be the start of a command
     } else if (c != GDB_STUB_START) {
         LOG_ERROR(Debug_GDBStub, "Invalid command buffer contents: {}", current_command.data());
         current_command.clear();
         SendStatus(GDB_STUB_NACK);
     } else {
-        // Continue reading until command is complete
         while (CommandEnd() == current_command.end()) {
             const auto new_data{backend.ReadFromClient()};
             if (new_data.empty()) {
@@ -157,7 +152,6 @@ void GDBStub::ProcessData(std::vector<DebuggerAction>& actions) {
             }
             current_command.insert(current_command.end(), new_data.begin(), new_data.end());
         }
-        // Execute and respond to GDB
         if (auto const cmd = DetachCommand(); cmd) {
             SendStatus(GDB_STUB_ACK);
             ExecuteCommand(*cmd, actions);
@@ -238,19 +232,13 @@ void GDBStub::ExecuteCommand(std::string_view packet, std::vector<DebuggerAction
 
         std::vector<u8> mem(size);
         if (debug_process->GetMemory().ReadBlock(addr, mem.data(), size)) {
-            // Restore any bytes belonging to replaced instructions.
             for (auto it = replaced_instructions.lower_bound(addr); it != replaced_instructions.end() && it->first < addr + size; it++) {
-                // Get the bytes of the instruction we previously replaced.
                 const u32 original_bytes = it->second;
 
-                // Calculate where to start writing to the output buffer.
                 const size_t output_offset = it->first - addr;
 
-                // Calculate how many bytes to write.
-                // The loop condition ensures output_offset < size.
                 const size_t n = std::min<size_t>(size - output_offset, sizeof(u32));
 
-                // Write the bytes to the output buffer.
                 std::memcpy(mem.data() + output_offset, &original_bytes, n);
             }
 
@@ -409,7 +397,6 @@ static std::string PaginateBuffer(std::string_view buffer, std::string_view requ
 
 void GDBStub::HandleQuery(std::string_view sv) {
     if (sv.starts_with("TStatus")) {
-        // no tracepoint support
         SendReply("T0");
     } else if (sv.starts_with("Supported")) {
         SendReply("PacketSize=4000;qXfer:features:read+;qXfer:threads:read+;qXfer:libraries:read+;"
@@ -433,14 +420,12 @@ void GDBStub::HandleQuery(std::string_view sv) {
 
         SendReply(PaginateBuffer(buffer, sv.substr(21)));
     } else if (sv.starts_with("fThreadInfo")) {
-        // beginning of list
         const auto& threads = debug_process->GetThreadList();
         std::vector<std::string> thread_ids;
         for (const auto& thread : threads)
             thread_ids.push_back(fmt::format("{:x}", thread.GetThreadId()));
         SendReply(fmt::format("m{}", fmt::join(thread_ids, ",")));
     } else if (sv.starts_with("sThreadInfo")) {
-        // end of list
         SendReply("l");
     } else if (sv.starts_with("Xfer:threads:read::")) {
         std::string buffer;
@@ -475,8 +460,6 @@ void GDBStub::HandleQuery(std::string_view sv) {
 }
 
 void GDBStub::HandleVCont(std::string_view sv, std::vector<DebuggerAction>& actions) {
-    // Continuing and stepping are supported (signal is ignored, but required for GDB to use vCont).
-    // Reference: https://sourceware.org/gdb/current/onlinedocs/gdb.html/Packets.html#vCont-packet
     if (sv == "?") {
         SendReply("vCont;c;C;s;S");
         return;
@@ -548,11 +531,8 @@ void GDBStub::HandleVCont(std::string_view sv, std::vector<DebuggerAction>& acti
         if (thread_sep == std::string_view::npos || thread_token == "-1") {
             directive.all_threads = true;
         } else if (thread_token == "0") {
-            // A thread-id of 0 selects an arbitrary thread. While stopped, use the
-            // current active thread as that arbitrary choice.
             directive.thread = backend.GetActiveThread();
         } else if (thread_token.starts_with('p')) {
-            // We do not currently support multiprocess thread selectors.
             SendReply(GDB_STUB_REPLY_ERR);
             return;
         } else if (is_hex_string(thread_token)) {
@@ -570,8 +550,6 @@ void GDBStub::HandleVCont(std::string_view sv, std::vector<DebuggerAction>& acti
         return;
     }
 
-    // Resolve the packet exactly as specified by the protocol: for each thread,
-    // the leftmost action with a matching thread-id wins.
     Kernel::KThread* stepped_thread = nullptr;
     std::vector<Kernel::KThread*> continue_threads;
     auto& thread_list = debug_process->GetThreadList();
@@ -590,7 +568,6 @@ void GDBStub::HandleVCont(std::string_view sv, std::vector<DebuggerAction>& acti
             break;
         case VContAction::Step:
             if (stepped_thread) {
-                // The core can step at most one thread at a time.
                 SendReply(GDB_STUB_REPLY_ERR);
                 return;
             }
@@ -609,7 +586,6 @@ void GDBStub::HandleVCont(std::string_view sv, std::vector<DebuggerAction>& acti
         resume_threads = std::move(continue_threads);
         actions.push_back(DebuggerAction::ContinueThreads);
     } else {
-        // A resume packet that leaves all threads stopped is not useful to execute.
         SendReply(GDB_STUB_REPLY_ERR);
     }
 }
@@ -738,7 +714,6 @@ void GDBStub::HandleRcmd(const std::vector<u8>& command) {
             cur_addr = next_address;
         }
     } else if (command_str == "handles" || command_str == "get handles") {
-        // Every handle of the process: its object type and, for service events, their name.
         reply = "Handles:\n";
         auto& handle_table = debug_process->GetHandleTable();
         for (size_t i = 0; i < handle_table.GetTableSize(); ++i) {
@@ -772,23 +747,17 @@ Kernel::KThread* GDBStub::GetThreadByID(u64 thread_id) {
 }
 
 std::vector<char>::const_iterator GDBStub::CommandEnd() const {
-    // Find the end marker
     const auto end = std::find(current_command.begin(), current_command.end(), GDB_STUB_END);
-    // Require the checksum to be present
     return (std::min)(end + 2, current_command.end());
 }
 
 std::optional<std::string> GDBStub::DetachCommand() {
-    // Slice the string part from the beginning to the end marker
     const auto end{CommandEnd()};
 
-    // Extract possible command data
     std::string data(current_command.data(), end - current_command.begin() + 1);
 
-    // Shift over the remaining contents
     current_command.erase(current_command.begin(), end + 1);
 
-    // Validate received command
     if (data[0] != GDB_STUB_START) {
         LOG_ERROR(Debug_GDBStub, "Invalid start data: {}", data[0]);
         return std::nullopt;
@@ -797,7 +766,6 @@ std::optional<std::string> GDBStub::DetachCommand() {
     u8 calculated = CalculateChecksum(std::string_view(data).substr(1, data.size() - 4));
     u8 received = static_cast<u8>(strtoll(data.data() + data.size() - 2, nullptr, 16));
 
-    // Verify checksum
     if (calculated != received) {
         LOG_ERROR(Debug_GDBStub, "Checksum mismatch: calculated {:02x}, received {:02x}", calculated, received);
         return std::nullopt;
@@ -811,7 +779,6 @@ void GDBStub::SendReply(std::string_view data) {
     const auto output = fmt::format("{}{}{}{:02x}", GDB_STUB_START, escaped, GDB_STUB_END, CalculateChecksum(escaped));
     LOG_TRACE(Debug_GDBStub, "Writing reply: {}", output);
 
-    // C++ string support is complete rubbish
     const u8* output_begin = reinterpret_cast<const u8*>(output.data());
     const u8* output_end = output_begin + output.size();
     backend.WriteToClient(std::span<const u8>(output_begin, output_end));
@@ -825,4 +792,4 @@ void GDBStub::SendStatus(char status) {
     }
 }
 
-} // namespace Core
+}

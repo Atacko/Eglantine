@@ -22,6 +22,16 @@ On desktop, open **Settings > Debug** and enable **Enable Graphics Debugging**. 
 
 Run the problematic game again with graphics debugging enabled. It can make the game run extremely slowly.
 
+### GPU pass timing
+
+`EDEN_NX2_GPU_PASS_TIMING=1` writes Vulkan timestamps around each render pass and around compute
+dispatches, texture copies, ASTC transcodes, buffer copies and presentation. Every two seconds the
+log gets a `GPU pass timing` line with the GPU milliseconds per second spent in render passes,
+grouped by render area and attachment count, and in each kind of work outside them. Divide by the
+frame rate for milliseconds per frame. The timestamps cost a little GPU time, so compare runs that
+both have it on. It covers the scheduler's command buffers only, not frame generation or other
+queues.
+
 ### Debug logs
 
 On desktop, open **Settings > Debug > Open Log Location**. On Android, use **Share Debug Logs**. Include the logs in bug reports, except for some UI-only issues; they are still helpful for those reports.
@@ -42,6 +52,17 @@ lldb:  pro hand -p true -s false -n false SIGSEGV
 ```
 
 ## Debugging guest code
+
+### CPU JIT code cache
+
+Each emulated core compiles guest code into its own code cache. When a cache is full, that core drops all of its compiled code and recompiles everything it runs next, which shows up as one to five frames of 100–300 ms with the guest busy and the GPU idle. On supported hosts, **Performance > RAM > Cache** offers presets and a Custom range of 32–1,024 MiB, with a default of 512 MiB. The **JIT code cache budget** field estimates the combined capacity of all six caches for one emulated process. `EDEN_JIT_CODE_CACHE_MB=<n>` overrides the saved value for that launch. The limit is applied when the game starts, and memory is committed as code is emitted. ARM64, Solaris, NetBSD, DragonFly BSD, and OpenBSD use a fixed 128 MiB cache.
+
+With the frame spike recorder on (`EDEN_NX2_SPIKES=<ms>` or the MCP `frame_spikes` tool), these events appear in each spike:
+
+- `JIT code cache full (all code dropped)`: a core's cache filled and was emptied. The recompile burst usually lands in the next few frames.
+- `JIT blocks compiled`, `JIT invalidations`, `JIT cache clears`: compiles, and drops requested by the guest (code unmapped or made executable).
+
+**Settings > Debug > Enable JIT Compile Diagnostics** (or `EDEN_JIT_COMPILE_ORIGIN=1`) adds a diagnostic for compile bursts. The checkbox is not saved and takes effect when a game starts. It costs a lock and a map lookup per compiled block, so leave it off otherwise. It splits compiles into code already compiled on another core (each core compiles its own copy), code this core compiled before, and the subset with the same FPCR and mode (a block that was dropped). It also logs each core's cache use in 16 MiB steps (`JIT instance <n> code cache: <m> MiB used`), the first 60 identical recompiles, and every cache clear or range invalidation (first 400).
 
 ### GDB
 

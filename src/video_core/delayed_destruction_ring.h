@@ -13,7 +13,6 @@
 
 namespace VideoCommon {
 
-/// Container to push objects to be destroyed a few ticks in the future
 template <typename T, size_t TICKS_TO_DESTROY>
 class DelayedDestructionRing {
 public:
@@ -31,4 +30,4 @@ private:
     std::array<std::vector<T>, TICKS_TO_DESTROY> elements;
 };
 
-} // namespace VideoCommon
+}

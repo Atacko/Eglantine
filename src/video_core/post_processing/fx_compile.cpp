@@ -102,4 +102,4 @@ FxCompileResult CompileFxEffect(const std::filesystem::path& path, u32 width, u3
     return result;
 }
 
-} // namespace VideoCore
+}

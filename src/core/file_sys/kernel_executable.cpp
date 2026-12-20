@@ -82,7 +82,7 @@ bool DecompressBLZ(std::vector<u8>& data) {
 
     return true;
 }
-} // Anonymous namespace
+}
 
 KIP::KIP(const VirtualFile& file) : status(Loader::ResultStatus::Success) {
     if (file == nullptr) {
@@ -230,4 +230,4 @@ const std::vector<KIP>& INI::GetKIPs() const {
     return kips;
 }
 
-} // namespace FileSys
+}

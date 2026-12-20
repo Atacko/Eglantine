@@ -4,8 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// GPU profiling as data: toggles the NX2 GPU-thread profiler at runtime and returns each
-// thread's last report (zones, counters) as JSON.
 
 #include <algorithm>
 #include <chrono>
@@ -42,8 +40,6 @@ namespace {
 
 namespace Profile = VideoCommon::Nx2Profile;
 
-/// One GPU thread's profiler report as JSON: zones sorted by cost (only the `top` costliest
-/// when non-zero), non-zero counters, and the report's age relative to `now` (ns).
 json SnapshotJson(const Profile::Snapshot& snap, u64 now, size_t top) {
     std::vector<Profile::Snapshot::ZoneStat> zones = snap.zones;
     std::sort(zones.begin(), zones.end(),
@@ -61,7 +57,6 @@ json SnapshotJson(const Profile::Snapshot& snap, u64 now, size_t top) {
             counters[name] = value;
         }
     }
-    // Split GPU thread: how often the front waited for the back (the "split drain" zone).
     double total_drains = 0.0;
     for (const auto& z : snap.zones) {
         if (std::string_view{z.name} == "split drain") {
@@ -76,9 +71,6 @@ json SnapshotJson(const Profile::Snapshot& snap, u64 now, size_t top) {
                 {"split_drains_total_per_s", total_drains}};
 }
 
-/// gpu_profile tool: applies enable/window_ms, then returns every GPU thread's last report.
-/// With `fresh`, polls for up to 2 windows + 3 s until each report covers only time after the
-/// call. Takes the profiler's snapshot mutex while reading.
 ToolResult GpuProfile(ToolContext& ctx, const json& args) {
     using namespace std::chrono;
     const bool was_enabled = Profile::Enabled();
@@ -92,13 +84,11 @@ ToolResult GpuProfile(ToolContext& ctx, const json& args) {
     const bool enabled = Profile::Enabled();
     const u64 window_ms = Profile::g_window_ns.load(std::memory_order_relaxed) / 1'000'000ULL;
 
-    // Fresh data: wait for a report that covers only time after this call.
     const bool fresh = args.value("fresh", enabled && !was_enabled);
     const u64 called = Profile::Now();
     if (fresh && enabled && ctx.GameRunning()) {
         const auto deadline = steady_clock::now() + milliseconds{2 * window_ms + 3000};
         while (steady_clock::now() < deadline) {
-            // The front ("GPU thread") always reports; the split's back thread too when active.
             size_t newer = 0;
             size_t total = 0;
             bool front_fresh = false;
@@ -169,7 +159,6 @@ json GuestThreadsJson(const std::vector<VideoCommon::Nx2Spikes::GuestThreadTimes
 }
 
 #ifdef _WIN32
-/// CPU time (100 ns units) and name of every thread of this process.
 std::map<u32, std::pair<std::string, u64>> SampleHostThreads() {
     std::map<u32, std::pair<std::string, u64>> out;
     const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
@@ -211,10 +200,6 @@ std::map<u32, std::pair<std::string, u64>> SampleHostThreads() {
 }
 #endif
 
-/// Frame pacing, GPU profile, host thread CPU and an optional baseline check over one window:
-/// the repeatable "before/after" measurement for performance work.
-/// Blocks the calling thread for `seconds` (ends early on server stop), then up to 3 s more for
-/// the GPU report. Restores the profiler's previous enable state and window afterwards.
 ToolResult PerfSample(ToolContext& ctx, const json& args) {
     using namespace std::chrono;
     const int seconds = args.value("seconds", 10);
@@ -222,7 +207,6 @@ ToolResult PerfSample(ToolContext& ctx, const json& args) {
     const bool was_enabled = Profile::Enabled();
     const u64 old_window = Profile::g_window_ns.load(std::memory_order_relaxed);
     if (profile) {
-        // One report covering exactly this window (toggling restarts every thread's totals).
         Profile::g_window_ns.store(static_cast<u64>(seconds) * 1'000'000'000ULL,
                                    std::memory_order_relaxed);
         Profile::SetEnabled(false);
@@ -243,7 +227,6 @@ ToolResult PerfSample(ToolContext& ctx, const json& args) {
         const u64 frame = PresentedFrames();
         if (frame != last_frame) {
             const auto now = steady_clock::now();
-            // Several presents within one poll share the time between them.
             const double ms = duration<double, std::milli>(now - last_time).count() /
                               static_cast<double>(frame - last_frame);
             for (u64 i = last_frame; i < frame; ++i) {
@@ -317,7 +300,6 @@ ToolResult PerfSample(ToolContext& ctx, const json& args) {
     }
 #endif
     {
-        // Per second of the window, so windows of different lengths compare.
         json guest = GuestThreadsJson(window_report.guest);
         for (auto& thread : guest) {
             thread["cpu_pct"] =
@@ -383,9 +365,8 @@ ToolResult PerfSample(ToolContext& ctx, const json& args) {
     return structured;
 }
 
-} // namespace
+}
 
-/// Runs perf_sample and returns its structured result, or an {"error"} object.
 json RunPerfSample(ToolContext& ctx, const json& args) {
     ToolResult r = PerfSample(ctx, args);
     return r.structured ? *r.structured : json{{"error", "no data"}};
@@ -439,7 +420,6 @@ json SpikeJson(const VideoCommon::Nx2Spikes::Spike& s) {
     return out;
 }
 
-/// frame_spikes tool: applies enable/threshold/clear, then returns the recorder's spikes.
 ToolResult FrameSpikes(ToolContext&, const json& args) {
     namespace Spikes = VideoCommon::Nx2Spikes;
     if (args.contains("min_ms") || args.contains("ratio")) {
@@ -483,7 +463,6 @@ ToolResult FrameSpikes(ToolContext&, const json& args) {
     return ToolResult::Structured(std::move(out));
 }
 
-/// cold_hints tool: reads or overrides the cold hint mode (HostMemory::HintCold).
 ToolResult ColdHints(ToolContext&, const json& args) {
     using Mode = Settings::ColdHintMode;
     if (args.contains("mode")) {
@@ -507,14 +486,12 @@ ToolResult ColdHints(ToolContext&, const json& args) {
          "(off, low, always) or this tool override it until the emulator exits."}});
 }
 
-/// baseline_save tool: wraps BaselineSave, turning its error into a tool error.
 ToolResult BaselineSaveTool(ToolContext& ctx, const json& args) {
     std::string error;
     const json r = BaselineSave(ctx, args.at("name").get<std::string>(), error);
     return r.is_null() ? ToolResult::Error(error) : ToolResult::Structured(r);
 }
 
-/// baseline_check tool: the BaselineCheck result plus the current frame as a PNG.
 ToolResult BaselineCheckTool(ToolContext& ctx, const json& args) {
     std::string error;
     std::vector<u8> png;
@@ -530,9 +507,8 @@ ToolResult BaselineCheckTool(ToolContext& ctx, const json& args) {
     return result;
 }
 
-} // namespace
+}
 
-/// Registers perf_sample, baseline_save, baseline_check and gpu_profile.
 void RegisterPerfTools(ToolRegistry& registry) {
     registry.Add(Tool{
         .name = "perf_sample",
@@ -647,4 +623,4 @@ void RegisterPerfTools(ToolRegistry& registry) {
     });
 }
 
-} // namespace Mcp
+}

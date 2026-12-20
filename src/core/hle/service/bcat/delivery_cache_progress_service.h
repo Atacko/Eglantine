@@ -16,7 +16,7 @@ class System;
 namespace Kernel {
 class KEvent;
 class KReadableEvent;
-} // namespace Kernel
+}
 
 namespace Service::BCAT {
 struct DeliveryCacheProgressImpl;
@@ -35,4 +35,4 @@ private:
     const DeliveryCacheProgressImpl& impl;
 };
 
-} // namespace Service::BCAT
+}

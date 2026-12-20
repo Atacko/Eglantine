@@ -133,4 +133,4 @@ void ProgramManager::UnbindCompute() {
         glUseProgram(0);
     }
 }
-} // namespace OpenGL
+}

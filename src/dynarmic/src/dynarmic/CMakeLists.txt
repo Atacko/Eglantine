@@ -99,7 +99,6 @@ add_library(dynarmic STATIC
     ir/type.h
     ir/value.cpp
     ir/value.h
-    # A32
     frontend/A32/a32_ir_emitter.cpp
     frontend/A32/a32_ir_emitter.h
     frontend/A32/a32_location_descriptor.cpp
@@ -128,7 +127,6 @@ add_library(dynarmic STATIC
     interface/A32/config.h
     interface/A32/coprocessor.h
     interface/A32/coprocessor_util.h
-    # A64
     frontend/A64/a64_ir_emitter.cpp
     frontend/A64/a64_ir_emitter.h
     frontend/A64/a64_location_descriptor.cpp
@@ -142,7 +140,6 @@ add_library(dynarmic STATIC
 )
 
 if (NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
-    # Apply this before the architecture-specific emitters are added. Xbyak still throws.
     get_target_property(dynarmic_portable_sources dynarmic SOURCES)
     list(FILTER dynarmic_portable_sources INCLUDE REGEX "^(common|frontend|ir)/.*\\.cpp$")
     if (DYNARMIC_USE_LLVM)
@@ -161,8 +158,6 @@ if (NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
 endif()
 
 if ("x86_64" IN_LIST ARCHITECTURE)
-    # Newer versions of xbyak (>= 7.25.0) have stricter checks that currently
-    # fail in dynarmic
     target_compile_definitions(dynarmic PRIVATE XBYAK_STRICT_CHECK_MEM_REG_SIZE=0)
 
     target_compile_definitions(dynarmic PRIVATE XBYAK_OLD_DISP_CHECK=1)
@@ -209,14 +204,12 @@ if ("x86_64" IN_LIST ARCHITECTURE)
         backend/x64/verbose_debugging_output.h
         common/spin_lock_x64.cpp
         common/spin_lock_x64.h
-        # A32
         backend/x64/a32_emit_x64.cpp
         backend/x64/a32_emit_x64.h
         backend/x64/a32_emit_x64_memory.cpp
         backend/x64/a32_interface.cpp
         backend/x64/a32_jitstate.cpp
         backend/x64/a32_jitstate.h
-        # A64
         backend/x64/a64_emit_x64.cpp
         backend/x64/a64_emit_x64.h
         backend/x64/a64_emit_x64_memory.cpp
@@ -267,12 +260,10 @@ if ("arm64" IN_LIST ARCHITECTURE)
         backend/arm64/verbose_debugging_output.h
         common/spin_lock_arm64.cpp
         common/spin_lock_arm64.h
-        # A32
         backend/arm64/a32_address_space.cpp
         backend/arm64/a32_address_space.h
         backend/arm64/a32_core.h
         backend/arm64/a32_interface.cpp
-        # A64
         backend/arm64/a64_address_space.cpp
         backend/arm64/a64_address_space.h
         backend/arm64/a64_core.h
@@ -307,7 +298,6 @@ if ("riscv64" IN_LIST ARCHITECTURE)
         backend/riscv64/reg_alloc.cpp
         backend/riscv64/reg_alloc.h
         backend/riscv64/stack_layout.h
-        # A32
         backend/riscv64/a32_address_space.cpp
         backend/riscv64/a32_address_space.h
         backend/riscv64/a32_core.h
@@ -389,7 +379,6 @@ elseif (APPLE)
         )
     endif()
 elseif (UNIX AND NOT HAIKUOS)
-    # Haiku lacks <ucontext.h>
     if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_link_libraries(dynarmic PRIVATE rt)
     endif()

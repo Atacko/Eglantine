@@ -20,7 +20,7 @@ class KProcess;
 
 namespace Tegra::Host1x {
 class Host1x;
-} // namespace Tegra::Host1x
+}
 
 namespace Service::Nvidia::NvCore {
 
@@ -82,4 +82,4 @@ private:
     std::unique_ptr<ContainerImpl> impl;
 };
 
-} // namespace Service::Nvidia::NvCore
+}

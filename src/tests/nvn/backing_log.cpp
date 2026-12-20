@@ -21,4 +21,4 @@ TEST_CASE("NVN backing log classifies pool backing and unknown ranges", "[nvn][b
     CHECK(BackingClassName(BackingClass::RawGlobalTable) == "raw-global table");
 }
 
-} // namespace Vulkan::Nvn
+}

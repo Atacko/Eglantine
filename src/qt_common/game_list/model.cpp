@@ -83,31 +83,21 @@ void GameListModel::WorkerEvent() {
 }
 
 void GameListModel::AddDirEntry(GameListDir* entry_items) {
-    if (m_flat) {
-        delete entry_items;
-        return;
-    }
     invisibleRootItem()->appendRow(entry_items);
 }
 
 void GameListModel::AddEntry(const QList<QStandardItem*>& entry_items, GameListDir* parent) {
-    if (m_flat) {
-        invisibleRootItem()->appendRow(entry_items);
-    } else {
-        parent->appendRow(entry_items);
-    }
+    parent->appendRow(entry_items);
 }
 
 void GameListModel::DonePopulating(const QStringList& watch_list) {
     emit ShowList(!IsEmpty());
 
-    if (!m_flat) {
-        invisibleRootItem()->appendRow(new GameListAddDir());
-        invisibleRootItem()->insertRow(0, new GameListFavorites());
+    invisibleRootItem()->appendRow(new GameListAddDir());
+    invisibleRootItem()->insertRow(0, new GameListFavorites());
 
-        for (const auto id : std::as_const(UISettings::values.favorited_ids)) {
-            AddFavorite(id);
-        }
+    for (const auto id : std::as_const(UISettings::values.favorited_ids)) {
+        AddFavorite(id);
     }
 
     emit PopulatingCompleted(watch_list);
@@ -180,16 +170,12 @@ void GameListModel::StopWorker() {
         return;
     }
 
-    // The worker may still be inside ProcessEvents further up the stack (a nested event loop
-    // can trigger a repopulate), so stop it now but defer freeing it to the event loop.
     current_worker->disconnect();
     current_worker->Stop();
     current_worker.release()->deleteLater();
 }
 
 void GameListModel::Repopulate() {
-    // CreateFactories replaces the content providers a running game reads from. Stopping
-    // emulation repopulates the list anyway, so skip watcher-driven reloads until then.
     if (!scan_enabled || QtCommon::system->IsPoweredOn()) {
         LOG_INFO(Frontend, "Emulation is running, deferring game list reload.");
         return;
@@ -238,8 +224,4 @@ void GameListModel::RetranslateUI() {
 
 QFileSystemWatcher* GameListModel::GetWatcher() const {
     return watcher;
-}
-
-void GameListModel::SetFlat(bool flat) {
-    m_flat = flat;
 }

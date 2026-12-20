@@ -30,4 +30,4 @@ private:
     std::vector<Pool> pools;
 };
 
-} // namespace Vulkan
+}

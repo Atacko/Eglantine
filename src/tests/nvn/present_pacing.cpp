@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The pacing of an NVN HLE present: Frame Rate Cap, speed limit and "Sync to framerate of video
-// playback" (core/hle/nvn/present_pacing.h).
 
 #include <chrono>
 
@@ -20,7 +18,7 @@ using std::chrono::nanoseconds;
 
 constexpr s64 FRAME_60 = 16'666'666;
 
-} // namespace
+}
 
 TEST_CASE("NVN present pacing: Auto cap leaves the pacing to the speed limiter", "[nvn][present]") {
     const auto plan = PlanPresentPacing({.present_interval = 1, .frame_rate_cap = 0});
@@ -173,31 +171,48 @@ TEST_CASE("MKW adaptive present only shortens the two-vblank gameplay interval",
     REQUIRE(AdaptivePresentInterval(3, true, false) == 3);
 }
 
-TEST_CASE("MKW early submit keeps bounded overlap through long passes and shadows", "[nvn][mkw]") {
-    using Vulkan::Nvn::CoalescedEarlySubmitDue;
-    using Vulkan::Nvn::MkwEarlySubmitDue;
-    CHECK_FALSE(MkwEarlySubmitDue(0, 299, 300, 4000, false, false));
-    CHECK(MkwEarlySubmitDue(0, 300, 300, 4000, false, false));
-    CHECK_FALSE(MkwEarlySubmitDue(1, 1499, 1500, 4000, false, false));
-    CHECK(MkwEarlySubmitDue(1, 1500, 1500, 4000, false, false));
-    CHECK_FALSE(MkwEarlySubmitDue(0, 3999, 300, 4000, true, false));
-    CHECK(MkwEarlySubmitDue(0, 4000, 300, 4000, true, false));
-    CHECK_FALSE(MkwEarlySubmitDue(0, 3999, 300, 4000, false, true));
-    CHECK(MkwEarlySubmitDue(0, 4000, 300, 4000, false, true));
-    CHECK_FALSE(MkwEarlySubmitDue(0, 5000, 300, 0, true, true));
-    CHECK_FALSE(MkwEarlySubmitDue(2, 100000, 300, 4000, false, false));
-    CHECK_FALSE(MkwEarlySubmitDue(2, 100000, 300, 4000, true, true));
+TEST_CASE("NVN short Mario Kart queues can feed a pending fence earlier", "[nvn][mkw]") {
+    using Vulkan::Nvn::BusySubmitDelayUs;
+    using Vulkan::Nvn::ReadyBatchDue;
+    using Vulkan::Nvn::SubmitAtEventWait;
+    CHECK_FALSE(ReadyBatchDue(299, 10, 10, 300, 1500));
+    CHECK(ReadyBatchDue(300, 10, 10, 300, 1500));
+    CHECK(ReadyBatchDue(300, 10, 11, 300, 1500));
+    CHECK_FALSE(ReadyBatchDue(1499, 14, 10, 300, 1500));
+    CHECK(ReadyBatchDue(1500, 14, 10, 300, 1500));
+    CHECK_FALSE(SubmitAtEventWait(3, 10, 10));
+    CHECK(SubmitAtEventWait(4, 10, 10));
+    CHECK(SubmitAtEventWait(4, 10, 11));
+    CHECK(SubmitAtEventWait(4, 13, 10));
+    CHECK_FALSE(SubmitAtEventWait(4, 14, 10));
+    CHECK(BusySubmitDelayUs(true, 1) == 2000);
+    CHECK(BusySubmitDelayUs(true, 3) == 2000);
+    CHECK(BusySubmitDelayUs(true, 4) == 8000);
+    CHECK(BusySubmitDelayUs(false, 1) == 4000);
+    CHECK(BusySubmitDelayUs(false, 4) == 4000);
+}
 
-    // Non-MKW titles uncap piece count at natural boundaries while still coalescing open passes and
-    // live storage shadows up to early_pass_us.
-    CHECK_FALSE(CoalescedEarlySubmitDue(1499, 1500, 4000, false, false));
-    CHECK(CoalescedEarlySubmitDue(1500, 1500, 4000, false, false));
-    CHECK_FALSE(CoalescedEarlySubmitDue(3999, 1500, 4000, true, false));
-    CHECK(CoalescedEarlySubmitDue(4000, 1500, 4000, true, false));
-    CHECK_FALSE(CoalescedEarlySubmitDue(3999, 1500, 4000, false, true));
-    CHECK(CoalescedEarlySubmitDue(4000, 1500, 4000, false, true));
-    CHECK_FALSE(CoalescedEarlySubmitDue(100000, 1500, 0, true, false));
-    CHECK_FALSE(CoalescedEarlySubmitDue(100000, 1500, 0, false, true));
+TEST_CASE("NVN early submits maintain overlap without frequent splits of passes and shadows",
+          "[nvn][mkw]") {
+    using Vulkan::Nvn::CoalescedEarlySubmitDue;
+    CHECK_FALSE(CoalescedEarlySubmitDue(0, 299, 300, 4000, false, false));
+    CHECK(CoalescedEarlySubmitDue(0, 300, 300, 4000, false, false));
+    CHECK_FALSE(CoalescedEarlySubmitDue(1, 1499, 1500, 4000, false, false));
+    CHECK(CoalescedEarlySubmitDue(1, 1500, 1500, 4000, false, false));
+
+    CHECK_FALSE(CoalescedEarlySubmitDue(2, 3499, 1500, 4000, false, false));
+    CHECK(CoalescedEarlySubmitDue(2, 3500, 1500, 4000, false, false));
+    CHECK_FALSE(CoalescedEarlySubmitDue(3, 3999, 5000, 4000, false, false));
+    CHECK(CoalescedEarlySubmitDue(4, 5000, 5000, 4000, false, false));
+
+    for (const u32 pieces : {0u, 1u, 2u, 8u}) {
+        CHECK_FALSE(CoalescedEarlySubmitDue(pieces, 3999, 1500, 4000, true, false));
+        CHECK(CoalescedEarlySubmitDue(pieces, 4000, 1500, 4000, true, false));
+        CHECK_FALSE(CoalescedEarlySubmitDue(pieces, 3999, 1500, 4000, false, true));
+        CHECK(CoalescedEarlySubmitDue(pieces, 4000, 1500, 4000, false, true));
+        CHECK_FALSE(CoalescedEarlySubmitDue(pieces, 100000, 1500, 0, true, false));
+        CHECK_FALSE(CoalescedEarlySubmitDue(pieces, 100000, 1500, 0, false, true));
+    }
 }
 
 TEST_CASE("NVN present depth limit: EDEN_NX2_MAX_FRAMES_IN_FLIGHT parsing", "[nvn][present]") {
@@ -212,7 +227,6 @@ TEST_CASE("NVN present depth limit: EDEN_NX2_MAX_FRAMES_IN_FLIGHT parsing", "[nv
     REQUIRE(ParseMaxFramesInFlight("2") == 2u);
     REQUIRE(ParseMaxFramesInFlight("7") == 7u);
     REQUIRE(ParseMaxFramesInFlight("99") == Core::NvnHle::PresentDepthLimit::MaxDepth);
-    // `self`: the present waits for itself (depth 0), unlike "0" which is no limit at all.
     REQUIRE(ParseMaxFramesInFlight("self") == 0u);
     REQUIRE_FALSE(ParseMaxFramesInFlight("Self").has_value());
 }

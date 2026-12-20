@@ -19,7 +19,6 @@ AndroidConfig::AndroidConfig(const std::string& config_name, ConfigType config_t
 }
 
 void AndroidConfig::ReloadAllValues() {
-    // Ensure the INI file is current before reloading values.
     SetUpIni();
 
     Reload();
@@ -79,7 +78,6 @@ void AndroidConfig::ReadPathValues() {
     }
     EndArray();
 
-    // Read external content directories
     Settings::values.external_content_dirs.clear();
     const int external_dirs_size = BeginArray(std::string("external_content_dirs"));
     for (int i = 0; i < external_dirs_size; ++i) {
@@ -163,14 +161,12 @@ void AndroidConfig::ReadAndroidPlayerValues(std::size_t player_index) {
         const auto profile_name =
             ReadStringSetting(std::string(player_prefix).append("profile_name"));
         if (profile_name.empty()) {
-            // Use the global input config
             player = Settings::values.players.GetValue(true)[player_index];
             player.profile_name = "";
             return;
         }
     }
 
-    // Android doesn't have default options for controllers. We have the input overlay for that.
     for (int i = 0; i < Settings::NativeButton::NumButtons; ++i) {
         const std::string default_param;
         auto& player_buttons = player.buttons[i];
@@ -216,8 +212,6 @@ void AndroidConfig::ReadAndroidControlValues() {
         EndGroup();
         return;
     }
-    // ReadDebugControlValues();
-    // ReadHidbusValues();
 
     EndGroup();
 }
@@ -263,7 +257,6 @@ void AndroidConfig::SavePathValues() {
     }
     EndArray();
 
-    // Save external content directories
     BeginArray(std::string("external_content_dirs"));
     for (size_t i = 0; i < Settings::values.external_content_dirs.size(); ++i) {
         SetArrayIndex(i);
@@ -271,17 +264,14 @@ void AndroidConfig::SavePathValues() {
     }
     EndArray();
 
-    // Save custom NAND directory
     const auto nand_path = Common::FS::GetEdenPathString(Common::FS::EdenPath::NANDDir);
     WriteStringSetting(std::string("nand_directory"), nand_path,
                        std::make_optional(std::string("")));
 
-    // Save custom SDMC directory
     const auto sdmc_path = Common::FS::GetEdenPathString(Common::FS::EdenPath::SDMCDir);
     WriteStringSetting(std::string("sdmc_directory"), sdmc_path,
                        std::make_optional(std::string("")));
 
-    // Save custom save directory
     const auto save_path = Common::FS::GetEdenPathString(Common::FS::EdenPath::SaveDir);
     if (save_path == nand_path) {
         WriteStringSetting(std::string("save_directory"), std::string(""),
@@ -340,7 +330,6 @@ void AndroidConfig::SaveAndroidPlayerValues(std::size_t player_index) {
 
     const auto& player = Settings::values.players.GetValue()[player_index];
     if (IsCustomConfig() && player.profile_name.empty()) {
-        // No custom profile selected
         return;
     }
 
@@ -372,8 +361,6 @@ void AndroidConfig::SaveAndroidControlValues() {
         EndGroup();
         return;
     }
-    // SaveDebugControlValues();
-    // SaveHidbusValues();
 
     EndGroup();
 }

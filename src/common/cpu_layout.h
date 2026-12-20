@@ -58,11 +58,10 @@ inline std::optional<CpuThreadLayout> MakeCpuThreadLayout(u64 allowed,
             return std::nullopt;
         }
     }
-    // Six guest cores and draw preparation share the cache domain alongside the backend core.
     if (covered != allowed || foreground_cores < 8 || support_cores < 2) {
         return std::nullopt;
     }
     return CpuThreadLayout{foreground & ~backend, backend, support, front};
 }
 
-} // namespace Common
+}

@@ -91,14 +91,12 @@ MomentProcessor::MomentStatistic MomentProcessor::GetStatistic(const std::vector
                                                                std::size_t start_y,
                                                                std::size_t width,
                                                                std::size_t height) const {
-    // The actual implementation is always 320x240
     static constexpr std::size_t RealWidth = 320;
     static constexpr std::size_t RealHeight = 240;
     static constexpr std::size_t Threshold = 30;
     MomentStatistic statistic{};
     std::size_t active_points{};
 
-    // Sum all data points on the block that meet with the threshold
     for (std::size_t y = 0; y < width; y++) {
         for (std::size_t x = 0; x < height; x++) {
             const size_t x_pos = x + start_x;
@@ -119,12 +117,10 @@ MomentProcessor::MomentStatistic MomentProcessor::GetStatistic(const std::vector
         }
     }
 
-    // Return an empty field if no points were available
     if (active_points == 0) {
         return {};
     }
 
-    // Finally calculate the actual centroid and average intensity
     statistic.centroid.x /= static_cast<float>(active_points);
     statistic.centroid.y /= static_cast<float>(active_points);
     statistic.average_intensity /= static_cast<f32>(width * height);
@@ -146,4 +142,4 @@ void MomentProcessor::SetConfig(Core::IrSensor::PackedMomentProcessorConfig conf
     npad_device->SetCameraFormat(format);
 }
 
-} // namespace Service::IRS
+}

@@ -147,7 +147,6 @@ std::shared_ptr<ILibraryAppletAccessor> CreateGuestApplet(Core::System& system,
                                                           LibraryAppletMode mode) {
     const auto program_id = static_cast<u64>(AppletIdToProgramId(applet_id));
     if (program_id == 0) {
-        // Unknown applet
         return {};
     }
 
@@ -170,7 +169,6 @@ std::shared_ptr<ILibraryAppletAccessor> CreateGuestApplet(Core::System& system,
         window_system.TrackApplet(applet, false);
         return std::make_shared<ILibraryAppletAccessor>(system, broker, applet);
     }
-    // Couldn't initialize the guest process
     return {};
 }
 
@@ -199,7 +197,7 @@ std::shared_ptr<ILibraryAppletAccessor> CreateFrontendApplet(Core::System& syste
     return std::make_shared<ILibraryAppletAccessor>(system, storage, applet);
 }
 
-} // namespace
+}
 
 ILibraryAppletCreator::ILibraryAppletCreator(Core::System& system_, std::shared_ptr<Applet> applet,
                                              WindowSystem& window_system)
@@ -241,7 +239,6 @@ Result ILibraryAppletCreator::CreateLibraryApplet(
         R_THROW(ResultUnknown);
     }
 
-    // Applet is created, can now be launched.
     m_applet->library_applet_launchable_event.Signal(system.Kernel());
     *out_library_applet_accessor = library_applet;
     R_SUCCEED();
@@ -269,7 +266,6 @@ Result ILibraryAppletCreator::CreateLibraryAppletEx(
         R_THROW(ResultUnknown);
     }
 
-    // Applet is created, can now be launched.
     m_applet->library_applet_launchable_event.Signal(system.Kernel());
     *out_library_applet_accessor = library_applet;
     R_SUCCEED();
@@ -329,4 +325,4 @@ Result ILibraryAppletCreator::CreateHandleStorage(
     R_SUCCEED();
 }
 
-} // namespace Service::AM
+}

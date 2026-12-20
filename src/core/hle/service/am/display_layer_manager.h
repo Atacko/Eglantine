@@ -24,7 +24,7 @@ namespace Service::VI {
 class IApplicationDisplayService;
 class IManagerDisplayService;
 enum class CaptureKind : u32;
-} // namespace Service::VI
+}
 
 namespace Service::AM {
 
@@ -70,4 +70,4 @@ private:
     bool m_visible{true};
 };
 
-} // namespace Service::AM
+}

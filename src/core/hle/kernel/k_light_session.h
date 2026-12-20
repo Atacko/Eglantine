@@ -16,7 +16,6 @@ namespace Kernel {
 class KClientPort;
 class KProcess;
 
-// TODO: SupportDynamicExpansion for SlabHeap
 class KLightSession final
     : public KAutoObjectWithSlabHeapAndContainer<KLightSession, KAutoObjectWithList> {
     KERNEL_AUTOOBJECT_TRAITS(KLightSession, KAutoObject);
@@ -84,6 +83,9 @@ public:
     const KLightServerSession& GetServerSession() const {
         return m_server;
     }
+    const KClientPort* GetParent() const {
+        return m_port;
+    }
 };
 
-} // namespace Kernel
+}

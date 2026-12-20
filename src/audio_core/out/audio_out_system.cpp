@@ -6,6 +6,7 @@
 
 #include <mutex>
 
+#include "audio_core/audio_core.h"
 #include "audio_core/audio_event.h"
 #include "audio_core/audio_manager.h"
 #include "audio_core/out/audio_out_system.h"
@@ -13,8 +14,9 @@
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/hle/kernel/k_event.h"
+#include "core/hle/kernel/k_readable_event.h"
+#include "core/hle/kernel/k_scheduler.h"
 
-// See texture_cache/util.h
 template<typename T, size_t N>
 #if BOOST_VERSION >= 108100 || __GNUC__ > 12
 [[nodiscard]] boost::container::static_vector<T, N> FixStaticVectorADL(const boost::container::static_vector<T, N>& v) {
@@ -115,6 +117,155 @@ Result System::Start() {
     return ResultSuccess;
 }
 
+void System::CaptureSaveState(Common::SaveState::Archive& ar) {
+    u8 started = state == State::Started ? 1 : 0;
+    ar.Do(started);
+    ar.Do(volume);
+    buffers.DoSaveState(ar);
+    u64 played = started != 0 ? session->GetStreamPlayedSampleCountForSaveState()
+                              : session->GetPlayedSampleCount();
+    ar.Do(played);
+    f32 device_volume = system.AudioCore().GetOutputSink().GetDeviceVolume();
+    ar.Do(device_volume);
+    u8 event_signaled = 0;
+    {
+        Kernel::KScopedSchedulerLock lk{system.Kernel()};
+        event_signaled = buffer_event->GetReadableEvent().IsSignaled(system.Kernel()) ? 1 : 0;
+    }
+    ar.Do(event_signaled);
+    LOG_INFO(Service_Audio,
+             "Save state: audio out {} saved: started {}, volume {}, device volume {}, played {}, "
+             "event {}, {} buffers",
+             name, started, volume, device_volume, played, event_signaled,
+             buffers.GetTotalBufferCount());
+}
+
+void System::ResetForSaveState() {
+    if (state == State::Started) {
+        session->Stop();
+        session->ClearBuffers();
+        state = State::Stopped;
+    }
+}
+
+bool System::ValidateSaveState(Common::SaveState::Archive& ar, u32 version,
+                               std::string& error) const {
+    u8 started = 0;
+    f32 saved_volume = 1.0f;
+    ar.Do(started);
+    ar.Do(saved_volume);
+    if (!buffers.ValidateSaveState(ar)) {
+        error = ar.Error();
+        return false;
+    }
+    u64 played = 0;
+    ar.Do(played);
+    f32 device_volume = -1.0f;
+    if (version >= 3) {
+        ar.Do(device_volume);
+    }
+    u8 event_signaled = 0;
+    if (version >= 4) {
+        ar.Do(event_signaled);
+    }
+    if (!ar.Ok()) {
+        error = ar.Error();
+        return false;
+    }
+    if (ar.Remaining() != 0) {
+        error = "audio out data has trailing bytes";
+        return false;
+    }
+    return true;
+}
+
+bool System::RestoreSaveState(Common::SaveState::Archive& ar, u32 version, std::string& error) {
+    if (state != State::Stopped) {
+        error = "the audio out session is already started";
+        return false;
+    }
+    u8 started = 0;
+    f32 saved_volume = 1.0f;
+    ar.Do(started);
+    ar.Do(saved_volume);
+    buffers.DoSaveState(ar);
+    u64 played = 0;
+    ar.Do(played);
+    f32 device_volume = -1.0f;
+    if (version >= 3) {
+        ar.Do(device_volume);
+    }
+    u8 event_signaled = 0;
+    if (version >= 4) {
+        ar.Do(event_signaled);
+    }
+    if (!ar.Ok()) {
+        error = ar.Error();
+        return false;
+    }
+    if (ar.Remaining() != 0) {
+        error = "audio out data has trailing bytes";
+        return false;
+    }
+    if (device_volume >= 0.0f) {
+        system.AudioCore().GetOutputSink().SetDeviceVolume(device_volume);
+        LOG_INFO(Service_Audio, "Save state: output device volume {} restored", device_volume);
+    }
+    volume = saved_volume;
+    if (started != 0) {
+        session->Initialize(name, sample_format, channel_count, session_id, handle,
+                            applet_resource_user_id, Sink::StreamType::Out);
+        session->SetVolume(volume);
+        session->Start();
+        session->SetPlayedSampleCountForSaveState(played);
+        state = State::Started;
+        boost::container::static_vector<AudioBuffer, BufferCount> registered{};
+        buffers.GetRegisteredBuffers(registered);
+        boost::container::static_vector<AudioBuffer, BufferCount> to_queue{};
+        const u64 frame_bytes = static_cast<u64>(channel_count) * sizeof(s16);
+        for (auto b : registered) {
+            if (played >= b.end_timestamp) {
+                continue;
+            }
+            if (played > b.start_timestamp) {
+                if (frame_bytes == 0) {
+                    continue;
+                }
+                const u64 total_frames = b.size / frame_bytes;
+                const u64 consumed_frames = played - b.start_timestamp;
+                if (consumed_frames >= total_frames) {
+                    continue;
+                }
+                const u64 consumed_bytes = consumed_frames * frame_bytes;
+                b.samples += consumed_bytes;
+                b.size -= consumed_bytes;
+            }
+            to_queue.push_back(b);
+        }
+        session->AppendBuffers(FixStaticVectorADL(to_queue));
+        session->SetRingSize(static_cast<u32>(to_queue.size()));
+        for (const auto& b : to_queue) {
+            LOG_INFO(Service_Audio,
+                     "Save state: audio out buffer tag {:#x} samples {:#x} size {:#x} timestamps "
+                     "{}..{}",
+                     b.tag, b.samples, b.size, b.start_timestamp, b.end_timestamp);
+        }
+    } else {
+        session->SetPlayedSampleCountForSaveState(played);
+    }
+    if (version >= 4) {
+        if (event_signaled != 0) {
+            buffer_event->Signal(system.Kernel());
+        } else {
+            buffer_event->Clear(system.Kernel());
+        }
+    }
+    LOG_INFO(Service_Audio,
+             "Save state: audio out {} restored: started {}, volume {}, played {}, {} buffers",
+             name, started, volume, played, buffers.GetTotalBufferCount());
+    return true;
+}
+
 Result System::Stop() {
     if (state == State::Started) {
         session->Stop();
@@ -161,7 +312,6 @@ void System::RegisterBuffers() {
 void System::ReleaseBuffers() {
     bool signal{buffers.ReleaseBuffers(system.CoreTiming(), *session, false)};
     if (signal) {
-        // Signal if any buffer was released, or if none are registered, we need more.
         buffer_event->Signal(system.Kernel());
     }
 }
@@ -176,7 +326,9 @@ bool System::FlushAudioOutBuffers() {
     }
 
     u32 buffers_released{};
-    buffers.FlushBuffers(buffers_released);
+    u64 unregistered_frames{};
+    buffers.FlushBuffers(buffers_released, unregistered_frames);
+    session->SkipUnregisteredFrames(unregistered_frames);
 
     if (buffers_released > 0) {
         buffer_event->Signal(system.Kernel());
@@ -234,4 +386,4 @@ u64 System::GetPlayedSampleCount() const {
     return session->GetPlayedSampleCount();
 }
 
-} // namespace AudioCore::AudioOut
+}

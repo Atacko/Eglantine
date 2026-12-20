@@ -8,10 +8,20 @@
 #include <QString>
 #include <QWidget>
 #include <qobjectdefs.h>
+#include "common/settings_restart.h"
 
 class QObject;
 
 namespace ConfigurationShared {
+
+enum class RestartChoice {
+    Later,
+    Emulator,
+    Game,
+};
+
+[[nodiscard]] RestartChoice AskRestart(QWidget* parent, const Settings::RestartChanges& changes,
+                                       bool game_running);
 
 class Tab : public QWidget {
     Q_OBJECT
@@ -24,4 +34,4 @@ public:
     virtual void SetConfiguration() = 0;
 };
 
-} // namespace ConfigurationShared
+}

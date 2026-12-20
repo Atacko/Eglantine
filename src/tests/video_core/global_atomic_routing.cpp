@@ -42,7 +42,6 @@ public:
     void Dump(u64, u64) override {}
 };
 
-// SPIR-V instructions with opcode `opcode`, as their operand words.
 std::vector<std::vector<u32>> Instructions(const std::vector<u32>& code, u32 opcode) {
     std::vector<std::vector<u32>> result;
     for (size_t i = 5; i < code.size();) {
@@ -57,8 +56,6 @@ std::vector<std::vector<u32>> Instructions(const std::vector<u32>& code, u32 opc
     return result;
 }
 
-// A compute program whose atomic address comes from global memory, so the storage buffer pass
-// tracks the load but not the atomic.
 std::vector<u32> EmitUntrackedAtomic(IR::Opcode opcode) {
     ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
@@ -102,14 +99,12 @@ std::vector<u32> EmitUntrackedAtomic(IR::Opcode opcode) {
     profile.min_ssbo_alignment = 16;
     return Backend::SPIRV::EmitSPIRV(profile, program);
 }
-} // namespace
+}
 
 TEST_CASE("Untracked 32-bit global atomics route to their storage buffer",
           "[shader_recompiler][global_memory]") {
     constexpr u32 OpFunctionCall = 57;
     constexpr u32 OpAtomicCompareExchange = 230;
-    // OpAtomicExchange 229, IAdd 234, SMin 236, UMin 237, SMax 238, UMax 239, And 240, Or 241,
-    // Xor 242. INC, DEC and F32 add go through the storage buffer CAS loops.
     const std::array<std::pair<IR::Opcode, u32>, 12> cases{{
         {IR::Opcode::GlobalAtomicIAdd32, 234},
         {IR::Opcode::GlobalAtomicSMin32, 236},

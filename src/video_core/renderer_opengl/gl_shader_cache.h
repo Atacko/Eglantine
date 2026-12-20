@@ -20,7 +20,7 @@
 
 namespace Tegra {
 class MemoryManager;
-} // namespace Tegra
+}
 
 namespace OpenGL {
 
@@ -91,4 +91,4 @@ private:
     std::unique_ptr<ShaderWorker> workers;
 };
 
-} // namespace OpenGL
+}

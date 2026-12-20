@@ -24,13 +24,11 @@ namespace OpenGL {
 Layer::Layer(RasterizerOpenGL& rasterizer_, Tegra::MaxwellDeviceMemoryManager& device_memory_,
              const PresentFilters& filters_)
     : rasterizer(rasterizer_), device_memory(device_memory_), filters(filters_) {
-    // Allocate textures for the screen
     framebuffer_texture.resource.Create(GL_TEXTURE_2D);
 
     const GLuint texture = framebuffer_texture.resource.handle;
     glTextureStorage2D(texture, 1, GL_RGBA8, 1, 1);
 
-    // Clear screen to black
     const u8 framebuffer_data[4] = {0, 0, 0, 0};
     glClearTexImage(framebuffer_texture.resource.handle, 0, GL_RGBA, GL_UNSIGNED_BYTE,
                     framebuffer_data);
@@ -84,7 +82,6 @@ GLuint Layer::ConfigureDraw(std::array<GLfloat, 3 * 2>& out_matrix,
     out_matrix =
         MakeOrthographicMatrix(static_cast<float>(layout.width), static_cast<float>(layout.height));
 
-    // Map the coordinates to the screen.
     const auto& screen = layout.screen;
     const auto x = screen.left;
     const auto y = screen.top;
@@ -105,18 +102,13 @@ GLuint Layer::ConfigureDraw(std::array<GLfloat, 3 * 2>& out_matrix,
 }
 
 FramebufferTextureInfo Layer::PrepareRenderTarget(const Tegra::FramebufferConfig& framebuffer) {
-    // If framebuffer is provided, reload it from memory to a texture
     if (framebuffer_texture.width != static_cast<GLsizei>(framebuffer.width) ||
         framebuffer_texture.height != static_cast<GLsizei>(framebuffer.height) ||
         framebuffer_texture.pixel_format != framebuffer.pixel_format ||
         gl_framebuffer_data.empty()) {
-        // Reallocate texture if the framebuffer size has changed.
-        // This is expected to not happen very often and hence should not be a
-        // performance problem.
         ConfigureFramebufferTexture(framebuffer);
     }
 
-    // Load the framebuffer from memory if needed
     return LoadFBToScreenInfo(framebuffer);
 }
 
@@ -128,7 +120,6 @@ FramebufferTextureInfo Layer::LoadFBToScreenInfo(const Tegra::FramebufferConfig&
         return *accelerated_info;
     }
 
-    // Reset the screen info's display texture to its own permanent texture
     FramebufferTextureInfo info{};
     info.display_texture = framebuffer_texture.resource.handle;
     info.width = framebuffer.width;
@@ -136,7 +127,6 @@ FramebufferTextureInfo Layer::LoadFBToScreenInfo(const Tegra::FramebufferConfig&
     info.scaled_width = framebuffer.width;
     info.scaled_height = framebuffer.height;
 
-    // TODO(Rodrigo): Read this from HLE
     constexpr u32 block_height_log2 = 4;
     const auto pixel_format{
         VideoCore::Surface::PixelFormatFromGPUPixelFormat(framebuffer.pixel_format)};
@@ -154,11 +144,6 @@ FramebufferTextureInfo Layer::LoadFBToScreenInfo(const Tegra::FramebufferConfig&
     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, static_cast<GLint>(framebuffer.stride));
 
-    // Update existing texture
-    // TODO: Test what happens on hardware when you change the framebuffer dimensions so that
-    //       they differ from the LCD resolution.
-    // TODO: Applications could theoretically crash yuzu here by specifying too large
-    //       framebuffer sizes. We should make sure that this cannot happen.
     glTextureSubImage2D(framebuffer_texture.resource.handle, 0, 0, 0, framebuffer.width,
                         framebuffer.height, framebuffer_texture.gl_format,
                         framebuffer_texture.gl_type, gl_framebuffer_data.data());
@@ -200,8 +185,6 @@ void Layer::ConfigureFramebufferTexture(const Tegra::FramebufferConfig& framebuf
         internal_format = GL_RGBA8;
         framebuffer_texture.gl_format = GL_RGBA;
         framebuffer_texture.gl_type = GL_UNSIGNED_INT_8_8_8_8_REV;
-        // UNIMPLEMENTED_MSG("Unknown framebuffer pixel format: {}",
-        //                   static_cast<u32>(framebuffer.pixel_format));
         break;
     }
 
@@ -229,4 +212,4 @@ void Layer::CreateSMAA() {
     }
 }
 
-} // namespace OpenGL
+}

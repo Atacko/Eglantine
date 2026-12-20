@@ -2,13 +2,13 @@
 name: nx2-debug-server
 description: "Use when asking a running NX2 game questions without relaunching: screenshots, live shader rejects, frame captures, guest/GPU memory reads, injected input, log tail. Also covers the shader catalogue (tools/nx2/catalog) workflow."
 version: 1.0.0
-author: kraibse
+author: Eglantine contributors
 license: MIT
 ---
 
 # NX2 debug server, MCP adapter and shader catalogue
 
-Full reference: `docs/nx2/debug-mcp.md`, `tools/nx2/catalog/README.md`.
+Full reference: `docs/nx2/debug-mcp.mdx`, `tools/nx2/catalog/README.md`.
 
 ## Rules
 
@@ -53,7 +53,7 @@ Hashes and keys must be all 16 hex digits.
 | `input`, `input_sequence` | buttons/sticks for exact numbers of presented frames |
 | `sample` | profiler (Windows only) |
 
-Limits: `capture_frame`, `reject_shaders`, `read_gpu_memory` are Vulkan only; fps and input follow Switch 2 presents; one request at a time; no pause or frame step.
+Limits: `reject_shaders` does nothing on VTX-HLE (use `nvn_draw_skip`). On VTX-HLE `nvn_draw_dump` shows guest texture descriptors and CPU guest bytes, not the host image the draw bound (scaled twin or overlap-resolved storage), so zero bytes there do not prove the pass sampled zeros; check the `capture_frame` `pass` entries. On VTX-HLE `capture_frame` gives `present.png` (window picture, tone-mapped), a `present` entry with the raw guest image (`.raw.zst`, PNG, min/max/mean), `pass` colour/depth/stencil targets per render-target group, compute storage images (named `dispatch` entries), `sampled` textures when asked (`tic` and `sampled_tics` are NVN texture IDs; BC stand-ins keep host blocks plus a decoded PNG) and the frame's draw census (`pipeline` rows with `hashes`, unnamed `dispatch` rows); per-pipeline `pipeline` entries with a `draw` carry NVN stage hashes plus native `keys` (catalogue keys); `buffers` adds `draw_args`, `launch` and `buffer` entries copied from the buffer the GPU reads (`source`, `timing: pass_end` for draws, so pass-written storage shows post-pass bytes); `index` works, and `read_gpu_memory` reads the guest memory behind the NVN pools (virtual pools resolved and split at mapping ends), so un-written-back GPU writes are not visible; on the emulated GPU it writes GPU-modified data back first. `screenshot` works with the window hidden; a timed-out one is withdrawn. The adapter only resends read-only requests after a dropped connection. Wait at least 1 s after `nvn_draw_skip` / `nvn_switches` changes before sampling: the replay can sit ~30 submissions behind event waits, and a `screenshot` spans several presented frames. fps and input follow Switch 2 presents; one request at a time; no pause or frame step.
 
 ## Bisecting a visual bug
 
@@ -69,7 +69,7 @@ Limits: `capture_frame`, `reject_shaders`, `read_gpu_memory` are Vulkan only; fp
 
 `tools/nx2/catalog/<program id>.json` (one per game, Ocarina of Time = `0400486024DEC000`). Entries: key, hash, stage, object, group, how, notes, source, updated. Names, stages and short notes only; no shader code, textures or dumps.
 
-The shader lab keeps a local copy (`EDEN_NX2_CATALOG_DIR`, default `~/.local/share/eglantine/nx2-catalog`) and merges the repo copy at start.
+The shader lab keeps a local copy (`EDEN_NX2_CATALOG_DIR`; default `%APPDATA%/eglantine/nx2-catalog` on Windows and `$XDG_DATA_HOME/eglantine/nx2-catalog` on Linux) and merges the repo copy at start.
 
 ```sh
 python3 -I tools/nx2/catalog.py find <key or hash>

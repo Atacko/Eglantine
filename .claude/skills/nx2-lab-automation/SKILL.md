@@ -2,12 +2,8 @@
 name: nx2-lab-automation
 description: "Use when driving an Eglantine NX2 game run yourself."
 version: 1.0.0
-author: kraibse
+author: Eglantine contributors
 license: MIT
-metadata:
-  hermes:
-    tags: [eglantine, eden, switch2, automation, headless, eden-cli, playtest]
-    related_skills: [nx2-shader-triage, switch-emulator-diagnostics]
 ---
 
 # Driving Eglantine NX2 runs unattended
@@ -31,11 +27,12 @@ all without the user. Built on `eden-cli` (SDL frontend) and the shader lab's di
   `scripts/to_gameplay.sh`) plus about 1 minute of gameplay is enough for a fix check. Don't run
   4-5 minute walks or sleep through long fixed waits. Ask before a long series of runs if the user
   may be at the PC.
-- **Use the user's graphics settings, your key bindings.** `eden-cli` reads `sdl2-config.ini`, whose
+- **Use the Qt graphics settings, your key bindings.** `eden-cli` reads `sdl2-config.ini`, whose
   graphics settings differ from the Qt app's (async shaders, accuracy, docked). Make a scratch copy
-  of `~/.config/eden/qt-config.ini`, merge in the SDL file's `player_0_button_*`, `lstick`, `rstick`
-  and `motion` lines (the Qt ones are usually a gamepad, so keys do nothing), and pass
-  `launch --config`.
+  of the Qt config (`qt-config.ini` under the Eglantine config directory: `~/.config/eglantine` on
+  Linux, `%APPDATA%\eglantine` on Windows, `user/config` for a portable install), merge in the SDL
+  file's `player_0_button_*`, `lstick`, `rstick` and `motion` lines (the Qt ones are usually a
+  gamepad, so keys do nothing), and pass `launch --config`.
 - **Never `cd` into dumps or run scripts from them.** Pass paths as arguments, and run Python
   with `-I`.
 - Check `pgrep -af 'eden-cli|eglantine'` before launching: only one instance should own the GPU.
@@ -50,7 +47,12 @@ all without the user. Built on `eden-cli` (SDL frontend) and the shader lab's di
   frames. Check the setting before bisecting commits; the lab is GPU-bound, so measure the front as
   `frame - fence - pacing` rather than by frame time.
 
-## Tooling (repo `tools/nx2/lab_ctl.py`, branch `scratch/oot-shader-lab`)
+## Tooling (repo `tools/nx2/lab_ctl.py`)
+
+Scripts under `scripts/` derive the repository root from their location and default the scratch
+directory to `${XDG_CACHE_HOME:-$HOME/.cache}/eglantine/ootlab`. Override `REPO`, `D`, or
+`EGLANTINE_LAB_DIR` as needed. Set `EGLANTINE_OOT_NUP` to the game NUP before running
+`scripts/to_gameplay.sh`; set `EGLANTINE_SHADER_DUMP_DIR` to collect shader dumps.
 
 ```bash
 L="python3 -I tools/nx2/lab_ctl.py -d $D"       # $D: a scratch diag dir, run from the repo root
@@ -96,10 +98,10 @@ $L stop
    `keys.txt`, `capture --settle 1` right after, repeat ~12 times; paste the PNGs into one contact
    sheet (PIL) and compare neighbours with vision, then zoom (`region`) into any patch that is
    only in one frame. Single captures while walking miss them.
-8b. **Flashes with a still camera: burst-capture every present.** Launch with
+   8b. **Flashes with a still camera: burst-capture every present.** Launch with
    `--env EDEN_NX2_FRAME_CAPTURE=<dir>` and write N to `<dir>/burst`: the next N presents are saved
    as `nx2-frame-<present>.tga` (every 2nd in practice, the readback is async). `scripts/oot_burst.sh
-   <tag> <N> [launch args]` boots, bursts and stops; `scripts/flash_scan.py <dir> <sheet.png>` finds
+<tag> <N> [launch args]` boots, bursts and stops; `scripts/flash_scan.py <dir> <sheet.png>` finds
    pixels >0.3 brighter than the median of the 8 frames around them and makes a sheet of the worst
    event. 400-600 frames (20-30 s in the lab) caught ~1 flash per run in OoT.
 9. **A/B a fix against the build without it** when the symptom is intermittent: save the fix
@@ -109,11 +111,13 @@ $L stop
 
 ### A crash the user reports from the Qt app
 
-Read the log timeline before any stack: `~/.local/share/eden/log/eden_log.txt` (the previous run
-is `eden_log.txt.old.txt`).
+Read the log timeline before any stack: `log/eglantine_log.txt` in the Eglantine data directory
+(Linux default `~/.local/share/eglantine`, Windows `%APPDATA%\eglantine`, portable install
+`user/`; see `docs/user/HowToAccessLogs.mdx`). The previous run is `eglantine_log.txt.old.txt`.
 
 ```bash
-tr -d '\000' < $LOG | grep -a -E "LogSettings: M- Renderer.gpu_accuracy|GPU thread split|Waited [0-9]+ s|Shutdown requested|Userspace PANIC|failed to stop|SIGSEGV"
+LOG="${EGLANTINE_LOG:-${XDG_DATA_HOME:-$HOME/.local/share}/eglantine/log/eglantine_log.txt}"
+tr -d '\000' < "$LOG" | grep -a -E "LogSettings: M- Renderer.gpu_accuracy|GPU thread split|Waited [0-9]+ s|Shutdown requested|Userspace PANIC|failed to stop|SIGSEGV"
 ```
 
 - `Waited N s for the GPU thread`, then `Shutdown requested`, then `Userspace PANIC ... 2010-0212`,
@@ -122,7 +126,7 @@ tr -d '\000' < $LOG | grep -a -E "LogSettings: M- Renderer.gpu_accuracy|GPU thre
 - A core written at teardown has no emulation threads left and often won't symbolize. Only a SEGV
   without a preceding stall has a useful `coredumpctl info` stack.
 - Several `Channel N waits on semaphore` lines at once, or a looping `Waited N s for the GPU
-  thread`, is a fence/split deadlock: see `references/gpu-split-hangs.md` for the signatures,
+thread`, is a fence/split deadlock: see `references/gpu-split-hangs.md` for the signatures,
   the split invariants and how to get live stacks.
 - `GPU thread split: stopped` / `engine methods run on a second thread` mid-log means the user
   switched GPU accuracy during the run. Reproduce that sequence (`gpu high`/`gpu low` in

@@ -18,4 +18,4 @@ DeviceMemory::DeviceMemory()
 
 DeviceMemory::~DeviceMemory() = default;
 
-} // namespace Core
+}

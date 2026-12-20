@@ -139,7 +139,7 @@ bool ShiftRightNarrowing(TranslatorVisitor& v, bool D, size_t imm6, size_t Vd, b
     v.ir.SetVector(d, result);
     return true;
 }
-}  // Anonymous namespace
+}
 
 bool TranslatorVisitor::asimd_SHR(bool U, bool D, size_t imm6, size_t Vd, bool L, bool Q, bool M, size_t Vm) {
     return ShiftRight(*this, U, D, imm6, Vd, L, Q, M, Vm,
@@ -348,4 +348,4 @@ bool TranslatorVisitor::asimd_VCVT_fixed(bool U, bool D, size_t imm6, size_t Vd,
     return true;
 }
 
-}  // namespace Dynarmic::A32
+}

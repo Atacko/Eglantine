@@ -20,4 +20,4 @@ public:
     ~IScreenShotControlService() override;
 };
 
-} // namespace Service::Capture
+}

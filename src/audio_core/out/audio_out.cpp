@@ -100,4 +100,4 @@ u64 Out::GetPlayedSampleCount() const {
     return system.GetPlayedSampleCount();
 }
 
-} // namespace AudioCore::AudioOut
+}

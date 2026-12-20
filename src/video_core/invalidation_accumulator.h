@@ -33,7 +33,6 @@ public:
         if (start_address == 0) {
             start_address = address;
             accumulated_size = size;
-            // will now have collected as this point
         } else if (address <= end_address && aligned_end >= start_address) {
             start_address = (std::min)(start_address, address);
             accumulated_size = (std::max)(end_address, aligned_end) - start_address;
@@ -68,4 +67,4 @@ private:
     size_t accumulated_size = 0;
 };
 
-} // namespace VideoCommon
+}

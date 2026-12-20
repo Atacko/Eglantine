@@ -3,8 +3,8 @@ title: GPU Troubleshooting
 sidebar_label: GPU Troubleshooting
 ---
 
-import Tabs from '@theme/Tabs';
-import TabItem from '@theme/TabItem';
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
 
 # GPU troubleshooting
 
@@ -20,7 +20,7 @@ The `EDEN_NX2_*` examples below are environment variables. They can be placed in
 
 First update the GPU driver from the vendor's official source, restart the emulator, and check whether the problem occurs in the latest release. A `VK_ERROR_DEVICE_LOST` message or a frozen frame does not by itself identify the cause. Note the game, GPU, driver, operating system, and the point where it happens; include a log if asking for help ([access logs](./HowToAccessLogs.mdx)).
 
-For a Vulkan crash, check `eden_log.txt` for critical `Render.Vulkan` messages near the crash report. Presentation and queue failures can include the Vulkan result, frame slot and dimensions, or GPU tick. The last lines may still be in the log file when redirected terminal output ends abruptly.
+For a Vulkan crash, check `eglantine_log.txt` for critical `Render.Vulkan` messages near the crash report. Presentation and queue failures can include the Vulkan result, frame slot and dimensions, or GPU tick. The last lines may still be in the log file when redirected terminal output ends abruptly.
 
 <Tabs>
 <TabItem value="amd" label="AMD">
@@ -28,17 +28,17 @@ For a Vulkan crash, check `eden_log.txt` for critical `Render.Vulkan` messages n
 **Reported workarounds; game-specific and may remove effects:**
 
 - Start with **Performance > Shaders > Task/mesh shaders**. **Auto** (the default) uses the compute fallback on AMD drivers, which lose the device with Switch 2 task shaders, and the GPU's own stages elsewhere. **Compute fallback** forces the emulated path on a driver that draws that geometry wrong; **Task/mesh shaders** forces the native path for A/B testing. GPUs without `VK_EXT_mesh_shader` always use the compute fallback and the control is disabled for them. The choice applies when a game starts.
-- For crashes, hangs, or black screens associated with task/mesh draws in some games, try `EDEN_NX2_NO_MESH=1`. This skips task/mesh draws; there is no fallback draw, so some mesh effects and objects will be missing. Reports include *Ocarina of Time*, *Pokopia*, and *Mario Kart World*.
-- If shadows or shadowed lights look wrong in a Switch 2 game on the emulated GPU path (VTX-HLE off), compare with `EDEN_NX2_BINDLESS_TABLE=0`. This turns off the [emulated bindless table](../nx2/bindless-table), which resolves run-time shadow map handles; with it off, *Ocarina of Time* shows squares in the Zora's River mist again.
-- For *Donkey Kong Bananza* crashes, try `EDEN_NX2_EXPERIMENTAL_GEOMETRY=0`. This disables experimental geometry and may remove geometry effects. Reports include AMD RDNA1/2/3 and Windows AMD configurations; see [#511](https://github.com/Eglantine-Community/Eglantine/issues/511) and [#536](https://github.com/Eglantine-Community/Eglantine/issues/536).
-- If *Splatoon Raiders* freezes or *Mario Kart World* deadlocks, try **Performance > GPU > Wait for the frame fence on the host**, offered only on AMD, or `EDEN_NX2_FENCE_WAIT=host`. This changes fence waiting behavior; it is a workaround to test, not a general stability setting.
-- For a *Fire Emblem* boot crash reporting `VK_ERROR_DEVICE_LOST`, try `EDEN_NX2_DLSS_REPLACEMENT=fsr`. This forces the FSR replacement instead of the game's DLSS path; it changes image scaling and is not a fix for unrelated device losses. See [#509](https://github.com/Eglantine-Community/Eglantine/issues/509), [#528](https://github.com/Eglantine-Community/Eglantine/issues/528), [#581](https://github.com/Eglantine-Community/Eglantine/issues/581), [#831](https://github.com/Eglantine-Community/Eglantine/issues/831), and [#850](https://github.com/Eglantine-Community/Eglantine/issues/850).
-- If instability appears related to GPU command threading, `EDEN_NX2_SPLIT=0` runs GPU work on one thread. It may reduce performance; one *Ocarina of Time* report found it more stable.
+- For crashes, hangs, or black screens associated with task/mesh draws in some games, try `EDEN_NX2_NO_MESH=1`. This skips task/mesh draws; there is no fallback draw, so some mesh effects and objects will be missing. Reports include _Ocarina of Time_, _Pokopia_, and _Mario Kart World_.
+- If shadows or shadowed lights look wrong in a Switch 2 game on the emulated GPU path (VTX-HLE off), compare with `EDEN_NX2_BINDLESS_TABLE=0`. This turns off the [emulated bindless table](../nx2/bindless-table), which resolves run-time shadow map handles; with it off, _Ocarina of Time_ shows squares in the Zora's River mist again.
+- Experimental geometry is off by default on AMD Vulkan drivers because _Donkey Kong Bananza_ can fast-fail the process when a pipeline contains a geometry stage. `EDEN_NX2_EXPERIMENTAL_GEOMETRY=1` forces it on for a launch, at the risk of those crashes. Reports include AMD RDNA1/2/3 and Windows AMD configurations; see [#511](https://github.com/Eglantine-Community/Eglantine/issues/511) and [#536](https://github.com/Eglantine-Community/Eglantine/issues/536).
+- If _Splatoon Raiders_ freezes or _Mario Kart World_ deadlocks, try **Performance > GPU > Wait for the frame fence on the host**, offered only on AMD, or `EDEN_NX2_FENCE_WAIT=host`. This changes fence waiting behavior; it is a workaround to test, not a general stability setting.
+- For a _Fire Emblem_ boot crash reporting `VK_ERROR_DEVICE_LOST`, try `EDEN_NX2_DLSS_REPLACEMENT=fsr`. This forces the FSR replacement instead of the game's DLSS path; it changes image scaling and is not a fix for unrelated device losses. See [#509](https://github.com/Eglantine-Community/Eglantine/issues/509), [#528](https://github.com/Eglantine-Community/Eglantine/issues/528), [#581](https://github.com/Eglantine-Community/Eglantine/issues/581), [#831](https://github.com/Eglantine-Community/Eglantine/issues/831), and [#850](https://github.com/Eglantine-Community/Eglantine/issues/850).
+- If instability appears related to GPU command threading, `EDEN_NX2_SPLIT=0` runs GPU work on one thread. It may reduce performance; one _Ocarina of Time_ report found it more stable.
 
 </TabItem>
 <TabItem value="nvidia" label="NVIDIA">
 
-No vendor-wide workaround is established here. Update the driver, confirm the emulator is using the intended GPU, and test the latest release. For *Fire Emblem* DLSS boot failures, the `EDEN_NX2_DLSS_REPLACEMENT=fsr` workaround above has been reported, but is not NVIDIA-specific.
+No vendor-wide workaround is established here. Update the driver, confirm the emulator is using the intended GPU, and test the latest release. For _Fire Emblem_ DLSS boot failures, the `EDEN_NX2_DLSS_REPLACEMENT=fsr` workaround above has been reported, but is not NVIDIA-specific.
 
 </TabItem>
 <TabItem value="intel" label="Intel">
@@ -66,7 +66,7 @@ Check whether the game is running behind the blank window, then restart it and t
 <Tabs>
 <TabItem value="amd" label="AMD">
 
-As a **reported workaround** for some AMD game crashes and black screens, test `EDEN_NX2_NO_MESH=1`. Mesh-drawn objects or effects can disappear. For a *Donkey Kong Bananza* issue, test `EDEN_NX2_EXPERIMENTAL_GEOMETRY=0`; geometry effects may be lost. See the AMD notes under [Device lost, GPU hang, or freeze](#device-lost-gpu-hang-or-freeze).
+As a **reported workaround** for some AMD game crashes and black screens, test `EDEN_NX2_NO_MESH=1`. Mesh-drawn objects or effects can disappear. Experimental geometry is off by default on AMD Vulkan drivers for the _Donkey Kong Bananza_ crashes; see the AMD notes under [Device lost, GPU hang, or freeze](#device-lost-gpu-hang-or-freeze).
 
 </TabItem>
 <TabItem value="nvidia" label="NVIDIA">
@@ -93,7 +93,7 @@ Record what flickers or disappears (for example, shadows, geometry, or the whole
 <Tabs>
 <TabItem value="amd" label="AMD">
 
-`EDEN_NX2_NO_MESH=1` skips mesh draws, so it can itself cause missing mesh-based objects or effects. Use it only as a diagnostic workaround for a crash or rendering failure. `EDEN_NX2_EXPERIMENTAL_GEOMETRY=0` similarly disables experimental geometry and may reduce effects; it is reported for *Donkey Kong Bananza* crashes, not general flicker.
+`EDEN_NX2_NO_MESH=1` skips mesh draws, so it can itself cause missing mesh-based objects or effects. Use it only as a diagnostic workaround for a crash or rendering failure. Experimental geometry is already off by default on AMD Vulkan drivers for _Donkey Kong Bananza_ crashes; `EDEN_NX2_EXPERIMENTAL_GEOMETRY=0` forces it off on other drivers and may remove geometry effects, but it is not a general flicker fix.
 
 </TabItem>
 <TabItem value="nvidia" label="NVIDIA">
@@ -121,7 +121,7 @@ On systems with limited VRAM, the texture-cache thresholds can be adjusted with 
 
 Two advanced graphics settings also decide how much video memory the emulator asks for. **VRAM Usage Mode** chooses between **Conservative** (the default) and **Aggressive**; Aggressive lets the emulator use more of the available video memory for performance, and can affect other GPU applications such as recording software. **VRAM Reserve (MiB)** keeps memory free of what the driver allows the emulator: `-1` (the default) reserves an eighth of the budget, at most 1024 MiB. A lower reserve leaves more room for textures, but the driver or other programs may then have to page memory. Change one of them at a time and compare the same scene.
 
-A *Fire Emblem* report of `VK_ERROR_DEVICE_LOST` on a scene transition ([#986](https://github.com/Eglantine-Community/Eglantine/issues/986)) showed the device heap at `20174/16368 MiB` with a 15.2 GiB texture cache, so the test there is less texture memory, not more: keep **VRAM Usage Mode** on **Conservative**, keep **VRAM Reserve (MiB)** at `1024` instead of lowering it, and set `EDEN_NX2_TC_EXPECTED_MIB` and `EDEN_NX2_TC_CRITICAL_MIB` below the automatic values from the log. `EDEN_NX2_TRY_VMA_DEVICE_STRICT=1` is a candidate switch for the VTX-HLE replay: its device-local images and buffers then require device-local memory, and over budget they are placed there anyway so the driver may page. Treat it as a diagnostic and include the log.
+A _Fire Emblem_ report of `VK_ERROR_DEVICE_LOST` on a scene transition ([#986](https://github.com/Eglantine-Community/Eglantine/issues/986)) showed the device heap at `20174/16368 MiB` with a 15.2 GiB texture cache, so the test there is less texture memory, not more: keep **VRAM Usage Mode** on **Conservative**, keep **VRAM Reserve (MiB)** at `1024` instead of lowering it, and set `EDEN_NX2_TC_EXPECTED_MIB` and `EDEN_NX2_TC_CRITICAL_MIB` below the automatic values from the log. `EDEN_NX2_TRY_VMA_DEVICE_STRICT=1` is a candidate switch for the VTX-HLE replay: its device-local images and buffers then require device-local memory, and over budget they are placed there anyway so the driver may page. Treat it as a diagnostic and include the log.
 
 <Tabs>
 <TabItem value="amd" label="AMD">
@@ -153,7 +153,7 @@ Some titles use GPU features that may not be available or supported on every dev
 <Tabs>
 <TabItem value="amd" label="AMD">
 
-For *Fire Emblem* startup failures tied to its DLSS path, test `EDEN_NX2_DLSS_REPLACEMENT=fsr` as described above. `EDEN_NX2_TENSOR=1` or `EDEN_NX2_TENSOR=stub` can emulate native tensor/matrix-multiply programs in some cases, but these options are **experimental**; `stub` is cheaper and does not produce the same tensor result. They are not general shader fixes.
+For _Fire Emblem_ startup failures tied to its DLSS path, test `EDEN_NX2_DLSS_REPLACEMENT=fsr` as described above. `EDEN_NX2_TENSOR=1` or `EDEN_NX2_TENSOR=stub` can emulate native tensor/matrix-multiply programs in some cases, but these options are **experimental**; `stub` is cheaper and does not produce the same tensor result. They are not general shader fixes.
 
 </TabItem>
 <TabItem value="nvidia" label="NVIDIA">

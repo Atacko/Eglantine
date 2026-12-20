@@ -30,4 +30,4 @@ void Java_org_yuzu_yuzu_1emu_utils_Log_critical(JNIEnv* env, jobject obj, jstrin
     LOG_CRITICAL(Frontend, "{}", Common::Android::GetJString(env, jmessage));
 }
 
-} // extern "C"
+}

@@ -99,4 +99,4 @@ GLuint SMAA::Draw(ProgramManager& program_manager, GLuint input_texture) {
     return texture.handle;
 }
 
-} // namespace OpenGL
+}

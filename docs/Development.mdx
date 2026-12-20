@@ -41,6 +41,29 @@ To run a Catch2 test by tag directly:
 ./build/bin/tests "[ampere]"
 ```
 
+The test executable uses a private, per-process temporary shader-cache directory and removes it
+on normal exit. It ignores an inherited `EDEN_NX2_NVN_CACHE_DIR`. Tests that explicitly supply
+their own cache directory continue to use that directory. A process killed before cleanup can
+leave its private temporary directory behind.
+
+For Qt Widgets tests, enable the separate target when configuring:
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DYUZU_TESTS=ON -DYUZU_QT_UI_TESTS=ON
+cmake --build build --target qt-ui-tests --parallel
+QT_QPA_PLATFORM=offscreen ./build/bin/qt-ui-tests
+```
+
+The target uses `Qt6::Test` with the offscreen platform and isolated temporary
+config/data paths. See [Qt UI verification](./developer/qt-ui-verification)
+for evidence, selectors, and the verification skill.
+
+For NVN HLE, recorder, emulated GPU lowering and Vulkan replay changes, use
+the `tests` target with tag expressions such as `./build/bin/tests "[nvn]"`.
+See [NVN verification](./developer/nvn-verification) for the feature map,
+build commands, skip accounting, platform and vendor notes, and evidence
+rules.
+
 :::note
 Choose tests that exercise the changed code, and manually verify behavior that automated tests do not cover. CI builds binaries for supported platforms; it does not replace testing the affected behavior.
 :::
@@ -98,7 +121,7 @@ Vulkan graphics, compute, and NVN pipeline builds use the SPIR-V emitter's resul
 
 A rejected guest shader leaves its pipeline unavailable. Graphics and compute workers publish completion and wake callers even on rejection. Draws and dispatches skip the unavailable pipeline. Shader dumps are best-effort and validate the captured code range before reading it.
 
-The NVN renderer can skip draws while their shaders compile when their render targets have been used across frames. Draws with no render target or with a new target wait. Draws that write to guest memory also wait, and an eligible draw renders once its pipeline is available.
+The NVN renderer can skip draws while their shaders compile when their render targets have been used across frames. Draws with no render target or with a new target wait. Draws that write to guest memory also wait, and an eligible draw renders once its pipeline is available. The emulated graphics pipeline cache waits for pipeline builds until the first presented frame, so offscreen and hidden-window first frames keep every draw.
 
 ASTC decode displays malformed nonzero blocks as opaque magenta. Zero-filled blocks decode as transparent black. The NVN smart BC classifier keeps the color channels for malformed void-extent blocks, even when their encoded endpoints are grey.
 
@@ -125,6 +148,36 @@ The shared frontend target defaults to `-fno-exceptions` and uses filesystem err
 Qt's device probe handles Vulkan enumeration failures with result codes. If one device cannot report its present modes, the probe logs the error and continues querying the other devices. The Qt Ryujinx save-link utility uses filesystem error codes and reports a failed unlink or copy to the user.
 
 Web-service JSON adapters handle malformed room replies, profiles, and JWT claims locally. A room registration updates local room state only after the full reply has decoded. HTTP client exceptions map to the existing web-service error result. The MCP game-state store uses the parser's status mode and treats malformed JSON as an empty store.
+
+## Comments and decision records
+
+Code comments are banned by [ADR 0001](./adr/0001-code-comments-are-banned).
+SPDX/license headers and formatter or linter directives are exempt. Rationale
+and tradeoffs belong in an [ADR](./adr/README); shortcuts or missing
+implementations belong in an issue. Links to Switchbrew and other external references
+belong in [Switchbrew references](./developer/switchbrew) or the commit message.
+
+The comment ratchet lives in `tools/comment-lint-baseline.json` and is checked by
+`tools/comment-lint.py`:
+
+```sh
+python3 -I tools/comment-lint.py --check
+python3 -I tools/comment-lint.py --update
+```
+
+Use `--update` after deleting comments so the baseline shrinks. New files must
+contain no comments, and a file may not exceed its recorded count. The
+`/delete-comment` skill documents the audit workflow.
+
+The tracked pre-commit hook is not installed automatically by Git. Enable it
+once per clone:
+
+```sh
+git config core.hooksPath hooks
+```
+
+CI runs the same check on pull requests and pushes using
+`.github/workflows/comment-lint.yml`.
 
 ## Formatting and spelling
 

@@ -32,12 +32,9 @@ namespace {
 
 constexpr int ProgressSteps = 10000;
 constexpr int IconSize = 96;
-/// Time constant of the bar's approach to the latest report.
 constexpr double SmoothingSeconds = 0.35;
-/// Reports the rate behind the time left is measured over.
 constexpr double RateWindowSeconds = 15.0;
 
-/// The game's title and icon as its loader reports them; the file name when it has no title.
 std::pair<QString, QPixmap> ReadGameInfo(Core::System& system,
                                          const std::filesystem::path& game_path) {
     const std::string path = Common::FS::PathToUTF8String(game_path);
@@ -89,7 +86,7 @@ QString DurationText(double seconds) {
     return ShaderWarmDialog::tr("%1 s").arg(total);
 }
 
-} // Anonymous namespace
+}
 
 bool ShaderWarmFilesExist(u64 title_id) {
     return ShaderWarm::HasWarmFile(title_id);
@@ -169,7 +166,6 @@ ShaderWarmDialog::ShaderWarmDialog(Core::System& system_, std::filesystem::path 
 }
 
 ShaderWarmDialog::~ShaderWarmDialog() {
-    // The jthread asks the build to stop and joins it.
     worker.request_stop();
 }
 
@@ -228,7 +224,6 @@ void ShaderWarmDialog::Tick() {
     if (!stopping) {
         stage_label->setText(StageText(latest->stage, latest->done, latest->total, latest->programs));
     }
-    // Ease towards the latest report, so the bar moves continuously between the builder's reports.
     const double target = std::clamp(latest->fraction, 0.0, 1.0);
     shown_fraction += (target - shown_fraction) * (1.0 - std::exp(-dt / SmoothingSeconds));
     progress_bar->setValue(static_cast<int>(std::lround(shown_fraction * ProgressSteps)));
@@ -243,7 +238,6 @@ void ShaderWarmDialog::UpdateTimeLeft(double fraction, std::chrono::steady_clock
     while (samples.size() > 2 && elapsed - samples.front().first > RateWindowSeconds) {
         samples.pop_front();
     }
-    // Twice a second: an estimate that changes every frame can't be read.
     if (now - last_time_left < std::chrono::milliseconds{500}) {
         return;
     }
@@ -258,7 +252,6 @@ void ShaderWarmDialog::UpdateTimeLeft(double fraction, std::chrono::steady_clock
     const double progress = samples.size() >= 2 ? samples.back().second - samples.front().second : 0.0;
     if (elapsed < 3.0 || fraction < 0.01 || window < 2.0 || progress <= 0.0) {
         if (seconds_left) {
-            // No new estimate: keep counting the last one down.
             *seconds_left = std::max(0.0, *seconds_left - previous_tick);
         } else {
             time_label->setText(tr("Estimating time left…  ·  %1 elapsed").arg(DurationText(elapsed)));

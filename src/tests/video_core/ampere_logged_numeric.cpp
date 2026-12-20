@@ -187,7 +187,7 @@ Instruction MovImm(u32 dest, u32 imm) {
 Instruction StoreShared(u32 source) {
     return {{0xff007388U, source, 0x800U, Sched}};
 }
-} // namespace
+}
 
 TEST_CASE("Logged Pokopia absolute constant F2I retains U16 rounding and reaches SPIRV",
           "[video_core][ampere][logged_numeric]") {
@@ -315,7 +315,7 @@ TEST_CASE("Captured Kirby high-register floating arithmetic preserves values",
         CAPTURE(fixture.instruction.words);
         std::vector<Instruction> code;
         for (const u32 source : fixture.sources) {
-            code.push_back(MovImm(source, 0x40000000U)); // 2.0f
+            code.push_back(MovImm(source, 0x40000000U));
         }
         code.push_back(fixture.instruction);
         code.push_back(StoreShared(fixture.instruction.Bits(16, 8)));
@@ -358,7 +358,6 @@ TEST_CASE("Logged Pokopia masked dependency barrier fences shared memory and rej
 
 TEST_CASE("Ocarina mesh attribute stores read high registers directly",
           "[video_core][ampere][logged_numeric][oot]") {
-    // Ocarina mesh 8159e91e0097876a at 0x83c0: ISBEWR.32.ATTR.SKEW.O [R197 + 0x780], R240.
     const Instruction store{{0xc5007927, 0x000780f0, 0x0000f800, 0x000fe200}};
     IrPools pools;
     const auto program = TranslateDirect(pools, std::array{store, Exit}, Shader::Stage::Mesh);

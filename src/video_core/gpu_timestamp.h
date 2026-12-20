@@ -12,7 +12,6 @@
 
 namespace Tegra {
 
-/// How much faster Boost and Overclock make Switch 2 GPU work look.
 [[nodiscard]] constexpr u64 AmpereClockDivisor(Settings::GpuClock clock) {
     switch (clock) {
     case Settings::GpuClock::Boost:
@@ -24,22 +23,16 @@ namespace Tegra {
     }
 }
 
-/// Switch 2 titles that keep the pre-nanosecond timestamps (GPU ticks divided by the clock setting,
-/// the non-ampere path below). Mario Kart World sizes its dynamic resolution from GPU timestamps:
-/// with nanoseconds the emulator's GPU latency reads as a nearly full frame budget, the resolution
-/// changes every few frames, and each change recreates and re-uploads its render targets (~20 fps
-/// instead of ~28-30 on an RX 6700S, 16x the texture cache image creations).
 [[nodiscard]] constexpr bool UsesLegacyAmpereTimestamps(u64 program_id) {
     return program_id == Common::GameIds::MarioKartWorldProgramId;
 }
 
-/// Switch 2 titles read report timestamps as nanoseconds and calibrate them against CPU time, so
-/// Boost and Overclock shrink only the time since the last present (present_ns): GPU durations
-/// within a frame look shorter, while a timestamp never runs ahead of the CPU clock and trails it
-/// by less than the time since that present.
 template <typename Timing>
-[[nodiscard]] u64 ReadGpuTimestamp(const Timing& timing, bool ampere, Settings::GpuClock clock,
-                                   u64 present_ns) {
+[[nodiscard]] u64 ReadGpuTimestamp(const Timing& timing, bool ampere, bool switch2,
+                                   Settings::GpuClock clock, u64 present_ns) {
+    if (!switch2) {
+        return timing.GetGPUTicks();
+    }
     if (ampere) {
         const u64 now = static_cast<u64>(timing.GetGlobalTimeNs().count());
         if (now <= present_ns) {
@@ -58,4 +51,4 @@ template <typename Timing>
     }
 }
 
-} // namespace Tegra
+}

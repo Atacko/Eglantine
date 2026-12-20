@@ -44,7 +44,7 @@ namespace Memory {
 class Memory;
 }
 class System;
-} // namespace Core
+}
 
 namespace Kernel {
 
@@ -61,7 +61,7 @@ enum class ThreadType : u32 {
     Kernel = 1,
     HighPriority = 2,
     User = 3,
-    Dummy = 100, // Special thread type for emulation purposes only
+    Dummy = 100,
 };
 DECLARE_ENUM_FLAG_OPERATORS(ThreadType);
 
@@ -108,19 +108,19 @@ enum class ExceptionFlag : u8 {
 DECLARE_ENUM_FLAG_OPERATORS(ExceptionFlag);
 
 enum class ThreadWaitReasonForDebugging : u32 {
-    None,            ///< Thread is not waiting
-    Sleep,           ///< Thread is waiting due to a SleepThread SVC
-    IPC,             ///< Thread is waiting for the reply from an IPC request
-    Synchronization, ///< Thread is waiting due to a WaitSynchronization SVC
-    ConditionVar,    ///< Thread is waiting due to a WaitProcessWideKey SVC
-    Arbitration,     ///< Thread is waiting due to a SignalToAddress/WaitForAddress SVC
-    Suspended,       ///< Thread is waiting due to process suspension
+    None,
+    Sleep,
+    IPC,
+    Synchronization,
+    ConditionVar,
+    Arbitration,
+    Suspended,
 };
 
 enum class StepState : u32 {
-    NotStepping,   ///< Thread is not currently stepping
-    StepPending,   ///< Thread will step when next scheduled
-    StepPerformed, ///< Thread has stepped, waiting to be scheduled again
+    NotStepping,
+    StepPending,
+    StepPerformed,
 };
 
 void SetCurrentThread(KernelCore& kernel, KThread* thread);
@@ -130,6 +130,12 @@ KProcess* GetCurrentProcessPointer(KernelCore& kernel);
 KProcess& GetCurrentProcess(KernelCore& kernel);
 s32 GetCurrentCoreId(KernelCore& kernel);
 Core::Memory::Memory& GetCurrentMemory(KernelCore& kernel);
+
+struct KThreadRestoreOptions {
+    u64 thread_id{};
+    KProcessAddress tls_address{};
+    bool use_restore{};
+};
 
 class KThread final : public KAutoObjectWithSlabHeapAndContainer<KThread, KWorkerTask>,
                       public Common::IntrusiveListBaseNode<KThread>,
@@ -151,34 +157,18 @@ public:
 public:
     using WaiterList = Common::IntrusiveListBaseTraits<KThread>::ListType;
 
-    /**
-     * Gets the thread's current priority
-     * @return The current thread's priority
-     */
     s32 GetPriority() const {
         return m_priority;
     }
 
-    /**
-     * Sets the thread's current priority.
-     * @param value The new priority.
-     */
     void SetPriority(s32 value) {
         m_priority = value;
     }
 
-    /**
-     * Gets the thread's nominal priority.
-     * @return The current thread's nominal priority.
-     */
     s32 GetBasePriority() const {
         return m_base_priority;
     }
 
-    /**
-     * Gets the thread's thread ID
-     * @return The thread's ID
-     */
     u64 GetThreadId() const {
         return m_thread_id;
     }
@@ -194,6 +184,8 @@ public:
     void Exit(KernelCore& kernel);
     Result Terminate(KernelCore& kernel);
     ThreadState RequestTerminate(KernelCore& kernel);
+    void TerminateForSaveState(KernelCore& kernel);
+    void MarkRestoredTerminated(KernelCore& kernel, s32 priority, s32 base_priority);
 
     u32 GetSuspendFlags() const {
         return m_suspend_allowed_flags & m_suspend_request_flags;
@@ -235,23 +227,14 @@ public:
         return m_wait_result;
     }
 
-    /*
-     * Returns the Thread Local Storage address of the current thread
-     * @returns Address of the thread's TLS
-     */
     KProcessAddress GetTlsAddress() const {
         return m_tls_address;
     }
 
-    /*
-     * Returns the value of the TPIDR_EL0 Read/Write system register for this thread.
-     * @returns The value of the TPIDR_EL0 register.
-     */
     u64 GetTpidrEl0() const {
         return m_thread_context.tpidr;
     }
 
-    /// Sets the value of the TPIDR_EL0 Read/Write system register for this thread.
     void SetTpidrEl0(u64 value) {
         m_thread_context.tpidr = value;
     }
@@ -304,7 +287,6 @@ public:
 
     void AddCpuTime(s32 core_id, s64 amount) {
         m_cpu_time += amount;
-        // TODO(bunnei): Debug kernels track per-core tick counts. Should we?
     }
 
     s64 GetCpuTime() const {
@@ -441,6 +423,12 @@ public:
     static Result InitializeUserThread(Core::System& system, KThread* thread, KThreadFunction func,
                                        uintptr_t arg, KProcessAddress user_stack_top, s32 prio,
                                        s32 virt_core, KProcess* owner);
+
+    static Result InitializeRestoredUserThread(Core::System& system, KThread* thread,
+                                               uintptr_t arg, KProcessAddress user_stack_top,
+                                               s32 prio, s32 virt_core, KProcess* owner,
+                                               u64 thread_id, KProcessAddress tls_address,
+                                               bool is_terminated);
 
     static Result InitializeServiceThread(Core::System& system, KThread* thread,
                                           std::function<void()>&& thread_func, s32 prio,
@@ -619,11 +607,6 @@ public:
         return m_is_kernel_address_key;
     }
 
-    //! NB: intentional deviation from official kernel.
-    //
-    // Separate SetAddressKey into user and kernel versions
-    // to cope with arbitrary host pointers making their way
-    // into things.
 
     void SetUserAddressKey(KProcessAddress key, u32 val) {
         ASSERT(m_waiting_lock_info == nullptr);
@@ -659,9 +642,6 @@ public:
         return m_condvar_key;
     }
 
-    // Dummy threads (used for HLE host threads) cannot wait based on the guest scheduler, and
-    // therefore will not block on guest kernel synchronization primitives. These methods handle
-    // blocking as needed.
 
     void RequestDummyThreadWait(KernelCore& kernel);
     void DummyThreadBeginWait(KernelCore& kernel);
@@ -676,7 +656,6 @@ public:
     }
 
 public:
-    // TODO: This shouldn't be defined in kernel namespace
     struct NativeExecutionParameters {
         u64 tpidr_el0{};
         u64 tpidrro_el0{};
@@ -688,6 +667,50 @@ public:
 
     NativeExecutionParameters& GetNativeExecutionParameters() {
         return m_native_execution_parameters;
+    }
+
+    struct SvcEntrySnapshot {
+        u32 svc_number{};
+        std::array<u64, 8> args{};
+        bool valid{};
+    };
+
+    void SetSvcEntrySnapshot(u32 svc_number, std::span<const u64, 8> args) {
+        m_svc_entry_snapshot.svc_number = svc_number;
+        for (std::size_t i = 0; i < m_svc_entry_snapshot.args.size(); ++i) {
+            m_svc_entry_snapshot.args[i] = args[i];
+        }
+        m_svc_entry_snapshot.valid = true;
+    }
+
+    void ClearSvcEntrySnapshot() {
+        m_svc_entry_snapshot.valid = false;
+    }
+
+    const SvcEntrySnapshot& GetSvcEntrySnapshot() const {
+        return m_svc_entry_snapshot;
+    }
+
+    void SetSvcReturnOverride(const std::array<u64, 8>& regs) {
+        m_svc_return_override = regs;
+        m_has_svc_return_override = true;
+    }
+
+    void SetCvWaitRestorePending(bool pending) {
+        m_cv_wait_restore_pending = pending;
+    }
+
+    bool TakeCvWaitRestorePending() {
+        return std::exchange(m_cv_wait_restore_pending, false);
+    }
+
+    bool TakeSvcReturnOverride(std::array<u64, 8>& out) {
+        if (!m_has_svc_return_override) {
+            return false;
+        }
+        out = m_svc_return_override;
+        m_has_svc_return_override = false;
+        return true;
     }
 
 private:
@@ -724,10 +747,8 @@ private:
             const u64 r_key = rhs.GetConditionVariableKey();
 
             if (l_key < r_key) {
-                // Sort first by key
                 return -1;
             } else if (l_key == r_key && lhs.GetPriority() < rhs.GetPriority()) {
-                // And then by priority.
                 return -1;
             } else {
                 return 1;
@@ -744,15 +765,18 @@ private:
 
     void IncreaseBasePriority(KernelCore& kernel, s32 priority);
 
+    using RestoreOptions = KThreadRestoreOptions;
+
     Result Initialize(KernelCore& kernel, KThreadFunction func, uintptr_t arg, KProcessAddress user_stack_top, s32 prio,
-                      s32 virt_core, KProcess* owner, ThreadType type);
+                      s32 virt_core, KProcess* owner, ThreadType type,
+                      RestoreOptions restore = {});
 
     static Result InitializeThread(KernelCore& kernel, KThread* thread, KThreadFunction func, uintptr_t arg,
                                    KProcessAddress user_stack_top, s32 prio, s32 core,
                                    KProcess* owner, ThreadType type,
-                                   std::function<void()>&& init_func);
+                                   std::function<void()>&& init_func,
+                                   RestoreOptions restore = {});
 
-    // For core KThread implementation
     Svc::ThreadContext m_thread_context{};
     Common::IntrusiveListNode m_process_list_node;
     Common::IntrusiveRedBlackTreeNode m_condvar_arbiter_tree_node{};
@@ -777,7 +801,6 @@ private:
             requires(std::same_as<T, KThread> || std::same_as<T, RedBlackKeyType>)
         static constexpr int Compare(const T& lhs, const KThread& rhs) {
             if (lhs.GetPriority() < rhs.GetPriority()) {
-                // Sort by priority.
                 return -1;
             } else {
                 return 1;
@@ -803,11 +826,9 @@ public:
         static LockWithPriorityInheritanceInfo* Create(KernelCore& kernel,
                                                        KProcessAddress address_key,
                                                        bool is_kernel_address_key) {
-            // Create a new lock info.
             auto* new_lock = LockWithPriorityInheritanceInfo::Allocate(kernel);
             ASSERT(new_lock != nullptr);
 
-            // Set the new lock's address key.
             new_lock->m_address_key = address_key;
             new_lock->m_is_kernel_address_key = is_kernel_address_key;
 
@@ -815,12 +836,10 @@ public:
         }
 
         void SetOwner(KThread* new_owner) {
-            // Set new owner.
             m_owner = new_owner;
         }
 
         void AddWaiter(KThread* waiter) {
-            // Insert the waiter.
             m_tree.insert(*waiter);
             m_waiter_count++;
 
@@ -933,7 +952,6 @@ private:
     StackParameters m_stack_parameters{};
     std::mutex m_context_guard{};
 
-    // For emulation
     std::shared_ptr<Common::Fiber> m_host_context{};
     ThreadType m_thread_type{};
     StepState m_step_state{};
@@ -941,13 +959,16 @@ private:
     std::mutex m_dummy_thread_mutex{};
     std::condition_variable m_dummy_thread_cv{};
 
-    // For debugging
     std::vector<KSynchronizationObject*> m_wait_objects_for_debugging{};
     KProcessAddress m_mutex_wait_address_for_debugging{};
     ThreadWaitReasonForDebugging m_wait_reason_for_debugging{};
     uintptr_t m_argument{};
     KProcessAddress m_stack_top{};
     NativeExecutionParameters m_native_execution_parameters{};
+    SvcEntrySnapshot m_svc_entry_snapshot{};
+    std::array<u64, 8> m_svc_return_override{};
+    bool m_has_svc_return_override{};
+    bool m_cv_wait_restore_pending{};
 
 public:
     using ConditionVariableThreadTreeType = ConditionVariableThreadTree;
@@ -992,7 +1013,6 @@ public:
 class KScopedDisableDispatch {
 public:
     explicit KScopedDisableDispatch(KernelCore& kernel) : m_kernel{kernel} {
-        // If we are shutting down the kernel, none of this is relevant anymore.
         if (m_kernel.IsShuttingDown()) {
             return;
         }
@@ -1009,4 +1029,4 @@ inline void KTimerTask::OnTimer(KernelCore& kernel) {
     static_cast<KThread*>(this)->OnTimer(kernel);
 }
 
-} // namespace Kernel
+}

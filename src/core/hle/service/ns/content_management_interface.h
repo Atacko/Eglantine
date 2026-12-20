@@ -26,4 +26,4 @@ public:
     Result GetUnknown71(Out<u64> out_value_a, Out<u64> out_value_b, u8 flag);
 };
 
-} // namespace Service::NS
+}

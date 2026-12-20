@@ -44,10 +44,6 @@ enum class PoolPartition : u32 {
     SystemNonSecure = 3,
 };
 
-/**
- * Helper which implements an interface to parse Program Description Metadata (NPDM)
- * Data can either be loaded from a file path or with data and an offset into it.
- */
 class ProgramMetadata {
 public:
     using KernelCapabilityDescriptors = std::vector<u32>;
@@ -61,21 +57,17 @@ public:
     ProgramMetadata(ProgramMetadata&&) = default;
     ProgramMetadata& operator=(ProgramMetadata&&) = default;
 
-    /// Gets a default ProgramMetadata configuration, should only be used for homebrew formats where
-    /// we do not have an NPDM file
     static ProgramMetadata GetDefault();
 
     Loader::ResultStatus Load(VirtualFile file);
     Loader::ResultStatus Reload(VirtualFile file);
 
-    /// Load from parameters instead of NPDM file, used for KIP
     void LoadManual(bool is_64_bit, ProgramAddressSpaceType address_space, s32 main_thread_prio,
                     u32 main_thread_core, u32 main_thread_stack_size, u64 title_id,
                     u64 filesystem_permissions, u32 system_resource_size,
                     KernelCapabilityDescriptors capabilities);
 
     bool Is64BitProgram() const;
-    /// True when the NPDM uses the Switch 2 ACID layout.
     bool IsSwitch2() const {
         return is_switch2;
     }
@@ -164,18 +156,14 @@ private:
 
     static_assert(sizeof(AciHeader) == 0x40, "ACI0 header structure size is wrong");
 
-    // FileAccessControl and FileAccessHeader need loaded per-component: this layout does not
-    // reflect the real layout to avoid reference binding to misaligned addresses
     struct FileAccessControl {
         u8 version;
-        // 3 padding bytes
         u64_le permissions;
         std::array<u8, 0x20> unknown;
     };
 
     struct FileAccessHeader {
         u8 version;
-        // 3 padding bytes
         u64_le permissions;
         u32_le unk_offset;
         u32_le unk_size;
@@ -194,4 +182,4 @@ private:
     KernelCapabilityDescriptors aci_kernel_capabilities{};
 };
 
-} // namespace FileSys
+}

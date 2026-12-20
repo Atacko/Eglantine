@@ -256,4 +256,4 @@ void EmitConvertF64U64(EmitContext& ctx, IR::Inst& inst, std::string_view value)
     ctx.AddF64("{}=double({});", inst, value);
 }
 
-} // namespace Shader::Backend::GLSL
+}

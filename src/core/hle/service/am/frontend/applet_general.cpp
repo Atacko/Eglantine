@@ -95,10 +95,8 @@ void Auth::Execute() {
         const auto callback = [this](bool is_successful) { AuthFinished(is_successful); };
 
         if (arg0 == 1 && arg1 == 0 && arg2 == 1) {
-            // ShowAuthenticatorForConfiguration
             frontend.VerifyPINForSettings(callback);
         } else if (arg1 == 0 && arg2 == 0) {
-            // ShowParentalAuthentication(bool)
             frontend.VerifyPIN(callback, static_cast<bool>(arg0));
         } else {
             unimplemented_log();
@@ -109,7 +107,6 @@ void Auth::Execute() {
         const auto callback = [this] { AuthFinished(true); };
 
         if (arg0 == 0 && arg1 == 0 && arg2 == 0) {
-            // RegisterParentalPasscode
             frontend.RegisterPIN(callback);
         } else {
             unimplemented_log();
@@ -120,7 +117,6 @@ void Auth::Execute() {
         const auto callback = [this] { AuthFinished(true); };
 
         if (arg0 == 0 && arg1 == 0 && arg2 == 0) {
-            // ChangeParentalPasscode
             frontend.ChangePIN(callback);
         } else {
             unimplemented_log();
@@ -240,14 +236,21 @@ void StubApplet::Execute() {
     LOG_WARNING(Service_AM, "called (STUBBED)");
     LogCurrentStorage(system.Kernel(), applet.lock(), "Execute");
 
+    if (static_cast<u32>(id) == 0x1000032) {
+        LOG_INFO(Service_AM, "eShop page applet {:#x}: no eShop, reporting the page as closed",
+                 static_cast<u32>(id));
+        PushOutData(std::make_shared<IStorage>(system, std::vector<u8>(0x1010)));
+        Exit();
+        return;
+    }
+
     PushOutData(std::make_shared<IStorage>(system, std::vector<u8>(0x1000)));
     PushInteractiveOutData(std::make_shared<IStorage>(system, std::vector<u8>(0x1000)));
     Exit();
 }
 
 Result StubApplet::RequestExit() {
-    // Nothing to do.
     R_SUCCEED();
 }
 
-} // namespace Service::AM::Frontend
+}

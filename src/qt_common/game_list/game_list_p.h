@@ -44,11 +44,6 @@ enum class GameListItemType {
 
 Q_DECLARE_METATYPE(GameListItemType);
 
-/**
- * Placeholder for games without an icon: a controller glyph on a soft tile, tinted with the
- * current palette's text colour so it follows light and dark themes.
- * @param size The desired width and height of the icon.
- */
 static QPixmap GetPlaceholderIcon(u32 size) {
     if (size == 0) {
         return {};
@@ -69,7 +64,6 @@ static QPixmap GetPlaceholderIcon(u32 size) {
         return icon;
     }
 
-    // Controller glyph from a 32x32 SVG path.
     static const QPainterPath glyph = [] {
         QPainterPath path;
         path.setFillRule(Qt::WindingFill);
@@ -123,7 +117,6 @@ static QPixmap GetPlaceholderIcon(u32 size) {
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(Qt::NoPen);
 
-    // Opaque tile, so drop shadows drawn behind icons don't show through.
     const auto mix = [](int from, int to) { return from + (to - from) * 8 / 100; };
     painter.setBrush(QColor(mix(base.red(), text.red()), mix(base.green(), text.green()),
                             mix(base.blue(), text.blue())));
@@ -152,7 +145,6 @@ static QPixmap ThemeIcon(const char* name) {
 class GameListItem : public QStandardItem {
 
 public:
-    // used to access type from item index
     static constexpr int TypeRole = Qt::UserRole + 1;
     static constexpr int SortRole = Qt::UserRole + 2;
     GameListItem() = default;
@@ -161,24 +153,15 @@ public:
     }
 };
 
-/**
- * A specialization of GameListItem for path values.
- * This class ensures that for every full path value it holds, a correct string representation
- * of just the filename (with no extension) will be displayed to the user.
- * If this class receives valid title metadata, it will also display game icons and titles.
- */
 class GameListItemPath : public GameListItem {
 public:
     static constexpr int TitleRole = SortRole + 1;
     static constexpr int FullPathRole = SortRole + 2;
     static constexpr int ProgramIdRole = SortRole + 3;
     static constexpr int FileTypeRole = SortRole + 4;
-    /// The game's own icon, kept so a custom icon can be reset without a rescan.
     static constexpr int OriginalIconRole = SortRole + 5;
     static constexpr int DeveloperRole = SortRole + 6;
-    /// Display version of the newest enabled update, or of the base game.
     static constexpr int VersionRole = SortRole + 7;
-    /// True when the game is a Switch 2 title.
     static constexpr int Switch2Role = SortRole + 8;
 
     GameListItemPath() = default;
@@ -213,13 +196,10 @@ public:
 
         setData(tooltip, Qt::ToolTipRole);
 
-        // Every view draws from this, so it is kept at the largest icon size and scaled down.
         const u32 size = UISettings::MaxGameIconSize;
 
-        // Without a picture, data() serves a palette-tinted placeholder instead.
         QPixmap picture;
         if (picture.loadFromData(picture_data.data(), static_cast<u32>(picture_data.size()))) {
-            // The original resolution, for views that draw icons much larger than the setting.
             setData(picture, OriginalIconRole);
             setData(picture.scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation),
                     Qt::DecorationRole);
@@ -251,7 +231,6 @@ public:
             }};
 
             const auto& row1 = row_data.at(UISettings::values.row_1_text_id.GetValue());
-            // don't show row 2 on grid view
             switch (UISettings::values.game_list_mode.GetValue()) {
 
             case Settings::GameListMode::TreeView: {
@@ -261,7 +240,6 @@ public:
                     return row1.toLower();
                 }
 
-                // None
                 if (row2_id == 4) {
                     return row1;
                 }
@@ -314,7 +292,7 @@ public:
             {QStringLiteral("0"),  {QStringLiteral("#5c93ed"), QT_TR_NOOP("Perfect"),    QT_TR_NOOP("Game can be played without issues.")}},
             {QStringLiteral("1"),  {QStringLiteral("#47d35c"), QT_TR_NOOP("Playable"),   QT_TR_NOOP("Game functions with minor graphical or audio glitches and is playable from start to finish.")}},
             {QStringLiteral("2"),  ingame_status},
-            {QStringLiteral("3"),  ingame_status}, // Fallback for the removed "Okay" category
+            {QStringLiteral("3"),  ingame_status},
             {QStringLiteral("4"),  {QStringLiteral("#FF0000"), QT_TR_NOOP("Intro/Menu"), QT_TR_NOOP("Game loads, but is unable to progress past the Start Screen.")}},
             {QStringLiteral("5"),  {QStringLiteral("#828282"), QT_TR_NOOP("Won't Boot"), QT_TR_NOOP("The game crashes when attempting to startup.")}},
             {QStringLiteral("99"), {QStringLiteral("#000000"), QT_TR_NOOP("Not Tested"), QT_TR_NOOP("The game has not yet been tested.")}},
@@ -343,11 +321,6 @@ public:
     }
 };
 
-/**
- * A specialization of GameListItem for size values.
- * This class ensures that for every numerical size value it holds (in bytes), a correct
- * human-readable string representation will be displayed to the user.
- */
 class GameListItemSize : public GameListItem {
 public:
     static constexpr int SizeRole = SortRole;
@@ -359,8 +332,6 @@ public:
     }
 
     void setData(const QVariant& value, int role) override {
-        // By specializing setData for SizeRole, we can ensure that the numerical and string
-        // representations of the data are always accurate and in the correct format.
         if (role == SizeRole) {
             qulonglong size_bytes = value.toULongLong();
             GameListItem::setData(QtCommon::ReadableByteSize(size_bytes), Qt::DisplayRole);
@@ -374,21 +345,11 @@ public:
         return static_cast<int>(GameListItemType::Game);
     }
 
-    /**
-     * This operator is, in practice, only used by the TreeView sorting systems.
-     * Override it so that it will correctly sort by numerical value instead of by string
-     * representation.
-     */
     bool operator<(const QStandardItem& other) const override {
         return data(SizeRole).toULongLong() < other.data(SizeRole).toULongLong();
     }
 };
 
-/**
- * GameListItem for Play Time values.
- * This object stores the play time of a game in seconds, and its readable
- * representation in minutes/hours
- */
 class GameListItemPlayTime : public GameListItem {
 public:
     static constexpr int PlayTimeRole = SortRole;
@@ -456,9 +417,6 @@ public:
         return static_cast<int>(dir_type);
     }
 
-    /**
-     * Override to prevent automatic sorting between folders and the addDir button.
-     */
     bool operator<(const QStandardItem& other) const override {
         return false;
     }

@@ -61,4 +61,4 @@ private:
     bool m_edge_dir{};
 };
 
-} // namespace Vulkan
+}

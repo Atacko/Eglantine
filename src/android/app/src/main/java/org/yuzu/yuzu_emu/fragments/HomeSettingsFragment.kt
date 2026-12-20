@@ -271,7 +271,6 @@ class HomeSettingsFragment : Fragment() {
                         ) { progressCallback, _ ->
                             val result = NativeLibrary.verifyInstalledContents(progressCallback)
                             return@newInstance if (progressCallback.invoke(100, 100)) {
-                                // Invoke the progress callback to check if the process was cancelled
                                 MessageDialogFragment.newInstance(
                                     titleId = R.string.verify_no_result,
                                     descriptionId = R.string.verify_no_result_description
@@ -379,7 +378,6 @@ class HomeSettingsFragment : Fragment() {
     }
 
     private fun openFileManager() {
-        // First, try to open the user data folder directly
         try {
             startActivity(getFileManagerIntentOnDocumentProvider(Intent.ACTION_VIEW))
             return
@@ -392,7 +390,6 @@ class HomeSettingsFragment : Fragment() {
         } catch (_: ActivityNotFoundException) {
         }
 
-        // Just try to open the file manager, try the package name used on "normal" phones
         try {
             startActivity(getFileManagerIntent("com.google.android.documentsui"))
             showNoLinkNotification()
@@ -401,7 +398,6 @@ class HomeSettingsFragment : Fragment() {
         }
 
         try {
-            // Next, try the AOSP package name
             startActivity(getFileManagerIntent("com.android.documentsui"))
             showNoLinkNotification()
             return
@@ -416,7 +412,6 @@ class HomeSettingsFragment : Fragment() {
     }
 
     private fun getFileManagerIntent(packageName: String): Intent {
-        // Fragile, but some phones don't expose the system file manager in any better way
         val intent = Intent(Intent.ACTION_MAIN)
         intent.setClassName(packageName, "com.android.documentsui.files.FilesActivity")
         intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
@@ -446,7 +441,6 @@ class HomeSettingsFragment : Fragment() {
             .setContentText(getString(R.string.notification_no_directory_link_description))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
-        // TODO: Make the click action for this notification lead to a help article
 
         with(NotificationManagerCompat.from(requireContext())) {
             if (ActivityCompat.checkSelfPermission(
@@ -465,21 +459,19 @@ class HomeSettingsFragment : Fragment() {
         }
     }
 
-    // Share the current log if we just returned from a game but share the old log
-    // if we just started the app and the old log exists.
     private fun shareLog() {
         val currentLog = DocumentFile.fromSingleUri(
             mainActivity,
             DocumentsContract.buildDocumentUri(
                 DocumentProvider.AUTHORITY,
-                "${DocumentProvider.ROOT_ID}/log/eden_log.txt"
+                "${DocumentProvider.ROOT_ID}/log/eglantine_log.txt"
             )
         )!!
         val oldLog = DocumentFile.fromSingleUri(
             mainActivity,
             DocumentsContract.buildDocumentUri(
                 DocumentProvider.AUTHORITY,
-                "${DocumentProvider.ROOT_ID}/log/eden_log.txt.old.txt"
+                "${DocumentProvider.ROOT_ID}/log/eglantine_log.txt.old.txt"
             )
         )!!
 

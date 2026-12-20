@@ -51,4 +51,4 @@ private:
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::AOC
+}

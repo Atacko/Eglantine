@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "video_core/gpu.h"
 #include "video_core/texture_cache/image_base.h"
 #include "video_core/texture_cache/image_view_base.h"
 #include "video_core/texture_cache/image_view_info.h"
@@ -27,7 +28,7 @@ ImageInfo Surface() {
     info.maybe_unaligned_layer_stride = CalculateLayerSize(info);
     return info;
 }
-} // namespace
+}
 
 TEST_CASE("Native single-layer padding does not split an otherwise exact image identity",
           "[video_core][native_image_matching]") {
@@ -97,8 +98,6 @@ TEST_CASE("Arrays volumes and mip chains still require their layer layout",
 
 TEST_CASE("A single-mip target is level 0 of a single-layer mip chain at the same address",
           "[video_core][native_image_matching]") {
-    // Mario Kart World's bloom: a 640x360 RGBA16F render target, then the same memory sampled as
-    // a 5-level texture whose layer stride includes the smaller levels.
     ImageInfo target;
     target.type = ImageType::e2D;
     target.format = PixelFormat::R16G16B16A16_FLOAT;
@@ -140,6 +139,53 @@ TEST_CASE("A single-mip target is level 0 of a single-layer mip chain at the sam
         other.maxwell_gob_layout = !chain.maxwell_gob_layout;
         CHECK_FALSE(IsLayerStrideCompatible(chain, other));
     }
+}
+
+TEST_CASE("A padded native color target updates level zero after a texture gains mips",
+          "[video_core][native_image_matching]") {
+    Tegra::Engines::Maxwell3D::Regs::RenderTargetConfig rt{};
+    rt.format = Tegra::RenderTargetFormat::B10G11R11_FLOAT;
+    rt.width = 752;
+    rt.height = 416;
+    rt.depth.Assign(1);
+    rt.tile_mode.block_height.Assign(4);
+    rt.array_pitch = 1540096 / 4;
+    ImageInfo target{rt, Tegra::Texture::MsaaMode::Msaa1x1};
+    target.native_tiling = true;
+
+    auto chain = Surface();
+    chain.format = target.format;
+    chain.size = {740, 416, 1};
+    chain.block = target.block;
+    chain.maxwell_gob_layout = true;
+    chain.resources.levels = 3;
+    chain.layer_stride = CalculateLayerStride(chain);
+    chain.maybe_unaligned_layer_stride = CalculateLayerSize(chain);
+    ImageBase texture{chain, Address, 0x200000};
+    constexpr auto alias = RelaxedOptions::Size | RelaxedOptions::Format;
+    REQUIRE(texture.mip_level_offsets[1] == target.layer_stride);
+    CHECK_FALSE(FindSubresource(target, texture, Address, {}, false, false));
+    SECTION("Only the shared logical pixels are copied") {
+        REQUIRE(FindSubresource(target, texture, Address, alias, false, false));
+        ImageBase attachment{target, Address, 0x200000};
+        REQUIRE(AddImageAlias(texture, attachment, ImageId{1}, ImageId{2}));
+        REQUIRE(texture.aliased_images.size() == 1);
+        const auto& copies = texture.aliased_images.front().copies;
+        REQUIRE(copies.size() == 1);
+        CHECK(copies.front().dst_subresource.base_level == 0);
+        CHECK(copies.front().extent == chain.size);
+        return;
+    }
+    SECTION("Two sampled descriptors with different layouts stay separate") {
+        target.is_color_target = false;
+    }
+    SECTION("A different tiled pitch stays separate") {
+        target.size.width += 16;
+    }
+    SECTION("An array cannot use the single-level stride") {
+        target.resources.layers = 2;
+    }
+    CHECK_FALSE(FindSubresource(target, texture, Address, alias, false, false));
 }
 
 TEST_CASE("A single-layer color mip chain can grow without splitting its backing image",
@@ -230,12 +276,12 @@ TEST_CASE("Attachment sub-extents preserve tiled storage and sampled texture dim
         FindSubresource(smaller, image, Address + 4, RelaxedOptions::RenderTarget, false, false));
 
     auto incompatible = smaller;
-    incompatible.size.width = 96; // A different tiled row pitch, despite fitting in the host image.
+    incompatible.size.width = 96;
     CHECK_FALSE(CanShareAttachmentStorage(backing, incompatible));
     CHECK_FALSE(
         FindSubresource(incompatible, image, Address, RelaxedOptions::RenderTarget, false, false));
     incompatible = smaller;
-    incompatible.size.height = 96; // A different aligned storage height.
+    incompatible.size.height = 96;
     CHECK_FALSE(CanShareAttachmentStorage(backing, incompatible));
     incompatible = smaller;
     incompatible.size.width = 113;

@@ -25,22 +25,17 @@ class System;
 
 namespace VideoCommon::ShaderWarm {
 struct Result;
-} // namespace VideoCommon::ShaderWarm
+}
 
 class QLabel;
 class QProgressBar;
 class QPushButton;
 class QTimer;
 
-/// True when the title has pre-compiled shaders (a shader precache file).
 bool ShaderWarmFilesExist(u64 title_id);
 
-/// Removes the title's pre-compiled shaders. Returns false and fills `error` on failure.
 bool DeleteShaderWarmFiles(u64 title_id, std::string& error);
 
-/// Pre-compiles a game's shaders from its files on a worker thread (the shader precache builder)
-/// and shows the game's icon, a progress bar animated between the builder's reports and the time
-/// left. Closing it while it works stops the build first.
 class ShaderWarmDialog : public QDialog {
     Q_OBJECT
 
@@ -53,7 +48,6 @@ public:
     bool IsRunning() const {
         return running;
     }
-    /// The title whose shaders this dialog pre-compiles.
     u64 TitleId() const {
         return title_id;
     }
@@ -89,13 +83,12 @@ private:
     QTimer* timer{};
 
     std::mutex reported_mutex;
-    std::optional<Reported> reported; ///< Latest report of the worker, under reported_mutex
+    std::optional<Reported> reported;
 
     double shown_fraction{};
     std::chrono::steady_clock::time_point start_time{};
     std::chrono::steady_clock::time_point last_tick{};
     std::chrono::steady_clock::time_point last_time_left{};
-    /// (seconds since start, fraction) of the last reports, for the rate behind the time left.
     std::deque<std::pair<double, double>> samples;
     std::optional<double> seconds_left;
 

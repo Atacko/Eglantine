@@ -51,4 +51,4 @@ private:
                    s32 offset);
 };
 
-} // namespace Service::News
+}

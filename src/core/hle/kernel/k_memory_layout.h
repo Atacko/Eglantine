@@ -60,7 +60,6 @@ constexpr std::size_t KernelSlabHeapDataSize = 5_MiB;
 constexpr std::size_t KernelSlabHeapGapsSizeMax = 2_MiB - 64_KiB;
 constexpr std::size_t KernelSlabHeapSize = KernelSlabHeapDataSize + KernelSlabHeapGapsSizeMax;
 
-// NOTE: This is calculated from KThread slab counts, assuming KThread size <= 0x860.
 constexpr size_t KernelPageBufferHeapSize = 0x3E0000;
 constexpr size_t KernelSlabHeapAdditionalSize = 0x148000;
 constexpr size_t KernelPageBufferAdditionalSize = 0x33C000;
@@ -68,8 +67,6 @@ constexpr size_t KernelPageBufferAdditionalSize = 0x33C000;
 constexpr std::size_t KernelResourceSize = KernelPageTableHeapSize + KernelInitialPageHeapSize +
                                            KernelSlabHeapSize + KernelPageBufferHeapSize;
 
-//! NB: Use KThread::GetAddressKeyIsKernel().
-//! See explanation for deviation of GetAddressKey.
 bool IsKernelAddressKey(KProcessAddress key) = delete;
 
 constexpr bool IsKernelAddress(KProcessAddress address) {
@@ -336,12 +333,10 @@ private:
     template <typename AddressType>
     static bool IsTypedAddress(const KMemoryRegion*& region, AddressType address,
                                const KMemoryRegionTree& tree, KMemoryRegionType type) {
-        // Check if the cached region already contains the address.
         if (region != nullptr && region->Contains(GetInteger(address))) {
             return true;
         }
 
-        // Find the containing region, and update the cache.
         if (const KMemoryRegion* found = tree.Find(GetInteger(address));
             found != nullptr && found->IsDerivedFrom(type)) {
             region = found;
@@ -354,10 +349,8 @@ private:
     template <typename AddressType>
     static bool IsTypedAddress(const KMemoryRegion*& region, AddressType address, size_t size,
                                const KMemoryRegionTree& tree, KMemoryRegionType type) {
-        // Get the end of the checked region.
         const u64 last_address = GetInteger(address) + size - 1;
 
-        // Walk the tree to verify the region is correct.
         const KMemoryRegion* cur = (region != nullptr && region->Contains(GetInteger(address)))
                                        ? region
                                        : tree.Find(GetInteger(address));
@@ -414,13 +407,11 @@ private:
 
 namespace Init {
 
-// These should be generic, regardless of board.
 void SetupPoolPartitionMemoryRegions(KMemoryLayout& memory_layout);
 
-// These may be implemented in a board-specific manner.
 void SetupDevicePhysicalMemoryRegions(KMemoryLayout& memory_layout);
 void SetupDramPhysicalMemoryRegions(KMemoryLayout& memory_layout);
 
-} // namespace Init
+}
 
-} // namespace Kernel
+}

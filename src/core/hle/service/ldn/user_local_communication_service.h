@@ -86,7 +86,6 @@ private:
     Result Initialize2(u32 version, ClientProcessId aruid);
 
 private:
-    /// Callback to parse and handle a received LDN packet.
     void OnLDNPacketReceived(const Network::LDNPacket& packet);
     void OnEventFired();
 
@@ -94,10 +93,9 @@ private:
     Kernel::KEvent* state_change_event;
     LANDiscovery lan_discovery;
 
-    // Callback identifier for the OnLDNPacketReceived event.
     Network::RoomMember::CallbackHandle<Network::LDNPacket> ldn_packet_received;
 
     bool is_initialized{};
 };
 
-} // namespace Service::LDN
+}

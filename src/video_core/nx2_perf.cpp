@@ -16,7 +16,7 @@ namespace {
 
 constexpr u64 all_opts = ~u64{0} >> (64 - static_cast<unsigned>(Opt::Count));
 
-} // Anonymous namespace
+}
 
 namespace detail {
 
@@ -34,11 +34,9 @@ u64 InitOffMask() {
         live_off_mask.store(Enabled() ? mask : all_opts, std::memory_order_relaxed);
         return true;
     }();
-    // With every switch off (all 64 bits) the mask equals the sentinel and On() comes back here
-    // each time, which still answers right.
     return live_off_mask.load(std::memory_order_relaxed);
 }
 
-} // namespace detail
+}
 
-} // namespace VideoCommon::Nx2Perf
+}

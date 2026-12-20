@@ -40,4 +40,4 @@ private:
     Result GetNewsDatabaseDump();
 };
 
-} // namespace Service::News
+}

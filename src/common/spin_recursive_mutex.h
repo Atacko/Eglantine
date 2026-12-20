@@ -16,10 +16,6 @@
 
 namespace Common {
 
-/// A recursive mutex that spins briefly before sleeping. The GPU caches' locks are taken tens of
-/// thousands of times a second by the GPU thread, the fencing thread and CPU write traps, and
-/// held for microseconds: std::recursive_mutex put a waiting thread to sleep at once, and its
-/// wake-up took longer than the critical section (title 1's GPU thread spent ~8% asleep there).
 class SpinRecursiveMutex {
 public:
     void lock() {
@@ -64,7 +60,6 @@ public:
     }
 
 private:
-    // About 10 microseconds of spinning before sleeping.
     static constexpr int SpinCount = 1024;
 
     static void Pause() {
@@ -86,16 +81,14 @@ private:
                 }
             }
         }
-        // 2: held with (possible) sleepers; taken this way it stays marked, so its unlock wakes
-        // the next sleeper.
         while (state.exchange(2, std::memory_order_acquire) != 0) {
             state.wait(2, std::memory_order_relaxed);
         }
     }
 
-    std::atomic<std::uint32_t> state{0}; ///< 0 free, 1 held, 2 held with sleepers
+    std::atomic<std::uint32_t> state{0};
     std::atomic<std::thread::id> owner{};
-    std::uint32_t depth{}; ///< Recursion depth, touched only by the owner
+    std::uint32_t depth{};
 };
 
-} // namespace Common
+}

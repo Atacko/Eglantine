@@ -11,6 +11,7 @@
 
 #include "common/algorithm.h"
 #include "common/assert.h"
+#include "core/savestate/enabled.h"
 #include "video_core/engines/engine_upload.h"
 #include "video_core/guest_memory.h"
 #include "video_core/memory_manager.h"
@@ -59,6 +60,9 @@ void State::ProcessData(const u32* data, size_t num_data) {
     if (native_partial && is_linear && regs.line_count == 1) {
         const auto count = std::min<size_t>(num_data * sizeof(u32), copy_size - write_offset);
         if (count) {
+            if (Core::SaveState::Enabled()) {
+                std::memcpy(&inner_buffer[write_offset], data, count);
+            }
             rasterizer->AccelerateInlineToMemory(regs.dest.Address() + write_offset, count,
                 std::span<const u8>{reinterpret_cast<const u8*>(data), count});
             write_offset += static_cast<u32>(count);
@@ -105,4 +109,4 @@ void State::ProcessData(std::span<const u8> read_buffer) {
     }
 }
 
-} // namespace Tegra::Engines::Upload
+}

@@ -18,7 +18,6 @@ public:
     explicit ConfigureTasDialog(QWidget* parent);
     ~ConfigureTasDialog() override;
 
-    /// Save all button configurations to settings file
     void ApplyConfiguration();
 
 private:

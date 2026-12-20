@@ -26,12 +26,12 @@
 namespace Loader {
 
 static u32 CalculatePointerBufferSize(size_t heap_size) {
-    if (heap_size > 1073741824) { // Games with 1 GiB
+    if (heap_size > 1073741824) {
         return 0x10000;
-    } else if (heap_size > 536870912) { // Games with 512 MiB
+    } else if (heap_size > 536870912) {
         return 0xC000;
     } else {
-        return 0x8000; // Default for all other games
+        return 0x8000;
     }
 }
 
@@ -91,7 +91,6 @@ AppLoader_NCA::LoadResult AppLoader_NCA::Load(Kernel::KProcess& process, Core::S
     directory_loader = std::make_unique<AppLoader_DeconstructedRomDirectory>(
             exefs, AppLoader_DeconstructedRomDirectory::ExeFSPatching::UpdatesAndMods);
 
-    // Read heap size from main.npdm in ExeFS
     u64 heap_size = 0;
 
     if (exefs) {
@@ -109,10 +108,8 @@ AppLoader_NCA::LoadResult AppLoader_NCA::Load(Kernel::KProcess& process, Core::S
         }
     }
 
-    // Set pointer buffer size based on heap size
     process.SetPointerBufferSize(CalculatePointerBufferSize(heap_size));
 
-    // Load modules
     const auto load_result = directory_loader->Load(process, system);
     if (load_result.first != ResultStatus::Success) {
         return load_result;
@@ -131,7 +128,6 @@ AppLoader_NCA::LoadResult AppLoader_NCA::Load(Kernel::KProcess& process, Core::S
         LOG_WARNING(Loader, "No control data found for program {:016X}", this->GetProgramId());
     }
 
-    // Register the process in the file system controller
     system.GetFileSystemController().RegisterProcess(
         process.GetProcessId(), GetProgramId(),
         std::make_shared<FileSys::RomFSFactory>(*this, system.GetContentProvider(),
@@ -149,32 +145,25 @@ ResultStatus AppLoader_NCA::VerifyIntegrity(std::function<bool(size_t, size_t)> 
     constexpr size_t NcaSha256HashLength = 32;
     constexpr size_t NcaSha256HalfHashLength = NcaSha256HashLength / 2;
 
-    // Get the file name.
     const auto name = file->GetName();
 
-    // We won't try to verify meta NCAs.
     if (name.ends_with(".cnmt.nca"))
         return ResultStatus::Success;
 
-    // Check if we can verify this file. NCAs should be named after their hashes.
     if (!name.ends_with(".nca") || name.size() != NcaFileNameWithHashLength) {
         LOG_WARNING(Loader, "Unable to validate NCA with name {}", name);
         return ResultStatus::ErrorIntegrityVerificationNotImplemented;
     }
 
-    // Get the expected truncated hash of the NCA.
     const auto input_hash =
         Common::HexStringToVector(file->GetName().substr(0, NcaFileNameHashLength), false);
 
-    // Declare buffer to read into.
     std::vector<u8> buffer(4_MiB);
 
-    // Initialize sha256 verification context.
     EVP_MD_CTX* ctx = EVP_MD_CTX_new();
     if (!ctx)
         return ResultStatus::ErrorNotInitialized;
 
-    // Ensure we maintain a clean state on exit.
     SCOPE_EXIT {
         EVP_MD_CTX_free(ctx);
     };
@@ -182,44 +171,35 @@ ResultStatus AppLoader_NCA::VerifyIntegrity(std::function<bool(size_t, size_t)> 
     if (!EVP_DigestInit_ex(ctx, EVP_sha256(), nullptr))
         return ResultStatus::ErrorIntegrityVerificationFailed;
 
-    // Declare counters.
     const size_t total_size = file->GetSize();
     size_t processed_size = 0;
 
-    // Begin iterating the file.
     while (processed_size < total_size) {
-        // Refill the buffer.
         const size_t intended_read_size = (std::min)(buffer.size(), total_size - processed_size);
         const size_t read_size = file->Read(buffer.data(), intended_read_size, processed_size);
 
-        // Update the hash function with the buffer contents.
         if (!EVP_DigestUpdate(ctx, buffer.data(), read_size)) {
             return ResultStatus::ErrorIntegrityVerificationFailed;
         }
 
-        // Update counters.
         processed_size += read_size;
 
-        // Call the progress function.
         if (!progress_callback(processed_size, total_size)) {
             return ResultStatus::ErrorIntegrityVerificationFailed;
         }
     }
 
-    // Finalize context and compute the output hash.
     std::array<u8, NcaSha256HashLength> output_hash;
     unsigned int output_len = 0;
     if (!EVP_DigestFinal_ex(ctx, output_hash.data(), &output_len)) {
         return ResultStatus::ErrorIntegrityVerificationFailed;
     }
 
-    // Compare to expected.
     if (std::memcmp(input_hash.data(), output_hash.data(), NcaSha256HalfHashLength) != 0) {
         LOG_ERROR(Loader, "NCA hash mismatch detected for file {}", name);
         return ResultStatus::ErrorIntegrityVerificationFailed;
     }
 
-    // File verified.
     return ResultStatus::Success;
 }
 
@@ -299,4 +279,4 @@ ResultStatus AppLoader_NCA::ReadNSOModules(Modules& modules) {
     return directory_loader->ReadNSOModules(modules);
 }
 
-} // namespace Loader
+}

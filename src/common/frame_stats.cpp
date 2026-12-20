@@ -36,11 +36,11 @@ struct State {
     std::chrono::steady_clock::time_point last{};
     std::array<u64, CauseCount> last_stall{};
     u64 presents{};
-    std::vector<u32> window; // dt in us
-    std::array<u64, CauseCount> slow_ns{};       // cause time inside frames over 33 ms
-    std::array<u32, CauseCount> slow_frames{};   // frames over 33 ms where the cause was >= 25% of dt
-    std::array<u64, CauseCount> window_ns{};     // cause time over the whole window
-    u64 lost_33_us{};                            // sum of (dt - 16.7 ms) over frames above 33 ms
+    std::vector<u32> window;
+    std::array<u64, CauseCount> slow_ns{};
+    std::array<u32, CauseCount> slow_frames{};
+    std::array<u64, CauseCount> window_ns{};
+    u64 lost_33_us{};
     std::ofstream csv;
 };
 
@@ -104,13 +104,13 @@ void FlushWindow(State& state) {
     }
 }
 
-} // namespace
+}
 
 namespace Detail {
 std::atomic<u64> g_present_count{};
 const bool g_enabled = Env() != nullptr;
 std::array<std::atomic<u64>, CauseCount> g_stall_ns{};
-} // namespace Detail
+}
 
 void OnPresent(std::chrono::steady_clock::time_point now) {
     Detail::g_present_count.fetch_add(1, std::memory_order_relaxed);
@@ -170,6 +170,9 @@ void OnPresent(std::chrono::steady_clock::time_point now) {
             state.csv << ',' << delta[i] / 1000;
         }
         state.csv << '\n';
+        if (state.presents % 8 == 0 || dt_us > 33'333) {
+            state.csv.flush();
+        }
     }
     if (state.window.size() >= WindowPresents) {
         FlushWindow(state);
@@ -225,4 +228,4 @@ void DumpNow(const std::filesystem::path& directory) {
     LOG_INFO(Core, "[diag] stats written to {}", path.string());
 }
 
-} // namespace Common::FrameStats
+}

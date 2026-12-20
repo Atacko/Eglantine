@@ -166,7 +166,7 @@ bool SamePath(const fs::path& a, const fs::path& b) {
            });
 }
 
-} // namespace
+}
 
 std::string Source::ToString() const {
     return kind == Kind::Branch ? "branch:" + branch : "pr:" + std::to_string(pr);
@@ -371,7 +371,6 @@ bool MoveRoot(const Layout& from, const Layout& to, State& state, std::error_cod
         ec = std::make_error_code(std::errc::invalid_argument);
         return false;
     }
-    // The build folder's cache names its own path; the lock belongs to the builder.
     const auto skipped = [&](const fs::path& entry) {
         return SamePath(entry, from.build) || entry.filename() == "builder.lock";
     };
@@ -443,11 +442,51 @@ bool IsTesterInstall(const fs::path& exe, const fs::path& root) {
 }
 
 Platform CurrentPlatform() {
-#ifdef _WIN32
+#if defined(_WIN32)
     return Platform::Windows;
+#elif defined(__APPLE__)
+    return Platform::MacOS;
 #else
     return Platform::Linux;
 #endif
+}
+
+const char* PlatformName(Platform platform) {
+    switch (platform) {
+    case Platform::Windows:
+        return "Windows";
+    case Platform::Linux:
+        return "Linux";
+    case Platform::MacOS:
+        return "macOS";
+    }
+    return "unknown";
+}
+
+const char* ToolArtifactKey(Platform platform) {
+    switch (platform) {
+    case Platform::Windows:
+        return "windows-x86_64";
+    case Platform::Linux:
+        return "linux-x86_64";
+    case Platform::MacOS:
+        return "macos-arm64";
+    }
+    return "linux-x86_64";
+}
+
+namespace {
+const char* ConfigureKey(Platform platform) {
+    switch (platform) {
+    case Platform::Windows:
+        return "windows";
+    case Platform::Linux:
+        return "linux";
+    case Platform::MacOS:
+        return "macos";
+    }
+    return "linux";
+}
 }
 
 namespace {
@@ -462,7 +501,6 @@ bool IsName(std::string_view text, bool allow_extra) {
     });
 }
 
-// Package names and winget ids.
 bool IsPackageName(std::string_view text) {
     return IsName(text, true);
 }
@@ -483,7 +521,6 @@ bool IsConfigureFlag(std::string_view text) {
     return (text.starts_with("-D") || text.starts_with("-G")) && !HasControlCharacter(text);
 }
 
-// Digits and dots, as vswhere takes them.
 bool IsVersion(std::string_view text) {
     return !text.empty() && text.size() <= 20 && IsDigit(text.front()) &&
            std::ranges::all_of(text, [](char c) { return IsDigit(c) || c == '.'; });
@@ -495,7 +532,6 @@ bool IsSha256(std::string_view text) {
     });
 }
 
-// Missing is fine and gives nothing; anything but an array of strings that pass `valid` is not.
 bool ReadList(const json& object, const char* key, bool (*valid)(std::string_view),
               std::vector<std::string>& out) {
     const auto it = object.find(key);
@@ -523,7 +559,6 @@ bool ReadString(const json& object, const char* key, std::string& out) {
     return true;
 }
 
-// A path inside an archive: relative, without "..", and empty is the archive root.
 bool IsArchivePath(std::string_view text) {
     if (HasControlCharacter(text) || text.starts_with('/') || text.starts_with('\\') ||
         text.find(':') != std::string_view::npos) {
@@ -536,7 +571,7 @@ bool ParseTools(const json& tools, Platform platform, std::vector<ToolDownload>&
     if (!tools.is_object()) {
         return false;
     }
-    const char* key = platform == Platform::Windows ? "windows-x86_64" : "linux-x86_64";
+    const char* key = ToolArtifactKey(platform);
     for (const auto& [name, tool] : tools.items()) {
         if (!IsName(name, false) || !tool.is_object()) {
             return false;
@@ -561,17 +596,27 @@ bool ParseTools(const json& tools, Platform platform, std::vector<ToolDownload>&
         }
         std::ranges::transform(download.sha256, download.sha256.begin(),
                                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (tool.contains("when_missing") &&
+            (!ReadString(tool, "when_missing", download.when_missing) ||
+             !IsName(download.when_missing, false))) {
+            return false;
+        }
         out.push_back(std::move(download));
     }
     return true;
 }
 
-bool ParseWinget(const json& root, std::vector<WingetPackage>& out) {
+bool ParseWinget(const json& root, std::vector<WingetPackage>& out, std::string& bootstrapper) {
     const auto windows = root.find("windows");
     if (windows == root.end()) {
         return true;
     }
     if (!windows->is_object()) {
+        return false;
+    }
+    if (windows->contains("vs_bootstrapper") &&
+        (!ReadString(*windows, "vs_bootstrapper", bootstrapper) ||
+         !IsVsBootstrapperUrl(bootstrapper))) {
         return false;
     }
     const auto list = windows->find("winget");
@@ -640,7 +685,7 @@ bool ParseLinuxPackages(const json& root, std::map<PackageManager, PackageList>&
     return true;
 }
 
-} // namespace
+}
 
 std::optional<Recipe> ParseRecipe(std::string_view text, Platform platform) {
     const auto root = json::parse(text, nullptr, false);
@@ -662,12 +707,11 @@ std::optional<Recipe> ParseRecipe(std::string_view text, Platform platform) {
     if (const auto configure = root.find("configure"); configure != root.end()) {
         if (!configure->is_object() ||
             !ReadList(*configure, "common", IsConfigureFlag, recipe.configure) ||
-            !ReadList(*configure, platform == Platform::Windows ? "windows" : "linux",
-                      IsConfigureFlag, recipe.configure)) {
+            !ReadList(*configure, ConfigureKey(platform), IsConfigureFlag, recipe.configure)) {
             return std::nullopt;
         }
     }
-    if (!ReadList(root, "targets", IsTarget, recipe.targets) || !ParseWinget(root, recipe.winget) ||
+    if (!ReadList(root, "targets", IsTarget, recipe.targets) || !ParseWinget(root, recipe.winget, recipe.vs_bootstrapper) ||
         !ParseLinuxPackages(root, recipe.linux_packages)) {
         return std::nullopt;
     }
@@ -683,6 +727,7 @@ Recipe LoadRecipe(const fs::path& src_dir, Platform platform, bool trust_package
     }
     if (!trust_packages) {
         recipe->winget = std::move(embedded.winget);
+        recipe->vs_bootstrapper = std::move(embedded.vs_bootstrapper);
         recipe->linux_packages = std::move(embedded.linux_packages);
     }
     return *recipe;
@@ -716,7 +761,6 @@ fs::path FindProgram(std::string_view name, std::string_view path_env) {
         for (const auto& candidate : names) {
             const auto file = PathFromUtf8(dir) / PathFromUtf8(candidate);
             std::error_code ec;
-            // symlink_status: status fails on an app execution alias such as winget.
             if (fs::is_regular_file(file, ec) ||
                 fs::is_regular_file(fs::symlink_status(file, ec))) {
                 return file;
@@ -764,6 +808,21 @@ Step VcVarsStep(const fs::path& vs_install) {
             {},
             false,
             true};
+}
+
+fs::path VsClangClPath(const fs::path& vs_install) {
+    return vs_install / "VC" / "Tools" / "Llvm" / "x64" / "bin" / "clang-cl.exe";
+}
+
+Step VsAddComponentStep(const fs::path& vs_install, std::string_view component) {
+    return {"vs-add-component",
+            "Adding the Clang tools to Visual Studio",
+            VsWherePath().parent_path() / "setup.exe",
+            {"modify", "--installPath", PathToUtf8(vs_install), "--add", std::string{component},
+             "--passive", "--norestart"},
+            {},
+            true,
+            false};
 }
 
 std::vector<std::pair<std::string, std::string>> ParseEnvironment(std::string_view output) {
@@ -964,6 +1023,27 @@ std::vector<Step> WingetSteps(const Recipe& recipe,
     return steps;
 }
 
+bool IsVsBootstrapperUrl(std::string_view url) {
+    return url.starts_with("https://aka.ms/vs/") && !HasControlCharacter(url) &&
+           url.find_first_of(" \"'") == std::string_view::npos;
+}
+
+Step VsBootstrapperStep(const Recipe& recipe, const fs::path& installer) {
+    const auto msvc = std::ranges::find(recipe.winget, "msvc", &WingetPackage::provides);
+    if (msvc == recipe.winget.end()) {
+        return {};
+    }
+    Step step{"vs-bootstrapper", "Installing msvc", installer, {}, {}, true, false};
+    std::istringstream words{msvc->override_args};
+    for (std::string word; words >> word;) {
+        step.args.push_back(word == "--quiet" ? "--passive" : word);
+    }
+    if (std::ranges::find(step.args, "--wait") == step.args.end()) {
+        step.args.push_back("--wait");
+    }
+    return step;
+}
+
 std::vector<std::string> MissingProvides(const Toolchain& tools) {
     std::vector<std::string> missing;
     if (!tools.compiler) {
@@ -1052,6 +1132,42 @@ std::optional<bool> ConfiguredWithBundledQt(const Layout& layout) {
     return cache.find("YUZU_USE_BUNDLED_QT:BOOL=ON") != std::string::npos;
 }
 
+bool SourceBuildsWithClangCl(const Layout& layout) {
+    const auto workflow = ReadFile(layout.src / ".github" / "workflows" / "build-windows.yml");
+    return workflow.find("clang-cl.exe") != std::string::npos;
+}
+
+fs::path ConfiguredCxxCompiler(const Layout& layout) {
+    const auto cache = ReadFile(layout.build / "CMakeCache.txt");
+    std::istringstream stream{cache};
+    for (std::string line; std::getline(stream, line);) {
+        if (!line.starts_with("CMAKE_CXX_COMPILER:")) {
+            continue;
+        }
+        const auto equals = line.find('=');
+        if (equals == std::string::npos) {
+            break;
+        }
+        return PathFromUtf8(Trim(std::string_view{line}.substr(equals + 1)));
+    }
+    return {};
+}
+
+bool CompilerChanged(const fs::path& configured, const fs::path& wanted) {
+    if (configured.empty() || wanted.empty()) {
+        return false;
+    }
+    const auto normal = [](const fs::path& path) {
+        auto text = PathToUtf8(path.lexically_normal());
+        std::ranges::replace(text, '\\', '/');
+        std::ranges::transform(text, text.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        return text;
+    };
+    return normal(configured) != normal(wanted);
+}
+
 std::optional<std::string> ParseRevParse(std::string_view output) {
     const auto sha = Trim(output);
     if (sha.size() != 40 || !std::ranges::all_of(sha, [](char c) {
@@ -1083,7 +1199,6 @@ bool WriteStamp(const Layout& layout, const Source& source, std::string_view sha
         ec = std::make_error_code(std::errc::io_error);
         return false;
     }
-    // A stale release stamp would make the build report itself as a release.
     fs::remove(layout.src / "GIT-RELEASE", ec);
     return !ec;
 }
@@ -1097,7 +1212,6 @@ std::vector<Step> BuildSteps(const BuildRequest& request) {
                                           "-G",
                                           "Ninja",
                                           "-DCMAKE_MAKE_PROGRAM=" + PathToUtf8(request.tools.ninja)};
-    // The recipe cannot pick the generator, the make program or the repository updates come from.
     for (const auto& flag : request.recipe.configure) {
         if (!flag.starts_with("-G") && !flag.starts_with("-DEGLANTINE_UPDATE_REPO") &&
             !flag.starts_with("-DEGLANTINE_RELEASE_PLATFORM") &&
@@ -1108,6 +1222,10 @@ std::vector<Step> BuildSteps(const BuildRequest& request) {
     if (!request.system_qt.empty()) {
         configure.push_back("-DYUZU_USE_BUNDLED_QT=OFF");
         configure.push_back("-DQt6_DIR=" + PathToUtf8(request.system_qt / "Qt6"));
+    }
+    if (!request.c_compiler.empty()) {
+        configure.push_back("-DCMAKE_C_COMPILER=" + PathToUtf8(request.c_compiler));
+        configure.push_back("-DCMAKE_CXX_COMPILER=" + PathToUtf8(request.c_compiler));
     }
     if (request.fresh) {
         configure.push_back("--fresh");
@@ -1273,7 +1391,7 @@ s64 NowSeconds() {
         .count();
 }
 
-} // namespace
+}
 
 bool WriteInstallInfo(const fs::path& install_dir, const Source& source, std::string_view sha,
                       s64 built_at, bool version_manager, std::error_code& ec) {
@@ -1329,9 +1447,6 @@ InstallInfo ReadInstallInfo(const fs::path& install_dir, const State& state) {
         std::error_code ec;
         const auto written = fs::last_write_time(InstalledExe(install_dir), ec);
         if (!ec) {
-            // Apple Clang's libc++ has no std::chrono::clock_cast: map the file clock onto
-            // the system clock from the two "now"s (the gap between them is far below
-            // the seconds precision this timestamp needs).
             const auto sys_written =
                 std::chrono::system_clock::now() + (written - fs::file_time_type::clock::now());
             info.built_at = std::chrono::duration_cast<std::chrono::seconds>(
@@ -1343,7 +1458,6 @@ InstallInfo ReadInstallInfo(const fs::path& install_dir, const State& state) {
 }
 
 bool HasVersionManager(const fs::path& exe) {
-    // The class name is in the Qt meta object of every build that has the dialog.
     constexpr std::string_view marker = "VersionManagerDialog";
     std::ifstream stream{exe, std::ios::binary};
     std::string buffer(std::size_t{1} << 20, '\0');
@@ -1354,7 +1468,6 @@ bool HasVersionManager(const fs::path& exe) {
         if (std::string_view{buffer.data(), size}.find(marker) != std::string_view::npos) {
             return true;
         }
-        // Keep the tail, in case the marker straddles two reads.
         kept = std::min(size, marker.size() - 1);
         std::memmove(buffer.data(), buffer.data() + size - kept, kept);
     }
@@ -1531,7 +1644,6 @@ LaunchAction DecideLaunch(const State& state, bool self_is_tester, bool release_
     if (!state.source || self_is_tester || release_flag) {
         return LaunchAction::RunRelease;
     }
-    // Without an install, this exe stands in for the build of its own commit.
     const bool self_is_build = !install_exists && self_commit && !self_commit->empty();
     if (!state.start_tester && !self_is_build) {
         return LaunchAction::RunRelease;
@@ -1582,4 +1694,4 @@ bool RemoveAll(const Layout& layout, std::error_code& ec) {
     return !ec;
 }
 
-} // namespace TesterBuild
+}

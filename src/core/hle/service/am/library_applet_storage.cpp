@@ -119,7 +119,7 @@ public:
     }
 };
 
-} // namespace
+}
 
 LibraryAppletStorage::~LibraryAppletStorage() = default;
 
@@ -141,4 +141,4 @@ std::shared_ptr<LibraryAppletStorage> CreateHandleStorage(Kernel::KernelCore& ke
     return std::make_shared<HandleLibraryAppletStorage>(kernel, memory, trmem, size);
 }
 
-} // namespace Service::AM
+}

@@ -212,4 +212,4 @@ bool BehaviorInfo::IsBiquadFilterParameterForSplitterEnabled() const {
     return CheckFeatureSupported(SupportTags::SplitterBiquadFilterParameter, user_revision);
 }
 
-} // namespace AudioCore::Renderer
+}

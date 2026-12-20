@@ -19,4 +19,4 @@ public:
     void Close() const override;
 };
 
-} // namespace Core::Frontend
+}

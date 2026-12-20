@@ -160,7 +160,7 @@ void SigHandler::SigAction(int sig, siginfo_t* info, void* raw_context) {
     retry_sa->sa_handler(sig);
 }
 
-}  // anonymous namespace
+}
 
 struct ExceptionHandler::Impl final {
     Impl(u64 offset_, u64 size_)
@@ -217,4 +217,4 @@ void ExceptionHandler::SetFastmemCallback(std::function<FakeCall(u64)> cb) {
     impl->SetCallback(cb);
 }
 
-}  // namespace Dynarmic::Backend
+}

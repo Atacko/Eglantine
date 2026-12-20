@@ -132,4 +132,4 @@ bool LayeredVfsDirectory::Rename(std::string_view new_name) {
     return true;
 }
 
-} // namespace FileSys
+}

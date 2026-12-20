@@ -84,4 +84,4 @@ std::unique_ptr<WindowAdaptPass> MakeMmpx(const Device& device) {
                                              HostShaders::PRESENT_MMPX_FRAG);
 }
 
-} // namespace OpenGL
+}

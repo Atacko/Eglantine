@@ -24,7 +24,7 @@ class BufferQueueProducer;
 namespace Service::Nvnflinger {
 class IHOSBinderDriver;
 class SurfaceFlinger;
-} // namespace Service::Nvnflinger
+}
 
 namespace Service {
 class Event;
@@ -50,16 +50,11 @@ public:
     Result OpenDisplay(u64* out_display_id, const DisplayName& display_name);
     Result CloseDisplay(u64 display_id);
 
-    // Managed layers are created by the interaction between am and ommdisp
-    // on behalf of an applet. Their lifetime ends with the lifetime of the
-    // applet's ISelfController.
     Result CreateManagedLayer(u64* out_layer_id, u64 display_id, u64 owner_aruid);
     Result DestroyManagedLayer(u64 layer_id);
     Result OpenLayer(s32* out_producer_binder_id, u64 layer_id, u64 aruid);
     Result CloseLayer(u64 layer_id);
 
-    // Stray layers are created by non-applet sysmodules. Their lifetime ends
-    // with the lifetime of the IApplicationDisplayService which created them.
     Result CreateStrayLayer(s32* out_producer_binder_id, u64* out_layer_id, u64 display_id);
     Result DestroyStrayLayer(u64 layer_id);
 
@@ -93,4 +88,4 @@ private:
     bool m_is_shut_down{};
 };
 
-} // namespace Service::VI
+}

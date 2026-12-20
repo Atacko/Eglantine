@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Based on dkms-hid-nintendo implementation, CTCaer joycon toolkit and dekuNukem reverse
-// engineering https://github.com/nicman23/dkms-hid-nintendo/blob/master/src/hid-nintendo.c
-// https://github.com/CTCaer/jc_toolkit
-// https://github.com/dekuNukem/Nintendo_Switch_Reverse_Engineering
 
 #pragma once
 
@@ -49,7 +45,6 @@ public:
     bool IsPolling() const;
 
 private:
-    // Number of times the function will be delayed until it outputs valid data
     static constexpr std::size_t AMIIBO_UPDATE_DELAY = 15;
 
     struct TagFoundData {
@@ -119,4 +114,4 @@ private:
     std::size_t update_counter{};
 };
 
-} // namespace InputCommon::Joycon
+}

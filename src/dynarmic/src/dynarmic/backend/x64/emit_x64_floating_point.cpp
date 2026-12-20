@@ -50,13 +50,13 @@ constexpr u64 f64_nan = 0x7ff8000000000000u;
 constexpr u64 f64_non_sign_mask = 0x7fffffffffffffffu;
 constexpr u64 f64_smallest_normal = 0x0010000000000000u;
 
-constexpr u64 f64_min_s16 = 0xc0e0000000000000u;      // -32768 as a double
-constexpr u64 f64_max_s16 = 0x40dfffc000000000u;      // 32767 as a double
-constexpr u64 f64_min_u16 = 0x0000000000000000u;      // 0 as a double
-constexpr u64 f64_max_u16 = 0x40efffe000000000u;      // 65535 as a double
-constexpr u64 f64_max_s32 = 0x41dfffffffc00000u;      // 2147483647 as a double
-constexpr u64 f64_max_u32 = 0x41efffffffe00000u;      // 4294967295 as a double
-constexpr u64 f64_max_s64_lim = 0x43e0000000000000u;  // 2^63 as a double (actual maximum unrepresentable)
+constexpr u64 f64_min_s16 = 0xc0e0000000000000u;
+constexpr u64 f64_max_s16 = 0x40dfffc000000000u;
+constexpr u64 f64_min_u16 = 0x0000000000000000u;
+constexpr u64 f64_max_u16 = 0x40efffe000000000u;
+constexpr u64 f64_max_s32 = 0x41dfffffffc00000u;
+constexpr u64 f64_max_u32 = 0x41efffffffe00000u;
+constexpr u64 f64_max_s64_lim = 0x43e0000000000000u;
 
 template<size_t fsize>
 void ForceDenormalsToZero(BlockOfCode& code, std::initializer_list<Xbyak::Xmm> to_daz) {
@@ -111,7 +111,7 @@ void ZeroIfNaN(BlockOfCode& code, Xbyak::Xmm xmm_value, Xbyak::Xmm xmm_scratch) 
         FCODE(vandp)(xmm_value, xmm_value, xmm_scratch);
     } else {
         code.xorps(xmm_scratch, xmm_scratch);
-        FCODE(cmpords)(xmm_scratch, xmm_value);  // true mask when ordered (i.e.: when not an NaN)
+        FCODE(cmpords)(xmm_scratch, xmm_value);
         code.pand(xmm_value, xmm_scratch);
     }
 }
@@ -158,29 +158,6 @@ void PostProcessNaN(BlockOfCode& code, Xbyak::Xmm result, Xbyak::Xmm tmp) {
     code.xorps(result, tmp);
 }
 
-// This is necessary because x86 and ARM differ in they way they return NaNs from floating point operations
-//
-// ARM behaviour:
-// op1         op2          result
-// SNaN        SNaN/QNaN    op1
-// QNaN        SNaN         op2
-// QNaN        QNaN         op1
-// SNaN/QNaN   other        op1
-// other       SNaN/QNaN    op2
-//
-// x86 behaviour:
-// op1         op2          result
-// SNaN/QNaN   SNaN/QNaN    op1
-// SNaN/QNaN   other        op1
-// other       SNaN/QNaN    op2
-//
-// With ARM: SNaNs take priority. With x86: it doesn't matter.
-//
-// From the above we can see what differs between the architectures is
-// the case when op1 == QNaN and op2 == SNaN.
-//
-// We assume that registers op1 and op2 are read-only. This function also trashes xmm0.
-// We allow for the case where op1 and result are the same register. We do not read from op1 once result is written to.
 template<size_t fsize>
 void EmitPostProcessNaNs(BlockOfCode& code, Xbyak::Xmm result, Xbyak::Xmm op1, Xbyak::Xmm op2, Xbyak::Reg64 tmp, Xbyak::Label end) {
     using FPT = mcl::unsigned_integer_of_size<fsize>;
@@ -188,20 +165,6 @@ void EmitPostProcessNaNs(BlockOfCode& code, Xbyak::Xmm result, Xbyak::Xmm op1, X
     constexpr FPT mantissa_msb = FP::FPInfo<FPT>::mantissa_msb;
     constexpr u8 mantissa_msb_bit = static_cast<u8>(FP::FPInfo<FPT>::explicit_mantissa_width - 1);
 
-    // At this point we know that at least one of op1 and op2 is a NaN.
-    // Thus in op1 ^ op2 at least one of the two would have all 1 bits in the exponent.
-    // Keeping in mind xor is commutative, there are only four cases:
-    // SNaN      ^ SNaN/Inf  -> exponent == 0, mantissa_msb == 0
-    // QNaN      ^ QNaN      -> exponent == 0, mantissa_msb == 0
-    // QNaN      ^ SNaN/Inf  -> exponent == 0, mantissa_msb == 1
-    // SNaN/QNaN ^ Otherwise -> exponent != 0, mantissa_msb == ?
-    //
-    // We're only really interested in op1 == QNaN and op2 == SNaN,
-    // so we filter out everything else.
-    //
-    // We do it this way instead of checking that op1 is QNaN because
-    // op1 == QNaN && op2 == QNaN is the most common case. With this method
-    // that case would only require one branch.
 
     if (code.HasHostFeature(HostFeature::AVX)) {
         code.vxorps(xmm0, op1, op2);
@@ -214,18 +177,12 @@ void EmitPostProcessNaNs(BlockOfCode& code, Xbyak::Xmm result, Xbyak::Xmm op1, X
     if constexpr (fsize == 32) {
         code.movd(tmp.cvt32(), xmm0);
     } else {
-        // We do this to avoid requiring 64-bit immediates
         code.pextrw(tmp.cvt32(), xmm0, shift / 16);
     }
     code.and_(tmp.cvt32(), static_cast<u32>((exponent_mask | mantissa_msb) >> shift));
     code.cmp(tmp.cvt32(), static_cast<u32>(mantissa_msb >> shift));
     code.jne(end, code.T_NEAR);
 
-    // If we're here there are four cases left:
-    // op1 == SNaN && op2 == QNaN
-    // op1 == Inf  && op2 == QNaN
-    // op1 == QNaN && op2 == SNaN <<< The problematic case
-    // op1 == QNaN && op2 == Inf
 
     if constexpr (fsize == 32) {
         code.movd(tmp.cvt32(), op2);
@@ -234,10 +191,8 @@ void EmitPostProcessNaNs(BlockOfCode& code, Xbyak::Xmm result, Xbyak::Xmm op1, X
         code.movq(tmp, op2);
         code.shl(tmp, 64 - mantissa_msb_bit);
     }
-    // If op2 is a SNaN, CF = 0 and ZF = 0.
     code.jna(end, code.T_NEAR);
 
-    // Silence the SNaN as required by spec.
     if (code.HasHostFeature(HostFeature::AVX)) {
         code.vorps(result, op2, code.Const(xword, mantissa_msb));
     } else {
@@ -264,7 +219,6 @@ void FPTwoOp(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, Function fn) {
         fn(result);
     }
     if (ctx.HasOptimization(OptimizationFlag::Unsafe_InaccurateNaN)) {
-        // Do nothing
     } else if (ctx.FPCR().DN()) {
         ForceToDefaultNaN<fsize>(code, result);
     } else {
@@ -322,7 +276,6 @@ void FPThreeOp(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, Function fn)
         code.L(*nan);
         FCODE(ucomis)(op1, op2);
         code.jp(op_are_nans);
-        // Here we must return a positive NaN, because the indefinite value on x86 is a negative NaN!
         code.movaps(result, code.Const(xword, FP::FPInfo<FPT>::DefaultNaN()));
         code.jmp(*end, code.T_NEAR);
         code.L(op_are_nans);
@@ -332,7 +285,7 @@ void FPThreeOp(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, Function fn)
     ctx.reg_alloc.DefineValue(code, inst, result);
 }
 
-}  // anonymous namespace
+}
 
 template<size_t fsize>
 void FPAbs(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
@@ -458,13 +411,11 @@ static inline void EmitFPMinMaxNumeric(BlockOfCode& code, EmitContext& ctx, IR::
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
 
     const Xbyak::Xmm op1 = ctx.reg_alloc.UseScratchXmm(code, args[0]);
-    const Xbyak::Xmm op2 = ctx.reg_alloc.UseScratchXmm(code, args[1]);  // Result stored here!
+    const Xbyak::Xmm op2 = ctx.reg_alloc.UseScratchXmm(code, args[1]);
 
     DenormalsAreZero<fsize>(code, ctx, {op1, op2});
 
     if (code.HasHostFeature(HostFeature::AVX512_OrthoFloat)) {
-        // vrangep{s,d} will already correctly handle comparing
-        // signed zeros and propagating NaNs similar to ARM
         FpRangeSelect const range_select = is_max ? FpRangeSelect::Max : FpRangeSelect::Min;
         FCODE(vranges)(op2, op1, op2, FpRangeLUT(range_select, FpRangeSign::Preserve));
 
@@ -509,19 +460,11 @@ static inline void EmitFPMinMaxNumeric(BlockOfCode& code, EmitContext& ctx, IR::
             }
             code.jmp(*end);
 
-            // NaN requirements:
-            // op1     op2      result
-            // SNaN    anything op1
-            // !SNaN   SNaN     op2
-            // QNaN    !NaN     op2
-            // !NaN    QNaN     op1
-            // QNaN    QNaN     op1
 
             code.L(nan);
             FCODE(ucomis)(op1, op1);
             code.jnp(op2_is_nan);
 
-            // op1 is NaN
             move_to_tmp(op1);
             code.bt(tmp, mantissa_msb_bit);
             code.jc(maybe_both_nan);
@@ -549,7 +492,6 @@ static inline void EmitFPMinMaxNumeric(BlockOfCode& code, EmitContext& ctx, IR::
                 code.jmp(*end);
             }
 
-            // op2 is NaN
             code.L(op2_is_nan);
             move_to_tmp(op2);
             code.bt(tmp, mantissa_msb_bit);
@@ -676,9 +618,6 @@ static void EmitFPMulAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, bo
                 }
 
                 if (needs_rounding_correction) {
-                    // x64 rounds before flushing to zero
-                    // AArch64 rounds after flushing to zero
-                    // This difference of behaviour is noticable if something would round to a smallest normalized number
                     code.lea(rsp, ptr[rsp - 8]);
                     ABI_PushCallerSaveRegistersAndAdjustStackExcept(code, HostLocXmmIdx(result.getIdx()));
                     code.movq(code.ABI_PARAM1, operand1);
@@ -704,8 +643,6 @@ static void EmitFPMulAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, bo
                 if (needs_nan_correction) {
                     code.L(nan);
 
-                    // AArch64 preferentially returns the first SNaN over the first QNaN
-                    // For x64 vfmadd231ss, x64 returns the first of {op2, op3, op1} that is a NaN, irregardless of signalling state
 
                     Xbyak::Label has_nan, indeterminate, op1_snan, op1_done, op2_done, op3_done;
 
@@ -716,10 +653,9 @@ static void EmitFPMulAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, bo
                     FCODE(ucomis)(operand1, operand1);
                     code.jnp(indeterminate, code.T_NEAR);
 
-                    // AArch64 specifically emits a default NaN for the case when the addend is a QNaN and the two other arguments are {inf, zero}
                     code.ptest(operand1, xmm0);
                     code.jz(op1_snan, code.T_NEAR);
-                    FCODE(vmuls)(xmm0, operand2, operand3);  // check if {op2, op3} are {inf, zero}/{zero, inf}
+                    FCODE(vmuls)(xmm0, operand2, operand3);
                     FCODE(ucomis)(xmm0, xmm0);
                     code.jnp(*end);
 
@@ -731,7 +667,7 @@ static void EmitFPMulAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, bo
 
                     FCODE(ucomis)(operand1, operand1);
                     code.jnp(op1_done, code.T_NEAR);
-                    code.movaps(result, operand1);  // this is done because of NaN behavior of vfmadd231s (priority of op2, op3, op1)
+                    code.movaps(result, operand1);
                     code.ptest(operand1, xmm0);
                     code.jnz(op1_done, code.T_NEAR);
                     code.L(op1_snan);
@@ -758,8 +694,6 @@ static void EmitFPMulAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, bo
                     code.jmp(*end);
                     code.L(op3_done);
 
-                    // at this point, all SNaNs have been handled
-                    // if op1 was not a QNaN and op2 is, negate the result
                     if (negate_product) {
                         FCODE(ucomis)(operand1, operand1);
                         code.jp(*end);
@@ -1046,12 +980,6 @@ void EmitX64::EmitFPRecipStepFused64(EmitContext& ctx, IR::Inst* inst) {
     EmitFPRecipStepFused<64>(code, ctx, inst);
 }
 
-/// @brief An assembly thunk for the general rounding of FP
-/// Conciously making this be a template, because the cost of comparing "fsize" for every
-/// round is not worth it. Remember we are making only 3 copies (u16,u32,u64)
-/// Extra args layout:
-/// 0-7    rounding_mode
-/// 8-15   exact (!= 0)
 template<typename FPT>
 static u64 EmitFPRoundThunk(u64 input, FP::FPSR& fpsr, FP::FPCR fpcr, u32 extra_args) {
     const bool exact = (extra_args >> 8) != 0;
@@ -1069,7 +997,6 @@ static void EmitFPRound(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, siz
             : FPTwoOp<32>(code, ctx, inst, [&](Xbyak::Xmm result) { code.roundss(result, result, *round_imm | 8); });
     } else {
         auto args = ctx.reg_alloc.GetArgumentInfo(inst);
-        // See EmitFPRoundThunk
         auto const extra_args = u32(rounding_mode) | (u32(exact) << 8);
         ctx.reg_alloc.HostCall(code, inst, args[0]);
         code.lea(code.ABI_PARAM2, code.ptr[code.ABI_JIT_PTR + code.GetJitStateInfo().offsetof_fpsr_exc]);
@@ -1137,7 +1064,6 @@ static void EmitFPRSqrtEstimate(BlockOfCode& code, EmitContext& ctx, IR::Inst* i
         code.pand(value, xmm0);
         code.por(value, code.Const(xword, fsize == 32 ? 0x00008000 : 0x0000'1000'0000'0000));
 
-        // Detect NaNs, negatives, zeros, denormals and infinities
         FCODE(ucomis)(value, code.Const(xword, FPT(1) << FP::FPInfo<FPT>::explicit_mantissa_width));
         code.jna(*bad_values, code.T_NEAR);
 
@@ -1160,15 +1086,13 @@ static void EmitFPRSqrtEstimate(BlockOfCode& code, EmitContext& ctx, IR::Inst* i
 
                 if (!ctx.FPCR().FZ()) {
                     if (ctx.FPCR().DN()) {
-                        // a > 0x80000000
                         code.cmp(tmp, 0x80000000);
                         code.ja(default_nan, code.T_NEAR);
                     }
 
-                    // a > 0 && a < 0x00800000;
                     code.sub(tmp, 1);
                     code.cmp(tmp, 0x007FFFFF);
-                    code.jb(fallback, code.T_NEAR); //within -127,128
+                    code.jb(fallback, code.T_NEAR);
                     needs_fallback = true;
                 }
 
@@ -1178,8 +1102,6 @@ static void EmitFPRSqrtEstimate(BlockOfCode& code, EmitContext& ctx, IR::Inst* i
                     code.ucomiss(result, result);
                     code.jnp(*end, code.T_NEAR);
                 } else {
-                    // FZ ? (a >= 0x80800000 && a <= 0xFF800000) : (a >= 0x80000001 && a <= 0xFF800000)
-                    // !FZ path takes into account the subtraction by one from the earlier block
                     code.add(tmp, ctx.FPCR().FZ() ? 0x7F800000 : 0x80000000);
                     code.cmp(tmp, ctx.FPCR().FZ() ? 0x7F000001 : 0x7F800000);
                     code.jnb(*end, code.T_NEAR);
@@ -1209,7 +1131,6 @@ static void EmitFPRSqrtEstimate(BlockOfCode& code, EmitContext& ctx, IR::Inst* i
                     needs_fallback = true;
                     code.jmp(fallback, code.T_NEAR);
                 } else {
-                    // result = 0
                     code.jmp(*end, code.T_NEAR);
                 }
 
@@ -1305,10 +1226,6 @@ static void EmitFPRSqrtStepFused(BlockOfCode& code, EmitContext& ctx, IR::Inst* 
             code.vmovaps(result, code.Const(xword, FP::FPValue<FPT, false, 0, 3>()));
             FCODE(vfnmadd231s)(result, operand1, operand2);
 
-            // Detect if the intermediate result is infinity or NaN or nearly an infinity.
-            // Why do we need to care about infinities? This is because x86 doesn't allow us
-            // to fuse the divide-by-two with the rest of the FMA operation. Therefore the
-            // intermediate value may overflow and we would like to handle this case.
             const Xbyak::Reg32 tmp = ctx.reg_alloc.ScratchGpr(code).cvt32();
             code.vpextrw(tmp, result, fsize == 32 ? 1 : 3);
             code.and_(tmp.cvt16(), fsize == 32 ? 0x7f80 : 0x7ff0);
@@ -1391,27 +1308,13 @@ void EmitX64::EmitFPSub64(EmitContext& ctx, IR::Inst* inst) {
 }
 
 static Xbyak::Reg64 SetFpscrNzcvFromFlags(BlockOfCode& code, EmitContext& ctx) {
-    ctx.reg_alloc.ScratchGpr(code, HostLoc::RCX);  // shifting requires use of cl
+    ctx.reg_alloc.ScratchGpr(code, HostLoc::RCX);
     const Xbyak::Reg64 nzcv = ctx.reg_alloc.ScratchGpr(code);
 
-    //               x64 flags    ARM flags
-    //               ZF  PF  CF     NZCV
-    // Unordered      1   1   1     0011
-    // Greater than   0   0   0     0010
-    // Less than      0   0   1     1000
-    // Equal          1   0   0     0110
-    //
-    // Thus we can take use ZF:CF as an index into an array like so:
-    //  x64      ARM      ARM as x64
-    // ZF:CF     NZCV     NZ-----C-------V
-    //   0       0010     0000000100000000 = 0x0100
-    //   1       1000     1000000000000000 = 0x8000
-    //   2       0110     0100000100000000 = 0x4100
-    //   3       0011     0000000100000001 = 0x0101
 
     code.mov(nzcv, 0x0101'4100'8000'0100);
     code.sete(cl);
-    code.rcl(cl, 5);  // cl = ZF:CF:0000
+    code.rcl(cl, 5);
     code.shr(nzcv, cl);
 
     return nzcv;
@@ -1457,7 +1360,6 @@ void EmitX64::EmitFPHalfToDouble(EmitContext& ctx, IR::Inst* inst) {
         const Xbyak::Xmm result = ctx.reg_alloc.ScratchXmm(code);
         const Xbyak::Xmm value = ctx.reg_alloc.UseXmm(code, args[0]);
 
-        // Double-conversion here is acceptable as this is expanding precision.
         code.vcvtph2ps(result, value);
         code.vcvtps2pd(result, result);
         if (ctx.FPCR().DN()) {
@@ -1503,7 +1405,6 @@ void EmitX64::EmitFPSingleToDouble(EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const auto rounding_mode = static_cast<FP::RoundingMode>(args[1].GetImmediateU8());
 
-    // We special-case the non-IEEE-defined ToOdd rounding mode.
     if (rounding_mode == ctx.FPCR().RMode() && rounding_mode != FP::RoundingMode::ToOdd) {
         const Xbyak::Xmm result = ctx.reg_alloc.UseScratchXmm(code, args[0]);
 
@@ -1530,7 +1431,6 @@ void EmitX64::EmitFPSingleToHalf(EmitContext& ctx, IR::Inst* inst) {
         !ctx.FPCR().AHP() && !ctx.FPCR().FZ16() && !ctx.FPCR().DN()) {
         const Xbyak::Xmm result = ctx.reg_alloc.UseScratchXmm(code, args[0]);
 
-        // F16C narrows four lanes. Only the low lane may contribute to FPSR here.
         code.vxorps(xmm0, xmm0, xmm0);
         code.vmovss(result, xmm0, result);
         code.vcvtps2ph(result, result, u8(*round_imm));
@@ -1550,8 +1450,6 @@ void EmitX64::EmitFPDoubleToHalf(EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const auto rounding_mode = static_cast<FP::RoundingMode>(args[1].GetImmediateU8());
 
-    // NOTE: Do not double-convert here as that is inaccurate.
-    //       To be accurate, the first conversion would need to be "round-to-odd", which x64 doesn't support.
 
     ctx.reg_alloc.HostCall(code, inst, args[0]);
     code.mov(code.ABI_PARAM2.cvt32(), ctx.FPCR().Value());
@@ -1564,7 +1462,6 @@ void EmitX64::EmitFPDoubleToSingle(EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const auto rounding_mode = static_cast<FP::RoundingMode>(args[1].GetImmediateU8());
 
-    // We special-case the non-IEEE-defined ToOdd rounding mode.
     if (rounding_mode == ctx.FPCR().RMode() && rounding_mode != FP::RoundingMode::ToOdd) {
         const Xbyak::Xmm result = ctx.reg_alloc.UseScratchXmm(code, args[0]);
 
@@ -1582,13 +1479,6 @@ void EmitX64::EmitFPDoubleToSingle(EmitContext& ctx, IR::Inst* inst) {
     }
 }
 
-/// @brief Thunk used in assembly
-/// The extra args is conformed as follows:
-/// 0-7     fbits
-/// 8-15    rounding
-/// 16-23   isize
-/// 24-31   unsigned_ (!= 0)
-/// Better than spamming thousands of templates aye?
 template<size_t fsize>
 static u64 EmitFPToFixedThunk(u64 input, FP::FPSR& fpsr, FP::FPCR fpcr, u32 extra_args) {
     using FPT = mcl::unsigned_integer_of_size<fsize>;
@@ -1609,7 +1499,6 @@ static void EmitFPToFixed(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
     if constexpr (fsize != 16) {
         const auto round_imm = ConvertRoundingModeToX64Immediate(rounding_mode);
 
-        // cvttsd2si truncates during operation so rounding (and thus SSE4.1) not required
         const bool truncating = rounding_mode == FP::RoundingMode::TowardsZero;
 
         if (round_imm && (truncating || code.HasHostFeature(HostFeature::SSE41))) {
@@ -1649,7 +1538,7 @@ static void EmitFPToFixed(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
                     code.movsd(scratch, code.Const(xword, f64_max_s64_lim));
                     code.comisd(scratch, src);
                     code.jna(*saturate_max, code.T_NEAR);
-                    code.cvttsd2si(result, src);  // 64 bit gpr
+                    code.cvttsd2si(result, src);
                     code.L(*end);
 
                     ctx.deferred_emits.emplace_back([=, &code] {
@@ -1667,7 +1556,6 @@ static void EmitFPToFixed(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
                     code.movaps(scratch, src);
                     code.subsd(scratch, code.Const(xword, f64_max_s64_lim));
 
-                    // these both result in zero if src/scratch are NaN
                     code.maxsd(src, xmm0);
                     code.maxsd(scratch, xmm0);
 
@@ -1675,9 +1563,6 @@ static void EmitFPToFixed(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
                     code.cvttsd2si(result2, scratch);
                     code.or_(result, result2);
 
-                    // when src < 2^63, result2 == 0, and result contains the final result
-                    // when src >= 2^63, result contains 0x800.... and result2 contains the non-MSB bits
-                    // MSB if result2 is 1 when src >= 2^64
 
                     code.sar(result2, 63);
                     code.or_(result, result2);
@@ -1688,13 +1573,12 @@ static void EmitFPToFixed(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
 
                     ZeroIfNaN<64>(code, src, scratch);
                     code.minsd(src, code.Const(xword, f64_max_s32));
-                    // maxsd not required as cvttsd2si results in 0x8000'0000 when out of range
-                    code.cvttsd2si(result.cvt32(), src);  // 32 bit gpr
+                    code.cvttsd2si(result.cvt32(), src);
                 } else {
                     code.pxor(xmm0, xmm0);
-                    code.maxsd(src, xmm0);  // results in a zero if src is NaN
+                    code.maxsd(src, xmm0);
                     code.minsd(src, code.Const(xword, f64_max_u32));
-                    code.cvttsd2si(result, src);  // 64 bit gpr
+                    code.cvttsd2si(result, src);
                 }
             } else {
                 const Xbyak::Xmm scratch = ctx.reg_alloc.ScratchXmm(code);
@@ -1702,7 +1586,7 @@ static void EmitFPToFixed(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
                 ZeroIfNaN<64>(code, src, scratch);
                 code.maxsd(src, code.Const(xword, unsigned_ ? f64_min_u16 : f64_min_s16));
                 code.minsd(src, code.Const(xword, unsigned_ ? f64_max_u16 : f64_max_s16));
-                code.cvttsd2si(result, src);  // 64 bit gpr
+                code.cvttsd2si(result, src);
             }
 
             ctx.reg_alloc.DefineValue(code, inst, result);
@@ -1710,7 +1594,6 @@ static void EmitFPToFixed(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
             return;
         }
     }
-    // See EmitFPToFixedThunk
     auto const extra_args = (u32(unsigned_) << 24) | (u32(isize) << 16)
         | (u32(rounding_mode) << 8) | (u32(fbits));
     ctx.reg_alloc.HostCall(code, inst, args[0]);
@@ -1799,7 +1682,7 @@ void EmitX64::EmitFPFixedS16ToSingle(EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Reg32 tmp = ctx.reg_alloc.ScratchGpr(code).cvt32();
     const Xbyak::Xmm result = ctx.reg_alloc.ScratchXmm(code);
     const size_t fbits = args[1].GetImmediateU8();
-    [[maybe_unused]] const FP::RoundingMode rounding_mode = static_cast<FP::RoundingMode>(args[2].GetImmediateU8());  // Not required
+    [[maybe_unused]] const FP::RoundingMode rounding_mode = static_cast<FP::RoundingMode>(args[2].GetImmediateU8());
 
     code.movsx(tmp, from);
     code.cvtsi2ss(result, tmp);
@@ -1819,7 +1702,7 @@ void EmitX64::EmitFPFixedU16ToSingle(EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Reg32 tmp = ctx.reg_alloc.ScratchGpr(code).cvt32();
     const Xbyak::Xmm result = ctx.reg_alloc.ScratchXmm(code);
     const size_t fbits = args[1].GetImmediateU8();
-    [[maybe_unused]] const FP::RoundingMode rounding_mode = static_cast<FP::RoundingMode>(args[2].GetImmediateU8());  // Not required
+    [[maybe_unused]] const FP::RoundingMode rounding_mode = static_cast<FP::RoundingMode>(args[2].GetImmediateU8());
 
     code.movzx(tmp, from);
     code.cvtsi2ss(result, tmp);
@@ -1869,9 +1752,8 @@ void EmitX64::EmitFPFixedU32ToSingle(EmitContext& ctx, IR::Inst* inst) {
             const Xbyak::Reg64 from = ctx.reg_alloc.UseGpr(code, args[0]);
             code.vcvtusi2ss(result, result, from.cvt32());
         } else {
-            // We are using a 64-bit GPR register to ensure we don't end up treating the input as signed
             const Xbyak::Reg64 from = ctx.reg_alloc.UseScratchGpr(code, args[0]);
-            code.mov(from.cvt32(), from.cvt32());  // TODO: Verify if this is necessary
+            code.mov(from.cvt32(), from.cvt32());
             code.cvtsi2ss(result, from);
         }
     };
@@ -1900,7 +1782,7 @@ void EmitX64::EmitFPFixedS16ToDouble(EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Reg32 tmp = ctx.reg_alloc.ScratchGpr(code).cvt32();
     const Xbyak::Xmm result = ctx.reg_alloc.ScratchXmm(code);
     const size_t fbits = args[1].GetImmediateU8();
-    [[maybe_unused]] const FP::RoundingMode rounding_mode = static_cast<FP::RoundingMode>(args[2].GetImmediateU8());  // Not required
+    [[maybe_unused]] const FP::RoundingMode rounding_mode = static_cast<FP::RoundingMode>(args[2].GetImmediateU8());
 
     code.movsx(tmp, from);
     code.cvtsi2sd(result, tmp);
@@ -1920,7 +1802,7 @@ void EmitX64::EmitFPFixedU16ToDouble(EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Reg32 tmp = ctx.reg_alloc.ScratchGpr(code).cvt32();
     const Xbyak::Xmm result = ctx.reg_alloc.ScratchXmm(code);
     const size_t fbits = args[1].GetImmediateU8();
-    [[maybe_unused]] const FP::RoundingMode rounding_mode = static_cast<FP::RoundingMode>(args[2].GetImmediateU8());  // Not required
+    [[maybe_unused]] const FP::RoundingMode rounding_mode = static_cast<FP::RoundingMode>(args[2].GetImmediateU8());
 
     code.movzx(tmp, from);
     code.cvtsi2sd(result, tmp);
@@ -1939,7 +1821,7 @@ void EmitX64::EmitFPFixedS32ToDouble(EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Reg32 from = ctx.reg_alloc.UseGpr(code, args[0]).cvt32();
     const Xbyak::Xmm result = ctx.reg_alloc.ScratchXmm(code);
     const size_t fbits = args[1].GetImmediateU8();
-    [[maybe_unused]] const FP::RoundingMode rounding_mode = static_cast<FP::RoundingMode>(args[2].GetImmediateU8());  // Not required
+    [[maybe_unused]] const FP::RoundingMode rounding_mode = static_cast<FP::RoundingMode>(args[2].GetImmediateU8());
 
     code.cvtsi2sd(result, from);
 
@@ -1956,7 +1838,7 @@ void EmitX64::EmitFPFixedU32ToDouble(EmitContext& ctx, IR::Inst* inst) {
 
     const Xbyak::Xmm to = ctx.reg_alloc.ScratchXmm(code);
     const size_t fbits = args[1].GetImmediateU8();
-    [[maybe_unused]] const FP::RoundingMode rounding_mode = static_cast<FP::RoundingMode>(args[2].GetImmediateU8());  // Not required
+    [[maybe_unused]] const FP::RoundingMode rounding_mode = static_cast<FP::RoundingMode>(args[2].GetImmediateU8());
 
     code.xorps(to, to);
 
@@ -1964,9 +1846,8 @@ void EmitX64::EmitFPFixedU32ToDouble(EmitContext& ctx, IR::Inst* inst) {
         const Xbyak::Reg64 from = ctx.reg_alloc.UseGpr(code, args[0]);
         code.vcvtusi2sd(to, to, from.cvt32());
     } else {
-        // We are using a 64-bit GPR register to ensure we don't end up treating the input as signed
         const Xbyak::Reg64 from = ctx.reg_alloc.UseScratchGpr(code, args[0]);
-        code.mov(from.cvt32(), from.cvt32());  // TODO: Verify if this is necessary
+        code.mov(from.cvt32(), from.cvt32());
         code.cvtsi2sd(to, from);
     }
 
@@ -2091,7 +1972,7 @@ void EmitX64::EmitFPFixedU64ToSingle(EmitContext& ctx, IR::Inst* inst) {
 
     ctx.reg_alloc.DefineValue(code, inst, result);
 }
-}  // namespace Dynarmic::Backend::X64
+}
 
 #undef FCODE
 #undef ICODE

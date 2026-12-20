@@ -1,15 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Compute dispatches of the NVN replay (Op::Dispatch, direct and indirect).
-//
-// A dispatch runs outside render passes. The compute pipeline comes from the pipeline cache
-// (nvn_pipeline_cache.h, GetCompute); its descriptors are built by DrawContext::BindDescriptors
-// like a draw's, with two compute specifics:
-//   * the driver bank (c0) is laid out per shader from the control section (push constants, the
-//     uniform and storage buffer entry tables, the handle tables): FillComputeBank;
-//   * the shader's texture handle words live in that bank, so the pipeline cache's texture oracle
-//     classifies them with the program's tables (ComputeOracle).
 
 #include <algorithm>
 #include <array>
@@ -26,7 +17,9 @@
 #include "common/boot_counter.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/scope_exit.h"
 
+#include "shader_recompiler/frontend/ampere/instruction.h"
 #include "video_core/upscaler.h"
 #include "video_core/shader_log.h"
 #include "video_core/nvn/shader/nvn_compute_bank.h"
@@ -41,30 +34,9 @@ namespace Vulkan::Nvn {
 namespace {
 
 
-/// Answers the pipeline cache's "what texture is behind this handle word" for a compute program.
-class ComputeOracle final : public TextureOracle, public InputsProvider {
-public:
-    ComputeOracle(const DrawContext& context_, const VC::ComputeHandleTables& tables_)
-        : context{context_}, tables{tables_} {}
-
-    [[nodiscard]] TextureInfo Query(u32 stage, const VC::NvnHandleRecord& record) const override {
-        return context.QueryTexture(stage, record, &tables);
-    }
-    [[nodiscard]] std::string DescribeInputs(const PipelineBase* pipeline) const override {
-        return context.DescribeInputs(pipeline, true);
-    }
-    [[nodiscard]] std::unique_ptr<TextureOracle> Freeze(u32 stage_mask) const override {
-        return context.FreezeOracle(stage_mask, &tables);
-    }
-
-private:
-    const DrawContext& context;
-    VC::ComputeHandleTables tables;
-};
-
 static_assert(sizeof(BufferBinding) == sizeof(VC::BufferRange));
 
-} // namespace
+}
 
 void DrawContext::FillComputeBank(const VC::ComputeDriverLayout& layout, u8* out) const {
     const StageBindings& bound = stages[STAGE_COMPUTE];
@@ -81,6 +53,8 @@ void DrawContext::FillComputeBank(const VC::ComputeDriverLayout& layout, u8* out
         .textures = bound.combined,
         .images = bound.image,
         .group_counts = compute_groups,
+        .separate_textures = bound.separate_texture,
+        .separate_samplers = bound.separate_sampler,
     };
     VC::FillComputeDriverBank(layout, inputs, std::span<u8>{out, DRIVER_BANK_SIZE});
 }
@@ -101,6 +75,7 @@ void DrawContext::PrefetchBoundCompute(u64 skip_hash) {
     auto ctrl_it = resources.compute_controls.find(bound.program_serial);
     if (ctrl_it == resources.compute_controls.end()) {
         DrawResources::ParsedComputeControl parsed;
+        parsed.clear_grass_counter = VC::IsMkwGrassCull(program.code[STAGE_COMPUTE]);
         parsed.control = VC::ParseControl(program.control[STAGE_COMPUTE], parsed.error);
         ctrl_it = resources.compute_controls.emplace(bound.program_serial, std::move(parsed)).first;
     }
@@ -113,7 +88,7 @@ void DrawContext::PrefetchBoundCompute(u64 skip_hash) {
                                      control->inst_bytes)) {
         return;
     }
-    const ComputeOracle oracle{*this, control->compute.HandleTables()};
+    const DrawOracle oracle{*this, control->compute.HandleTables(), TextureSource::BindingsOnly};
     ComputeRequest request;
     request.program = {program_hash, &program.control[STAGE_COMPUTE], &program.code[STAGE_COMPUTE]};
     request.oracle = &oracle;
@@ -131,7 +106,7 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
         ++counters.dispatches_skipped;
     };
     if (!indirect && (p.x == 0 || p.y == 0 || p.z == 0)) {
-        return; // a dispatch of no groups is a no-op, not an error
+        return;
     }
     if (!indirect) {
         const std::array<u32, 3> limit = impl.device.GetMaxComputeWorkGroupCount();
@@ -144,7 +119,6 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
         }
     }
 
-    // The compute program of the stage-5 binding.
     const StageBindings& bound = stages[STAGE_COMPUTE];
     const auto program_it = impl.programs.find(bound.program_serial);
     const auto hash_it = resources.program_hashes.find(bound.program_serial);
@@ -158,6 +132,7 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
     auto ctrl_it = resources.compute_controls.find(bound.program_serial);
     if (ctrl_it == resources.compute_controls.end()) {
         DrawResources::ParsedComputeControl parsed;
+        parsed.clear_grass_counter = VC::IsMkwGrassCull(program.code[STAGE_COMPUTE]);
         parsed.control = VC::ParseControl(program.control[STAGE_COMPUTE], parsed.error);
         ctrl_it = resources.compute_controls.emplace(bound.program_serial, std::move(parsed)).first;
     }
@@ -168,6 +143,49 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
         host->HostUnsupported("Dispatch", fmt::format("compute control section: {}",
                                                       control ? "no driver bank counts" : error));
         return;
+    }
+    const bool grass = ctrl_it->second.clear_grass_counter;
+    const bool scatter = grass && program.code[STAGE_COMPUTE].size() == 0x1100;
+    const bool near_blades = [&] {
+        const auto& code = program.code[STAGE_COMPUTE];
+        if (!impl.mario_kart_world || code.size() != 0xe00 || control->compute.texture_count != 3 ||
+            control->compute.storage_count != 9 || control->compute.image_count != 1) {
+            return false;
+        }
+        using Shader::Ampere::Instruction;
+        std::array<Instruction, 0xd60 / sizeof(Instruction)> native;
+        std::memcpy(native.data(), code.data(), sizeof(native));
+        return Shader::Ampere::NativeProgramKey(native) == 0x7a44ef9faf81876bULL;
+    }();
+    const bool wave_candidate = impl.mario_kart_world && program.code[STAGE_COMPUTE].size() == 0x500 &&
+                                control->compute.texture_count == 3 && control->compute.image_count == 1 &&
+                                control->compute.storage_count == 2;
+    auto& height_handle = stages[STAGE_COMPUTE].combined[0];
+    const u64 saved_handle = height_handle;
+    SCOPE_EXIT { height_handle = saved_handle; };
+    const auto is_height_map = [](const std::shared_ptr<Texture>& tex, s32 format) {
+        return tex && tex->live && tex->storage && !tex->storage->image_failed &&
+               tex->desc.width == 8192 && tex->desc.height == 8192 &&
+               tex->desc.levels == 5 && tex->desc.format == format && tex->storage->layers == 1;
+    };
+    if (wave_candidate) {
+        const u32 id = VC::TextureIdOf(static_cast<u32>(bound.combined[1]));
+        const auto& ground = TextureOfId(id);
+        if (is_height_map(ground, 18)) {
+            resources.mkw_ground_id = id;
+            resources.mkw_ground_serial = ground->serial;
+        }
+    } else if (impl.mario_kart_world && (grass || near_blades) && resources.mkw_ground_id != 0 &&
+               is_height_map(TextureOfId(VC::TextureIdOf(static_cast<u32>(height_handle))), 6)) {
+        const auto& ground = TextureOfId(resources.mkw_ground_id);
+        if (is_height_map(ground, 18) && ground->serial == resources.mkw_ground_serial) {
+            height_handle = (saved_handle & ~u64{0xFFFFF}) | resources.mkw_ground_id;
+            static std::array<Common::BootCounter, 3> reported;
+            if (reported[near_blades ? 2 : scatter].First()) {
+                LOG_INFO(Render_Vulkan, "[nvn] MKW grass {} using RG16 ground channel",
+                         near_blades ? "near blades" : scatter ? "scatter" : "cull");
+            }
+        }
     }
     if (VideoCommon::Nvn::TimestampTraceEnabled()) {
         resources.TraceDispatch(control->thread_group[0] == 128);
@@ -377,7 +395,6 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
     }
 
     if (replacement_wanted) {
-        // The compute chain behind a game's upscaling network: kept only while one may be replaced.
         NoteComputeChain();
     }
 
@@ -451,12 +468,13 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
                         program_hash, words[0], words[1], words[2], words[3], words[4], words[5],
                         words[6], words[7], input->desc.width, input->desc.height);
                 });
-            } else if (UpscaleNetwork(input_rect, output_rect, output_id)) {
+            } else if (UpscaleNetwork(input_rect, output_rect, output_id,
+                                      ComputeProgramDecodesSrgb(program_hash,
+                                                                program.code[STAGE_COMPUTE],
+                                                                control->inst_bytes))) {
                 host->HostCmd().ForgetComputePipeline();
                 if (VideoCommon::ShaderLog::Enabled()) {
-                    // The game's own program is never translated or run: log its bytes and the
-                    // inputs it would have read.
-                    const ComputeOracle log_oracle{*this, control->compute.HandleTables()};
+                    const DrawOracle log_oracle{*this, control->compute.HandleTables()};
                     ComputeRequest log_request;
                     log_request.program = {program_hash, &program.control[STAGE_COMPUTE],
                                            &program.code[STAGE_COMPUTE]};
@@ -477,18 +495,10 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
         }
     }
 
-    const ComputeOracle oracle{*this, control->compute.HandleTables()};
+    const DrawOracle oracle{*this, control->compute.HandleTables()};
     const u64 generation = resources.Cache().ShaderGeneration();
     if (shader_generation != generation) {
-        pipeline.reset();
-        pipeline_memo = {};
-        pipeline_dirty = true;
-        bound_pipeline = VK_NULL_HANDLE;
-        bound_state.Reset();
-        last_kept = nullptr;
-        compute_memo = {};
-        last_compute_kept = nullptr;
-        shader_generation = generation;
+        ResetPipelineCache(generation);
     }
     ComputeMemo& memo = compute_memo[static_cast<size_t>(bound.program_serial) &
                                      (compute_memo.size() - 1)];
@@ -502,15 +512,10 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
                            &program.code[STAGE_COMPUTE]};
         request.oracle = &oracle;
         request.inputs = &oracle;
-        // Only the first lookup of a program is timed (it is the one that translates and compiles).
         const bool first_dispatch = !resources.compute_programs.contains(request.program.hash);
         const auto compile_start =
             first_dispatch ? std::chrono::steady_clock::now()
                            : std::chrono::steady_clock::time_point{};
-        // A dispatch is never skipped while its pipeline compiles (use_asynchronous_shaders): the
-        // lookup waits for a compile in flight, as the emulated path's ComputePipeline::Configure
-        // waits for its build. A skipped dispatch leaves the buffers and images it writes stale for
-        // every later draw (one-time setup, GPU-driven culling), not one frame of geometry.
         compute = resources.Cache().GetCompute(
             request, nullptr, [this](u64 hash) { PrefetchUpcomingGraphics(last_mode, 0, hash); });
         if (first_dispatch) {
@@ -518,8 +523,6 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
                                         std::chrono::steady_clock::now() - compile_start)
                                         .count();
             resources.compute_programs.insert(request.program.hash);
-            // Once per distinct program: what DK dispatches and what its first lookup cost (a
-            // translation and pipeline compile unless the disk cache had it).
             LOG_INFO(Render_Vulkan,
                      "[nvn] compute program {:016x}: group {}x{}x{}, {} push words, {} B shared, "
                      "first dispatch {} ms ({})",
@@ -532,7 +535,6 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
         }
     }
     if (!compute) {
-        // The cache counted and logged why (unsupported rows, `shader:`).
         skipped();
         return;
     }
@@ -540,8 +542,6 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
         host->HostFlight().keepalive.push_back(compute);
         last_compute_kept = compute.get();
     }
-    // nvn_draws / nvn_draw_skip (video_core/nvn_draw_probe.h): a skipped direct dispatch is
-    // recorded with zero groups below, a skipped indirect one is not recorded.
     bool probe_skip = false;
     const bool probe_active = VideoCommon::NvnDrawProbe::Active();
     const VideoCommon::NvnDrawProbe::DispatchInfo probe_info{
@@ -556,8 +556,6 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
         }
     }
 
-    // Indirect group counts are read by the GPU: resolve them first, so a dispatch that is
-    // skipped here never marks the storage ranges it would have written.
     BufferRef arguments;
     if (indirect &&
         !ResolveBuffer(p.indirect, 3 * sizeof(u32), false, arguments, ShadowPolicy::Defer)) {
@@ -588,8 +586,6 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
         LOG_INFO(Render_Vulkan, "{}", line);
         const Debug::Config& config = Debug::Get();
         if (config.peek_program != 0 && config.peek_program == hash_it->second[STAGE_COMPUTE]) {
-            // EDEN_NX2_NVN_PEEK: the textures the dispatch samples and the guest-memory view of a
-            // storage range it reads (what earlier GPU work left there).
             std::string tex = fmt::format("[nvn] peek f{} prog={:016x} tex=[",
                                           impl.presents_recorded + 1, hash_it->second[STAGE_COMPUTE]);
             for (u32 slot = 0; slot < bound.combined.size(); ++slot) {
@@ -617,7 +613,6 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
                 tex += ' ';
             }
             LOG_INFO(Render_Vulkan, "{}]", tex);
-            // Slots from 100 on name uniform buffer slots (slot - 100).
             const bool uniform_peek = config.peek_slot >= 100;
             const u32 peek_slot = uniform_peek ? config.peek_slot - 100 : config.peek_slot;
             const u64 address =
@@ -634,8 +629,6 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
                 std::vector<float> values(config.peek_words);
                 std::memcpy(values.data(), bytes, values.size() * 4);
                 if (config.chase_words != 0 && u64{config.chase_word} * 4 + 8 <= values.size() * 4) {
-                    // EDEN_NX2_NVN_PEEK_CHASE: follow the u64 pointer at that word of the range;
-                    // log the guest words there (the GPU view comes from WATCH=peek).
                     u64 pointer = 0;
                     std::memcpy(&pointer, bytes + u64{config.chase_word} * 4, sizeof(pointer));
                     const u64 target = pointer + config.chase_offset;
@@ -657,8 +650,6 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
                     }
                 }
                 if (config.poke_set && config.poke_index < config.peek_words) {
-                    // EDEN_NX2_NVN_POKE, wrong on purpose: overwrite one word of the peeked guest
-                    // range before the dispatch runs (imported pools only: the GPU reads it).
                     std::memcpy(const_cast<u8*>(bytes) + u64{config.poke_index} * 4,
                                 &config.poke_value, 4);
                 }
@@ -697,8 +688,37 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
         skipped();
         return;
     }
-    // nvn_draw_dump: claimed only now, so every claimed section is written.
-    std::string probe_prefix; // nvn_draw_dump: path prefix of the image read-backs after the dispatch
+    if (grass && !probe_skip && (indirect || (p.x && p.y && p.z))) {
+        const u32 count_slot = scatter ? 0U : 1U;
+        const u64 count_offset = scatter ? 4U : 8U;
+        size_t buffer = 0;
+        for (const auto& binding : compute->descriptors.bindings) {
+            if (binding.kind == VC::DescriptorKind::StorageBuffer &&
+                binding.storage_source == VC::StorageSource::ComputeStorageEntry &&
+                binding.slot == count_slot && buffer < scratch_buffers.size()) {
+                const auto& counter = scratch_buffers[buffer];
+                if (counter.buffer && counter.range >= count_offset + sizeof(u32) &&
+                    counter.offset % sizeof(u32) == 0 && bound.storage[count_slot].address != 0) {
+                    host->HostFlushBarrier();
+                    host->HostCmd().FillBuffer(counter.buffer, counter.offset + count_offset,
+                                               sizeof(u32), 0);
+                    host->HostMarkTransferWritten();
+                    host->HostFlushBarrier();
+                    static std::array<Common::BootCounter, 2> logged;
+                    if (logged[count_slot].First()) {
+                        LOG_INFO(Render_Vulkan, "[nvn] MKW {} counter cleared before dispatch",
+                                 scatter ? "scatter" : "cull");
+                    }
+                }
+                break;
+            }
+            if (binding.kind == VC::DescriptorKind::UniformBuffer ||
+                binding.kind == VC::DescriptorKind::StorageBuffer) {
+                buffer += binding.count;
+            }
+        }
+    }
+    std::string probe_prefix;
     if (probe_active) [[unlikely]] {
         if (const auto ticket = VideoCommon::NvnDrawProbe::DumpRequested(probe_info)) {
             ProbeDispatchDump(*ticket, *compute, *control, p, indirect ? &arguments : nullptr,
@@ -755,14 +775,12 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
     }
 
 
-    // The three u32 must be in the buffer the GPU sees.
     if (indirect) {
         if (arguments.pool != nullptr && arguments.pool->backing == Pool::Backing::Mirror) {
             host->HostUploadRange(*arguments.pool, arguments.pool_offset, 3 * sizeof(u32));
         }
         host->HostFlushBarrier();
     }
-    // EDEN_NX2_PATHDIFF (diagnostic): what this dispatch reads, copied before it.
     std::optional<InFlight::PathDiff> pathdiff;
     if (VideoCommon::PathDiff::Enabled()) [[unlikely]] {
         pathdiff = PathDiffBegin(*compute, false, hash_it->second,
@@ -774,6 +792,10 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
         }
     }
 
+    if (impl.debug_capture && !probe_skip) [[unlikely]] {
+        CaptureBeforeDispatch(*compute, hash_it->second[STAGE_COMPUTE], p, *control,
+                              indirect ? &arguments : nullptr);
+    }
     vk::CommandBuffer cmd = host->HostCmd();
     GpuProf::Flight* const prof = ProfFlight();
     const GpuProf::Scope prof_scope{
@@ -791,11 +813,9 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
         0, cs_mode != CostSplit::Mode::Count ? 1u : 0u};
     cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *compute->pipeline);
     if (probe_skip) [[unlikely]] {
-        // As the cost split's nogroups: the barriers and bookkeeping stay, the work vanishes.
         cmd.Dispatch(0, 0, 0);
     } else if (cs_mode == CostSplit::Mode::NoGroups || cs_mode == CostSplit::Mode::OneGroup)
         [[unlikely]] {
-        // Direct or indirect, the mode's groups.
         const std::array<u32, 3> groups = CostSplit::Groups(cs_mode, {p.x, p.y, p.z});
         cmd.Dispatch(groups[0], groups[1], groups[2]);
         CostSplitClamped();
@@ -806,11 +826,11 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
         counters.dispatch_groups += u64{p.x} * p.y * p.z;
     }
     cost_split.recorded = true;
-    // The shader may have written buffers and images: later commands order after them (a later
-    // dispatch only behind a game barrier with dispatch ordering by barriers, as on NVN).
     host->HostMarkDispatchWritten();
+    if (impl.debug_capture && !probe_skip) [[unlikely]] {
+        CaptureOnDispatch(hash_it->second[STAGE_COMPUTE]);
+    }
     if (!probe_prefix.empty()) [[unlikely]] {
-        // What the dumped dispatch bound, as the GPU has it after the dispatch.
         ProbeNoteImages(probe_prefix, u64{2048} * 2048);
         ProbeFlushImages();
     }
@@ -819,4 +839,4 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
     }
 }
 
-} // namespace Vulkan::Nvn
+}

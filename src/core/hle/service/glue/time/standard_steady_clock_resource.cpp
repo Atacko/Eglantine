@@ -7,6 +7,7 @@
 #include <chrono>
 
 #include "common/settings.h"
+#include "core/det_mode.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/hle/kernel/svc.h"
@@ -19,6 +20,10 @@ namespace {
 [[maybe_unused]] constexpr u32 Max77620RtcSession = 0x3B000001;
 
 Result GetTimeInSeconds(Core::System& system, s64& out_time_s) {
+    if (const auto det = Core::Det::WallSeconds(system)) {
+        out_time_s = *det;
+        R_SUCCEED();
+    }
     out_time_s = std::chrono::duration_cast<std::chrono::seconds>(
                      std::chrono::system_clock::now().time_since_epoch())
                      .count();
@@ -28,7 +33,7 @@ Result GetTimeInSeconds(Core::System& system, s64& out_time_s) {
     }
     R_SUCCEED();
 }
-} // namespace
+}
 
 StandardSteadyClockResource::StandardSteadyClockResource(Core::System& system) : m_system{system} {}
 
@@ -68,13 +73,6 @@ void StandardSteadyClockResource::Initialize(Common::UUID* out_source_id,
 }
 
 bool StandardSteadyClockResource::GetResetDetected() {
-    // TODO:
-    // call Rtc::GetRtcResetDetected(Max77620RtcSession)
-    // if detected:
-    //      SetSys::SetExternalSteadyClockSourceId(invalid_id)
-    //      Rtc::ClearRtcResetDetected(Max77620RtcSession)
-    // set m_rtc_reset to result
-    // Instead, only set reset to true if we're booting for the first time.
     m_rtc_reset = false;
     return m_rtc_reset;
 }
@@ -83,12 +81,10 @@ Result StandardSteadyClockResource::SetCurrentTime() {
     auto start_tick{m_system.CoreTiming().GetClockTicks()};
 
     s64 rtc_time_s{};
-    // TODO R_TRY(Rtc::GetTimeInSeconds(rtc_time_s, Max77620RtcSession))
     R_TRY(GetTimeInSeconds(m_system, rtc_time_s));
 
     auto end_tick{m_system.CoreTiming().GetClockTicks()};
     auto diff{Service::PSC::Time::ConvertToTimeSpan(end_tick - start_tick)};
-    // Why is this here?
     R_UNLESS(diff < std::chrono::milliseconds(101), Service::PSC::Time::ResultRtcTimeout);
 
     auto one_second_ns{
@@ -102,8 +98,6 @@ Result StandardSteadyClockResource::SetCurrentTime() {
 }
 
 Result StandardSteadyClockResource::GetRtcTimeInSeconds(s64& out_time) {
-    // TODO
-    // R_TRY(Rtc::GetTimeInSeconds(time_s, Max77620RtcSession)
     R_RETURN(GetTimeInSeconds(m_system, out_time));
 }
 
@@ -123,4 +117,4 @@ void StandardSteadyClockResource::UpdateTime() {
     }
 }
 
-} // namespace Service::Glue::Time
+}

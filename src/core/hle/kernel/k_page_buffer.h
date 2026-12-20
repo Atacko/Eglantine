@@ -33,4 +33,4 @@ private:
 };
 static_assert(sizeof(KPageBuffer) == KPageBufferSlabHeap::BufferSize);
 
-} // namespace Kernel
+}

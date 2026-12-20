@@ -8,10 +8,15 @@
 // SPDX-FileCopyrightText: 2021 Skyline Team and Contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
+#include <string>
+
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "common/string_util.h"
 #include "core/core.h"
+#include "core/det_mode.h"
+#include "core/debugger/det_log.h"
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_readable_event.h"
@@ -40,9 +45,6 @@ void NVDRV::Open(HLERequestContext& ctx) {
     const std::string device_name(Common::StringFromBuffer(buffer));
     LOG_DEBUG(Service_NVDRV, "device_name={}", device_name);
 
-    // Switch 2 lists nvhost-prof-gpu with the other GPU nodes and the CUDA driver (Fire
-    // Emblem's subsdk1) opens it, so only refuse it to Switch 1 callers. Switch 2 opens get
-    // the logged stub device.
     if (device_name == "/dev/nvhost-prof-gpu" && !Devices::g_nx2_driver) {
         rb.Push<DeviceFD>(0);
         rb.PushEnum(NvResult::NotSupported);
@@ -63,6 +65,31 @@ void NVDRV::ServiceError(HLERequestContext& ctx, NvResult result) {
     rb.PushEnum(result);
 }
 
+namespace {
+void ResetOutput(Common::ScratchBuffer<u8>& buffer, std::size_t size) {
+    buffer.resize_destructive(size);
+    if (Core::Det::ModeActive() || Core::Det::Enabled()) {
+        std::fill_n(buffer.data(), size, u8{0});
+    }
+}
+
+template <typename... Buffers>
+void NoteIoctl(const char* kind, DeviceFD fd, u32 command, const Buffers&... buffers) {
+    if (!Core::Det::Enabled()) {
+        return;
+    }
+    std::string text = fmt::format("{}:fd{}:{:08x}", kind, fd, command);
+    [[maybe_unused]] const auto add = [&text](const auto& buffer) {
+        text += fmt::format(":{}b=", buffer.size());
+        for (size_t i = 0; i < std::min<size_t>(buffer.size(), 64); ++i) {
+            text += fmt::format("{:02x}", static_cast<u8>(buffer[i]));
+        }
+    };
+    (add(buffers), ...);
+    Core::Det::NoteIpc(std::move(text));
+}
+}
+
 void NVDRV::Ioctl1(HLERequestContext& ctx) {
     IPC::RequestParser rp{ctx};
     const auto fd = rp.Pop<DeviceFD>();
@@ -75,11 +102,15 @@ void NVDRV::Ioctl1(HLERequestContext& ctx) {
         return;
     }
 
-    // Check device
-    output_buffer.resize_destructive(ctx.GetWriteBufferSize(0));
+    ResetOutput(output_buffer, ctx.GetWriteBufferSize(0));
     const auto input_buffer = ctx.ReadBuffer(0);
 
     const auto nv_result = nvdrv->Ioctl1(fd, command, input_buffer, output_buffer);
+    if (command.is_out != 0) {
+        NoteIoctl("io1", fd, command.raw, output_buffer);
+    } else {
+        NoteIoctl("io1", fd, command.raw);
+    }
     if (command.is_out != 0) {
         ctx.WriteBuffer(output_buffer);
     }
@@ -103,10 +134,15 @@ void NVDRV::Ioctl2(HLERequestContext& ctx) {
 
     const auto input_buffer = ctx.ReadBuffer(0);
     const auto input_inlined_buffer = ctx.ReadBuffer(1);
-    output_buffer.resize_destructive(ctx.GetWriteBufferSize(0));
+    ResetOutput(output_buffer, ctx.GetWriteBufferSize(0));
 
     const auto nv_result =
         nvdrv->Ioctl2(fd, command, input_buffer, input_inlined_buffer, output_buffer);
+    if (command.is_out != 0) {
+        NoteIoctl("io2", fd, command.raw, output_buffer);
+    } else {
+        NoteIoctl("io2", fd, command.raw);
+    }
     if (command.is_out != 0) {
         ctx.WriteBuffer(output_buffer);
     }
@@ -129,11 +165,16 @@ void NVDRV::Ioctl3(HLERequestContext& ctx) {
     }
 
     const auto input_buffer = ctx.ReadBuffer(0);
-    output_buffer.resize_destructive(ctx.GetWriteBufferSize(0));
-    inline_output_buffer.resize_destructive(ctx.GetWriteBufferSize(1));
+    ResetOutput(output_buffer, ctx.GetWriteBufferSize(0));
+    ResetOutput(inline_output_buffer, ctx.GetWriteBufferSize(1));
 
     const auto nv_result =
         nvdrv->Ioctl3(fd, command, input_buffer, output_buffer, inline_output_buffer);
+    if (command.is_out != 0) {
+        NoteIoctl("io3", fd, command.raw, output_buffer, inline_output_buffer);
+    } else {
+        NoteIoctl("io3", fd, command.raw);
+    }
     if (command.is_out != 0) {
         ctx.WriteBuffer(output_buffer, 0);
         ctx.WriteBuffer(inline_output_buffer, 1);
@@ -171,14 +212,11 @@ void NVDRV::Initialize(HLERequestContext& ctx) {
     };
 
     if (is_initialized) {
-        // No need to initialize again
         return;
     }
 
     IPC::RequestParser rp{ctx};
     const auto process_handle{ctx.GetCopyHandle(0)};
-    // The transfer memory is lent to nvdrv as a work buffer since nvdrv is
-    // unable to allocate as much memory on its own. For HLE it's unnecessary to handle it
     [[maybe_unused]] const auto transfer_memory_handle{ctx.GetCopyHandle(1)};
     [[maybe_unused]] const auto transfer_memory_size = rp.Pop<u32>();
 
@@ -251,8 +289,6 @@ void NVDRV::GetStatus(HLERequestContext& ctx) {
 }
 
 void NVDRV::DumpGraphicsMemoryInfo(HLERequestContext& ctx) {
-    // According to SwitchBrew, this has no inputs and no outputs, so effectively does nothing on
-    // retail hardware.
     LOG_DEBUG(Service_NVDRV, "called");
 
     IPC::ResponseBuilder rb{ctx, 2};
@@ -288,4 +324,4 @@ NVDRV::~NVDRV() {
     }
 }
 
-} // namespace Service::Nvidia
+}

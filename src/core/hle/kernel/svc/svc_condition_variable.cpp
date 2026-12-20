@@ -14,17 +14,14 @@
 
 namespace Kernel::Svc {
 
-/// Wait process wide key atomic
 Result WaitProcessWideKeyAtomic(Core::System& system, u64 address, u64 cv_key, u32 tag,
                                 s64 timeout_ns) {
     LOG_TRACE(Kernel_SVC, "called address={:X}, cv_key={:X}, tag={:#08x}, timeout_ns={}", address,
               cv_key, tag, timeout_ns);
 
-    // Validate input.
     R_UNLESS(!IsKernelAddress(address), ResultInvalidCurrentMemory);
     R_UNLESS(Common::IsAligned(address, sizeof(s32)), ResultInvalidAddress);
 
-    // Convert timeout from nanoseconds to ticks.
     s64 timeout{};
     if (timeout_ns > 0) {
         const s64 offset_tick(timeout_ns);
@@ -40,17 +37,14 @@ Result WaitProcessWideKeyAtomic(Core::System& system, u64 address, u64 cv_key, u
         timeout = timeout_ns;
     }
 
-    // Wait on the condition variable.
     R_RETURN(
         GetCurrentProcess(system.Kernel())
             .WaitConditionVariable(address, Common::AlignDown(cv_key, sizeof(u32)), tag, timeout));
 }
 
-/// Signal process wide key
 void SignalProcessWideKey(Core::System& system, u64 cv_key, s32 count) {
     LOG_TRACE(Kernel_SVC, "called, cv_key={:#x}, count={:#08x}", cv_key, count);
 
-    // Signal the condition variable.
     return GetCurrentProcess(system.Kernel())
         .SignalConditionVariable(Common::AlignDown(cv_key, sizeof(u32)), count);
 }
@@ -73,4 +67,4 @@ void SignalProcessWideKey64From32(Core::System& system, uint32_t cv_key, int32_t
     SignalProcessWideKey(system, cv_key, count);
 }
 
-} // namespace Kernel::Svc
+}

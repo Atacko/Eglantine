@@ -39,7 +39,7 @@ struct SparseRegionScope {
     u64 low = Tegra::g_nx2_sparse_low.load();
     u64 high = Tegra::g_nx2_sparse_high.load();
 };
-} // namespace
+}
 
 TEST_CASE("GPU-only terrain pools become sparse when explicit tiles arrive", "[nx2_memory]") {
     using namespace VideoCommon;

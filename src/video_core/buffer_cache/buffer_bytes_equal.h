@@ -58,4 +58,4 @@ inline bool BufferBytesEqualAvx2(const u8* left, const u8* right, size_t size) n
     return std::memcmp(left, right, size) == 0;
 }
 
-} // namespace VideoCommon
+}

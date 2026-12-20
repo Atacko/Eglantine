@@ -17,8 +17,6 @@
 
 namespace {
 
-// Configs store data paths as absolute strings, so a copied config would keep using the old
-// emulator's folders. Point any value under old_root at new_root instead.
 void RewriteConfigPaths(const std::filesystem::path& config_dir,
                         const std::filesystem::path& old_root,
                         const std::filesystem::path& new_root) {
@@ -46,8 +44,6 @@ void RewriteConfigPaths(const std::filesystem::path& config_dir,
         return false;
     };
 
-    // Runs on the migration thread, so nothing here may throw: a file that can't be read or
-    // written is left as it was.
     std::error_code ec;
     for (fs::recursive_directory_iterator
              it(config_dir, fs::directory_options::skip_permission_denied, ec),
@@ -79,7 +75,6 @@ void RewriteConfigPaths(const std::filesystem::path& config_dir,
         }
         in.close();
 
-        // Write beside the file and swap it in, so a failed write can't truncate the config.
         fs::path temp = path;
         temp += ".tmp";
         std::ofstream file(temp, std::ios::binary | std::ios::trunc);
@@ -97,7 +92,7 @@ void RewriteConfigPaths(const std::filesystem::path& config_dir,
     }
 }
 
-} // namespace
+}
 
 MigrationWorker::MigrationWorker(const Emulator selected_emu_, const bool clear_shader_cache_,
                                  const MigrationStrategy strategy_)
@@ -112,7 +107,6 @@ void MigrationWorker::process() {
     const fs::path legacy_config_dir = selected_emu.get_config_dir();
     const fs::path legacy_cache_dir = selected_emu.get_cache_dir();
 
-    // TODO(crueter): Make these constexpr since they're defaulted
     fs::path eden_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::EdenDir);
     fs::path config_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir);
     fs::path cache_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir);
@@ -126,14 +120,11 @@ void MigrationWorker::process() {
     try {
         fs::remove_all(eden_dir);
     } catch (fs::filesystem_error& _) {
-        // directory may not exist at this point, that's fine
     }
 
     switch (strategy) {
     case MigrationStrategy::Link:
-        // Create symlinks/directory junctions if requested
 
-        // Windows 11 has random permission nonsense to deal with.
         try {
             Common::FS::CreateSymlink(legacy_user_dir, eden_dir);
         } catch (const fs::filesystem_error& e) {
@@ -143,8 +134,6 @@ void MigrationWorker::process() {
             std::exit(-1);
         }
 
-        // Windows doesn't need any more links, because cache and config
-        // are already children of the root directory
 #ifndef WIN32
         if (fs::is_directory(legacy_config_dir)) {
             Common::FS::CreateSymlink(legacy_config_dir, config_dir);
@@ -163,11 +152,8 @@ void MigrationWorker::process() {
 
         break;
     case MigrationStrategy::Move:
-        // Rename directories if deletion is requested (achieves the same result)
         fs::rename(legacy_user_dir, eden_dir);
 
-        // Windows doesn't need any more renames, because cache and config
-        // are already children of the root directory
 #ifndef WIN32
         if (fs::is_directory(legacy_config_dir)) {
             fs::rename(legacy_config_dir, config_dir);
@@ -181,11 +167,8 @@ void MigrationWorker::process() {
         break;
     case MigrationStrategy::Copy:
     default:
-        // Default behavior: copy
         fs::copy(legacy_user_dir, eden_dir, copy_options);
 
-        // Windows doesn't need any more copies, because cache and config
-        // are already children of the root directory
 #ifndef WIN32
         if (fs::is_directory(legacy_config_dir)) {
             fs::copy(legacy_config_dir, config_dir, copy_options);
@@ -204,7 +187,6 @@ void MigrationWorker::process() {
         break;
     }
 
-    // Delete and re-create shader dir
     if (clear_shader_cache) {
         fs::remove_all(shader_dir);
         fs::create_directories(shader_dir);

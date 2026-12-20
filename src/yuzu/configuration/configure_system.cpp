@@ -31,19 +31,13 @@
 #include "yuzu/configuration/shared_widget.h"
 
 constexpr std::array<u32, 7> LOCALE_BLOCKLIST{
-    // pzzefezrpnkzeidfej
-    // thhsrnhutlohsternp
-    // BHH4CG          U
-    // Raa1AB          S
-    //  nn9
-    //  ts
-    0b0100011100001100000, // Japan
-    0b0000001101001100100, // Americas
-    0b0100110100001000010, // Europe
-    0b0100110100001000010, // Australia
-    0b0000000000000000000, // China
-    0b0100111100001000000, // Korea
-    0b0100111100001000000, // Taiwan
+    0b0100011100001100000,
+    0b0000001101001100100,
+    0b0100110100001000010,
+    0b0100110100001000010,
+    0b0000000000000000000,
+    0b0100111100001000000,
+    0b0100111100001000000,
 };
 
 static bool IsValidLocale(u32 region_index, u32 language_index) {
@@ -179,7 +173,6 @@ void ConfigureSystem::Setup(const ConfigurationShared::Builder& builder) {
             continue;
         }
 
-        // custom_rtc_offset is managed directly in ConfigureSystem alongside custom_rtc
         if (setting->Id() == Settings::values.custom_rtc_offset.Id()) {
             continue;
         }
@@ -194,8 +187,6 @@ void ConfigureSystem::Setup(const ConfigurationShared::Builder& builder) {
             continue;
         }
 
-        // Keep track of the region_index (and language_index) combobox to validate the selected
-        // settings
         if (setting->Id() == Settings::values.region_index.Id()) {
             combo_region = widget->combobox;
         }

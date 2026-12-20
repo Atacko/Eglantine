@@ -175,4 +175,4 @@ Result TimeZoneService::ToPosixTimeWithMyRule(Out<u32> out_count,
         m_time_zone.ToPosixTimeWithMyRule(*out_count, out_times, out_times.size(), calendar_time));
 }
 
-} // namespace Service::PSC::Time
+}

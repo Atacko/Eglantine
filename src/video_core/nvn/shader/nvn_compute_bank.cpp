@@ -17,7 +17,7 @@ struct BufferEntry {
 };
 static_assert(sizeof(BufferEntry) == StorageBufferStride);
 
-} // namespace
+}
 
 u32 ComputeBankSize(const ComputeDriverLayout& layout) noexcept {
     return (std::max)(layout.end_offset,
@@ -28,7 +28,6 @@ void FillComputeDriverBank(const ComputeDriverLayout& layout, const ComputeBankI
                            std::span<u8> bank) {
     std::memset(bank.data(), 0, bank.size());
 
-    // Header: the bank size, then the group counts. DK's agl_common 16x16 shaders read c0+4.
     if (bank.size() >= 4 * sizeof(u32)) {
         const u32 header[4] = {layout.declared_total != 0 ? layout.declared_total : layout.end_offset,
                                inputs.group_counts[0], inputs.group_counts[1],
@@ -66,6 +65,10 @@ void FillComputeDriverBank(const ComputeDriverLayout& layout, const ComputeBankI
         }
     };
     fill_handles(layout.texture_offset, layout.texture_count, inputs.textures);
+    fill_handles(layout.separate_texture_offset, layout.separate_texture_count,
+                 inputs.separate_textures);
+    fill_handles(layout.separate_sampler_offset, layout.separate_sampler_count,
+                 inputs.separate_samplers);
     fill_handles(layout.image_offset, layout.image_count, inputs.images);
 }
 
@@ -76,4 +79,4 @@ std::vector<u8> BuildComputeDriverBank(const ComputeDriverLayout& layout,
     return bank;
 }
 
-} // namespace VideoCommon::Nvn
+}

@@ -47,8 +47,6 @@ void HFMA2(TranslatorVisitor& v, u64 insn, Merge merge, Swizzle swizzle_a, bool 
     IR::F16F32F64 lhs{v.ir.FPFma(lhs_a, lhs_b, lhs_c, fp_control)};
     IR::F16F32F64 rhs{v.ir.FPFma(rhs_a, rhs_b, rhs_c, fp_control)};
     if (precision == HalfPrecision::FMZ && !sat) {
-        // Do not implement FMZ if SAT is enabled, as it does the logic for us.
-        // On D3D9 mode, anything * 0 is zero, even NAN and infinity
         const IR::F32 zero{v.ir.Imm32(0.0f)};
         const IR::U1 lhs_zero_a{v.ir.FPEqual(lhs_a, zero)};
         const IR::U1 lhs_zero_b{v.ir.FPEqual(lhs_b, zero)};
@@ -83,7 +81,7 @@ void HFMA2(TranslatorVisitor& v, u64 insn, bool neg_b, bool neg_c, Swizzle swizz
     HFMA2(v, insn, hfma2.merge, hfma2.swizzle_a, neg_b, neg_c, swizzle_b, swizzle_c, src_b, src_c,
           sat, precision);
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::HFMA2_reg(u64 insn) {
     union {
@@ -165,4 +163,4 @@ void TranslatorVisitor::HFMA2_32I(u64 insn) {
           Swizzle::H1_H0, ir.Imm32(imm), X(hfma2.src_c), false, hfma2.precision);
 }
 
-} // namespace Shader::Maxwell
+}

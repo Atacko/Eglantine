@@ -13,12 +13,12 @@
 
 namespace Vulkan::Nvn {
 
-// ---- UniformSnapshotView ----------------------------------------------------------------------
 
 void UniformSnapshotView::Reset(VC::UniformSnapshot* snapshot_, u64 seq_) {
     snapshot = snapshot_ != nullptr && !snapshot_->ranges.empty() ? snapshot_ : nullptr;
     seq = snapshot != nullptr ? seq_ : 0;
     const size_t count = snapshot != nullptr ? snapshot->ranges.size() : 0;
+    live_ranges = count;
     dropped.assign(count, 0);
     uploads.assign(count, Upload{});
 }
@@ -32,19 +32,25 @@ size_t UniformSnapshotView::First(u64 address) const {
 }
 
 size_t UniformSnapshotView::Find(u64 address, u64 size) const {
-    if (snapshot == nullptr || size == 0) {
+    if (live_ranges == 0 || size == 0) {
         return npos;
     }
-    const size_t index = First(address);
-    if (index >= snapshot->ranges.size() || dropped[index] != 0) {
+    const auto& ranges = snapshot->ranges;
+    if (address < ranges.front().begin || address >= ranges.back().end) {
         return npos;
     }
-    const VC::UniformSnapshot::Range& range = snapshot->ranges[index];
-    return range.begin <= address && address + size <= range.end ? index : npos;
+    size_t& index = recent[((address >> 8) ^ (address >> 16)) % recent.size()];
+    if (index >= ranges.size() || address >= ranges[index].end ||
+        (address < ranges[index].begin && index != 0 && address < ranges[index - 1].end)) {
+        index = First(address);
+    }
+    const auto& range = ranges[index];
+    return address >= range.begin && !dropped[index] && size <= range.end - address ? index : npos;
 }
 
 u32 UniformSnapshotView::Drop(u64 begin, u64 end) {
-    if (snapshot == nullptr || end <= begin) {
+    if (live_ranges == 0 || end <= begin || begin >= snapshot->ranges.back().end ||
+        end <= snapshot->ranges.front().begin) {
         return 0;
     }
     u32 count = 0;
@@ -55,11 +61,13 @@ u32 UniformSnapshotView::Drop(u64 begin, u64 end) {
             ++count;
         }
     }
+    live_ranges -= count;
     return count;
 }
 
 u32 UniformSnapshotView::Layer(u64 address, const u8* data, u64 size) {
-    if (snapshot == nullptr || size == 0) {
+    if (live_ranges == 0 || size == 0 || address >= snapshot->ranges.back().end ||
+        address + size <= snapshot->ranges.front().begin) {
         return 0;
     }
     const u64 end = address + size;
@@ -81,16 +89,17 @@ u32 UniformSnapshotView::Layer(u64 address, const u8* data, u64 size) {
 }
 
 u32 UniformSnapshotView::DropAll() {
-    if (snapshot == nullptr) {
+    if (live_ranges == 0) {
         return 0;
     }
-    const u32 live = static_cast<u32>(std::count(dropped.begin(), dropped.end(), u8{0}));
+    const u32 live = static_cast<u32>(live_ranges);
+    live_ranges = 0;
     std::fill(dropped.begin(), dropped.end(), u8{1});
     return live;
 }
 
 u32 UniformSnapshotView::DropOverlapping(const std::vector<std::pair<u64, u64>>& sorted) {
-    if (snapshot == nullptr) {
+    if (live_ranges == 0 || sorted.empty()) {
         return 0;
     }
     u32 count = 0;
@@ -105,10 +114,10 @@ u32 UniformSnapshotView::DropOverlapping(const std::vector<std::pair<u64, u64>>&
             ++count;
         }
     }
+    live_ranges -= count;
     return count;
 }
 
-// ---- UniformSnapshotTracker -------------------------------------------------------------------
 
 void UniformSnapshotTracker::Arrive(u64 seq, u64 completed_seq) {
     if (enabled_from == 0) {
@@ -148,11 +157,9 @@ void UniformSnapshotTracker::OnEventWait(UniformSnapshotView& view, u64 address)
 void UniformSnapshotTracker::Apply(UniformSnapshotView& view, u64 begin, u64 end, u64 seq,
                                    const u8* data) {
     if (seq <= view.CompletedSeq()) {
-        return; // in memory before the capture
+        return;
     }
     if (data != nullptr && seq <= view.Seq()) {
-        // An inline update of this submission or of an earlier one: its bytes are known and come
-        // before this submission's reads on the GPU.
         layers += view.Layer(begin, data, end - begin);
     } else {
         drops += view.Drop(begin, end);
@@ -165,7 +172,6 @@ void UniformSnapshotTracker::Activate(UniformSnapshotView& view) {
         return;
     }
     if (enabled_from == 0 || view.CompletedSeq() + 1 < enabled_from) {
-        // Writes of submissions before the first snapshot were not noted.
         view.Reset(nullptr);
         ++refused;
         return;
@@ -211,7 +217,7 @@ void UniformSnapshotTracker::NoteWrite(u64 begin, u64 end, u64 seq) {
         return;
     }
     if (begin == inline_write.begin && end == inline_write.end && seq == inline_write.seq) {
-        return; // NoteInlineWrite took it
+        return;
     }
     Append(begin, end, seq, nullptr);
     for (UniformSnapshotView* view : active) {
@@ -247,7 +253,7 @@ void UniformSnapshotTracker::NoteRawWrite(u64 generation, std::span<const RawGlo
             VC::SharedUniformSnapshot().NoteGpuWrite(begin, end);
         }
     } else if (seq == raw_seq) {
-        return; // this submission's views dropped them already
+        return;
     }
     raw_seq = seq;
     for (UniformSnapshotView* view : active) {
@@ -269,8 +275,6 @@ void UniformSnapshotTracker::NoteInlineWrite(u64 address, const u8* data, u64 si
 }
 
 void UniformSnapshotTracker::Prune() {
-    // A write matters to a snapshot only if its submission is later than the one completed at the
-    // capture; every snapshot still to come carries at least latest_completed.
     const u64 horizon = pending.empty() ? latest_completed : (std::min)(*pending.begin(),
                                                                          latest_completed);
     std::erase_if(writes, [horizon](const Write& write) { return write.seq <= horizon; });
@@ -298,14 +302,12 @@ void UniformSnapshotTracker::LogPerSecond() {
     raw_drops = 0;
 }
 
-// ---- DrawContext --------------------------------------------------------------------------------
 
 std::optional<VkDescriptorBufferInfo> DrawContext::SnapshotUniform(size_t index, u64 address,
                                                                    u64 size) {
     const VC::UniformSnapshot::Range& range = usnap.RangeAt(index);
     UniformSnapshotView::Upload& upload = usnap.UploadAt(index);
     if (!upload.buffer) {
-        // The whole range at once: the other bindings into it share the upload.
         const u64 length = range.end - range.begin;
         const u64 phase = range.begin & 0xFF;
         u8* pointer = nullptr;
@@ -341,4 +343,4 @@ bool DrawContext::ReadSnapshotBytes(u64 address, void* out, u64 size) const {
     return true;
 }
 
-} // namespace Vulkan::Nvn
+}

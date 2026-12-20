@@ -52,7 +52,7 @@ struct NroHeader {
     INSERT_PADDING_BYTES(0x4);
     u32_le file_size;
     INSERT_PADDING_BYTES(0x4);
-    std::array<NroSegmentHeader, 3> segments; // Text, RoData, Data (in that order)
+    std::array<NroSegmentHeader, 3> segments;
     u32_le bss_size;
     INSERT_PADDING_BYTES(0x44);
 };
@@ -65,7 +65,7 @@ struct ModHeader {
     u32_le bss_end_offset;
     u32_le unwind_start_offset;
     u32_le unwind_end_offset;
-    u32_le module_offset; // Offset to runtime-generated module object. typically equal to .bss base
+    u32_le module_offset;
 };
 static_assert(sizeof(ModHeader) == 0x1c, "ModHeader has incorrect size.");
 
@@ -127,7 +127,6 @@ AppLoader_NRO::AppLoader_NRO(FileSys::VirtualFile file_) : AppLoader(std::move(f
 AppLoader_NRO::~AppLoader_NRO() = default;
 
 FileType AppLoader_NRO::IdentifyType(const FileSys::VirtualFile& nro_file) {
-    // Read NSO header
     NroHeader nro_header{};
     if (sizeof(NroHeader) != nro_file->ReadObject(&nro_header)) {
         return FileType::Error;
@@ -139,7 +138,6 @@ FileType AppLoader_NRO::IdentifyType(const FileSys::VirtualFile& nro_file) {
 }
 
 bool AppLoader_NRO::IsHomebrew() {
-    // Read NSO header
     NroHeader nro_header{};
     if (sizeof(NroHeader) != file->ReadObject(&nro_header)) {
         return false;
@@ -158,14 +156,12 @@ static bool LoadNroImpl(Core::System& system, Kernel::KProcess& process,
         return {};
     }
 
-    // Read NSO header
     NroHeader nro_header{};
     std::memcpy(&nro_header, data.data(), sizeof(NroHeader));
     if (nro_header.magic != Common::MakeMagic('N', 'R', 'O', '0')) {
         return {};
     }
 
-    // Build program image
     std::vector<u8> program_image(PageAlignSize(nro_header.file_size));
     std::memcpy(program_image.data(), data.data(), program_image.size());
     if (program_image.size() != PageAlignSize(nro_header.file_size)) {
@@ -179,17 +175,14 @@ static bool LoadNroImpl(Core::System& system, Kernel::KProcess& process,
         codeset.segments[i].size = PageAlignSize(nro_header.segments[i].size);
     }
 
-    // Default .bss to NRO header bss size if MOD0 section doesn't exist
     u32 bss_size{PageAlignSize(nro_header.bss_size)};
 
-    // Read MOD header
     ModHeader mod_header{};
     std::memcpy(&mod_header, program_image.data() + nro_header.module_header_offset,
                 sizeof(ModHeader));
 
     const bool has_mod_header{mod_header.magic == Common::MakeMagic('M', 'O', 'D', '0')};
     if (has_mod_header) {
-        // Resize program image to include .bss section and page align each section
         bss_size = PageAlignSize(mod_header.bss_end_offset - mod_header.bss_start_offset);
     }
 
@@ -201,9 +194,8 @@ static bool LoadNroImpl(Core::System& system, Kernel::KProcess& process,
         u64_le value[2];
     };
     static_assert(sizeof(ConfigEntry) == 0x18);
-    // AArch64 encoding for svc #0x7 (ExitProcess).
     constexpr u32 kSvcExitProcessInstruction = 0xD40000E1;
-    constexpr size_t kNumEntries = 4; // MainThreadHandle, AppletType, Argv, EndOfList
+    constexpr size_t kNumEntries = 4;
     constexpr size_t kConfigTableSize = kNumEntries * sizeof(ConfigEntry);
     std::string argv_string;
     size_t args_offset_in_image = 0;
@@ -241,30 +233,23 @@ static bool LoadNroImpl(Core::System& system, Kernel::KProcess& process,
 #ifdef HAS_NCE
     const auto& code = codeset.CodeSegment();
 
-    // NROs always have a 39-bit address space.
     Settings::SetNceEnabled(true);
 
-    // Create NCE patcher
     Core::NCE::Patcher patch{};
 
     if (Settings::IsNceEnabled()) {
-        // Patch SVCs and MRS calls in the guest code
         patch.PatchText(program_image, code);
 
-        // We only support PostData patching for NROs.
         ASSERT(patch.GetPatchMode() == Core::NCE::PatchMode::PostData);
 
-        // Update patch section.
         auto& patch_segment = codeset.PatchSegment();
         patch_segment.addr = image_size;
         patch_segment.size = static_cast<u32>(patch.GetSectionSize());
 
-        // Add patch section size to the module size.
         image_size += patch_segment.size;
     }
 #endif
 
-    // Enable direct memory mapping in case of NCE.
     const u64 fastmem_base = [&]() -> size_t {
         if (Settings::IsNceEnabled()) {
             auto& buffer = system.DeviceMemory().buffer;
@@ -274,19 +259,15 @@ static bool LoadNroImpl(Core::System& system, Kernel::KProcess& process,
         return 0;
     }();
 
-    // TODO: this is bad form of ASLR, it sucks
     std::uintptr_t aslr_offset = ((::Settings::values.rng_seed_enabled.GetValue()
         ? ::Settings::values.rng_seed.GetValue() : Common::Random::Random64(0)) << 12) & 0xfff000;
 
-    // Setup the process code layout
     if (process
             .LoadFromMetadata(system.Kernel(), FileSys::ProgramMetadata::GetDefault(), image_size, fastmem_base, aslr_offset)
             .IsError()) {
         return false;
     }
 
-    // Relocate code patch and copy to the program_image if running under NCE.
-    // This needs to be after LoadFromMetadata so we can use the process entry point.
 #ifdef HAS_NCE
     if (Settings::IsNceEnabled()) {
         patch.RelocateAndCopy(process.GetEntryPoint(), code, program_image,
@@ -294,7 +275,6 @@ static bool LoadNroImpl(Core::System& system, Kernel::KProcess& process,
     }
 #endif
 
-    // Load codeset for current process
     codeset.memory = std::move(program_image);
     process.LoadModule(system.Kernel(), std::move(codeset), process.GetEntryPoint());
     if (!argv_string.empty()) {
@@ -309,7 +289,7 @@ static bool LoadNroImpl(Core::System& system, Kernel::KProcess& process,
         const u64 argv_addr = config_addr + kConfigTableSize;
 
         const ConfigEntry entries[kNumEntries] = {
-            {kEntryMainThreadHandle, 0, {0, 0}}, // Value[0] patched in Run()
+            {kEntryMainThreadHandle, 0, {0, 0}},
             {kEntryAppletType,       0, {kAppletTypeApplication, 0}},
             {kEntryArgv,             0, {0, argv_addr}},
             {kEntryEndOfList,        0, {0, 0}},
@@ -402,4 +382,4 @@ bool AppLoader_NRO::IsRomFSUpdatable() const {
     return false;
 }
 
-} // namespace Loader
+}

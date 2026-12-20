@@ -15,12 +15,6 @@
 #include "common/common_types.h"
 
 namespace AudioCore::Renderer {
-/**
- * Reset an effect, and create a new one of the given type.
- *
- * @param effect - Effect to reset and re-construct.
- * @param type   - Type of the new effect to create.
- */
 static void ResetEffect(EffectInfoBase* effect, const EffectInfoBase::Type type) {
     *effect = {};
 
@@ -68,4 +62,4 @@ static void ResetEffect(EffectInfoBase* effect, const EffectInfoBase::Type type)
     }
 }
 
-} // namespace AudioCore::Renderer
+}

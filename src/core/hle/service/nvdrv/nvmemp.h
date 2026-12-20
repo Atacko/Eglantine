@@ -24,4 +24,4 @@ private:
     void GetAruid(HLERequestContext& ctx);
 };
 
-} // namespace Service::Nvidia
+}

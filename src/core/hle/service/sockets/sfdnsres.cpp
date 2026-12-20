@@ -4,6 +4,9 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+// SPDX-FileCopyrightText: Copyright 2017-2018 libnx Authors
+// SPDX-License-Identifier: ISC
+
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -54,7 +57,7 @@ enum class NetDbError : s32 {
 };
 
 static const constexpr std::array blockedDomains = {
-    "srv.nintendo.net", //obvious
+    "srv.nintendo.net",
     "nintendo.es",
     "nintendowifi.net",
     "nintendo-europe.com",
@@ -86,14 +89,14 @@ static const constexpr std::array blockedDomains = {
     "nintendoswitch.com.cn",
     "nintendoswitch.com",
     "sun.hac.lp1.d4c.nintendo.net",
-    "phoenix-api.wbagora.com", //hogwarts legacy
+    "phoenix-api.wbagora.com",
     "battle.net",
-    "microsoft.com", // Minecraft dungeons + other games
+    "microsoft.com",
     "mojang.com",
     "xboxlive.com",
-    "api.epicgames.dev", // marvel cosmic invasion +?
+    "api.epicgames.dev",
     "minecraftservices.com",
-    "508223012e5a5ff19f30a391b2bdadc0.my.2k.com", // Civilization 5
+    "508223012e5a5ff19f30a391b2bdadc0.my.2k.com",
 };
 
 static bool IsBlockedHost(const std::string& host) {
@@ -103,8 +106,6 @@ static bool IsBlockedHost(const std::string& host) {
 }
 
 static NetDbError GetAddrInfoErrorToNetDbError(GetAddrInfoError result) {
-    // These combinations have been verified on console (but are not
-    // exhaustive).
     switch (result) {
     case GetAddrInfoError::SUCCESS:
         return NetDbError::Success;
@@ -120,12 +121,8 @@ static NetDbError GetAddrInfoErrorToNetDbError(GetAddrInfoError result) {
 }
 
 static Errno GetAddrInfoErrorToErrno(GetAddrInfoError result) {
-    // These combinations have been verified on console (but are not
-    // exhaustive).
     switch (result) {
     case GetAddrInfoError::SUCCESS:
-        // Note: Sometimes a successful lookup sets errno to EADDRNOTAVAIL for
-        // some reason, but that doesn't seem useful to implement.
         return Errno::SUCCESS;
     case GetAddrInfoError::AGAIN:
         return Errno::SUCCESS;
@@ -151,29 +148,19 @@ static void AppendNulTerminated(std::vector<u8>& vec, std::string_view str) {
     std::memmove(vec.data() + offset, str.data(), str.size());
 }
 
-// We implement gethostbyname using the host's getaddrinfo rather than the
-// host's gethostbyname, because it simplifies portability: e.g., getaddrinfo
-// behaves the same on Unix and Windows, unlike gethostbyname where Windows
-// doesn't implement h_errno.
 static std::vector<u8> SerializeAddrInfoAsHostEnt(const std::vector<Network::AddrInfo>& vec,
                                                   std::string_view host) {
 
     std::vector<u8> data;
-    // h_name: use the input hostname (append nul-terminated)
     AppendNulTerminated(data, host);
-    // h_aliases: leave empty
 
-    Append<u32_be>(data, 0); // count of h_aliases
-    // (If the count were nonzero, the aliases would be appended as nul-terminated here.)
-    Append<u16_be>(data, static_cast<u16>(Domain::INET)); // h_addrtype
-    Append<u16_be>(data, sizeof(Network::IPv4Address));   // h_length
-    // h_addr_list:
+    Append<u32_be>(data, 0);
+    Append<u16_be>(data, static_cast<u16>(Domain::INET));
+    Append<u16_be>(data, sizeof(Network::IPv4Address));
     size_t count = vec.size();
     ASSERT(count <= UINT32_MAX);
     Append<u32_be>(data, static_cast<uint32_t>(count));
     for (const Network::AddrInfo& addrinfo : vec) {
-        // On the Switch, this is passed through htonl despite already being
-        // big-endian, so it ends up as little-endian.
         Append<u32_le>(data, Network::IPv4AddressToInteger(addrinfo.addr.ip));
 
         LOG_INFO(Service, "Resolved host '{}' to IPv4 address {}", host,
@@ -200,15 +187,13 @@ static std::pair<u32, GetAddrInfoError> GetHostByNameRequestImpl(HLERequestConte
 
     const auto host_buffer = ctx.ReadBuffer(0);
     const std::string host = Common::StringFromBuffer(host_buffer);
-    // For now, ignore options, which are in input buffer 1 for GetHostByNameRequestWithOptions.
 
-    // Prevent resolution of Nintendo servers
     if (IsBlockedHost(host)) {
         LOG_WARNING(Network, "Resolution of hostname {} requested, returning EAI_AGAIN", host);
         return {0, GetAddrInfoError::AGAIN};
     }
 
-    auto res_v = Network::GetAddressInfo(host, /*service*/ std::nullopt);
+    auto res_v = Network::GetAddressInfo(host,  std::nullopt);
     if (auto* res = std::get_if<std::vector<Network::AddrInfo>>(&res_v)) {
         const std::vector<u8> data = SerializeAddrInfoAsHostEnt(*res, host);
         const u32 data_size = u32(data.size());
@@ -259,27 +244,21 @@ void SFDNSRES::GetHostByNameRequestWithOptions(HLERequestContext& ctx) {
 
 static std::vector<u8> SerializeAddrInfo(const std::vector<Network::AddrInfo>& vec,
                                          std::string_view host) {
-    // Adapted from
-    // https://github.com/switchbrew/libnx/blob/c5a9a909a91657a9818a3b7e18c9b91ff0cbb6e3/nx/source/runtime/resolver.c#L190
+    // Adapted from libnx: https://github.com/switchbrew/libnx/blob/c5a9a909a91657a9818a3b7e18c9b91ff0cbb6e3/nx/source/runtime/resolver.c#L190
     std::vector<u8> data;
 
     for (const Network::AddrInfo& addrinfo : vec) {
-        // serialized addrinfo:
-        Append<u32_be>(data, 0xBEEFCAFE);                                        // magic
-        Append<u32_be>(data, 0);                                                 // ai_flags
-        Append<u32_be>(data, static_cast<u32>(Translate(addrinfo.family)));      // ai_family
-        Append<u32_be>(data, static_cast<u32>(Translate(addrinfo.socket_type))); // ai_socktype
-        Append<u32_be>(data, static_cast<u32>(Translate(addrinfo.protocol)));    // ai_protocol
-        Append<u32_be>(data, 16); // ai_addrlen
-        // ^ *not* sizeof(SerializedSockAddrIn), not that it matters since they're the same size
+        Append<u32_be>(data, 0xBEEFCAFE);
+        Append<u32_be>(data, 0);
+        Append<u32_be>(data, static_cast<u32>(Translate(addrinfo.family)));
+        Append<u32_be>(data, static_cast<u32>(Translate(addrinfo.socket_type)));
+        Append<u32_be>(data, static_cast<u32>(Translate(addrinfo.protocol)));
+        Append<u32_be>(data, 16);
 
-        // ai_addr:
-        Append<u16_be>(data, static_cast<u16>(Translate(addrinfo.addr.family))); // sin_family
-        // On the Switch, the following fields are passed through htonl despite
-        // already being big-endian, so they end up as little-endian.
-        Append<u16_le>(data, addrinfo.addr.portno);                            // sin_port
-        Append<u32_le>(data, Network::IPv4AddressToInteger(addrinfo.addr.ip)); // sin_addr
-        data.resize(data.size() + 8, 0);                                       // sin_zero
+        Append<u16_be>(data, static_cast<u16>(Translate(addrinfo.addr.family)));
+        Append<u16_le>(data, addrinfo.addr.portno);
+        Append<u32_le>(data, Network::IPv4AddressToInteger(addrinfo.addr.ip));
+        data.resize(data.size() + 8, 0);
 
         if (addrinfo.canon_name.has_value()) {
             AppendNulTerminated(data, *addrinfo.canon_name);
@@ -291,7 +270,7 @@ static std::vector<u8> SerializeAddrInfo(const std::vector<Network::AddrInfo>& v
                  Network::IPv4AddressToString(addrinfo.addr.ip));
     }
 
-    data.resize(data.size() + 4, 0); // 4-byte sentinel value
+    data.resize(data.size() + 4, 0);
 
     return data;
 }
@@ -312,13 +291,10 @@ static std::pair<u32, GetAddrInfoError> GetAddrInfoRequestImpl(HLERequestContext
         "called with ignored parameters: use_nsd_resolve={}, cancel_handle={}, process_id={}",
         parameters.use_nsd_resolve, parameters.cancel_handle, parameters.process_id);
 
-    // TODO: If use_nsd_resolve is true, pass the name through NSD::Resolve
-    // before looking up.
 
     const auto host_buffer = ctx.ReadBuffer(0);
     const std::string host = Common::StringFromBuffer(host_buffer);
 
-    // Prevent resolution of Nintendo servers
     if (IsBlockedHost(host)) {
         LOG_WARNING(Network, "Resolution of hostname {} requested, returning EAI_AGAIN", host);
         return {0, GetAddrInfoError::AGAIN};
@@ -330,7 +306,6 @@ static std::pair<u32, GetAddrInfoError> GetAddrInfoRequestImpl(HLERequestContext
         service = Common::StringFromBuffer(service_buffer);
     }
 
-    // Serialized hints are also passed in a buffer, but are ignored for now.
 
     auto res_v = Network::GetAddressInfo(host, service);
     if (auto* res = std::get_if<std::vector<Network::AddrInfo>>(&res_v)) {
@@ -377,7 +352,6 @@ void SFDNSRES::GetGaiStringErrorRequest(HLERequestContext& ctx) {
 }
 
 void SFDNSRES::GetAddrInfoRequestWithOptions(HLERequestContext& ctx) {
-    // Additional options are ignored
     auto [data_size, emu_gai_err] = GetAddrInfoRequestImpl(ctx);
 
     struct OutputParameters {
@@ -404,7 +378,7 @@ void SFDNSRES::ResolverSetOptionRequest(HLERequestContext& ctx) {
     IPC::ResponseBuilder rb{ctx, 3};
 
     rb.Push(ResultSuccess);
-    rb.Push<s32>(0); // bsd errno
+    rb.Push<s32>(0);
 }
 
 
@@ -423,4 +397,4 @@ DNS_PRIV::DNS_PRIV(Core::System& system_)
 DNS_PRIV::~DNS_PRIV() = default;
 
 
-} // namespace Service::Sockets
+}

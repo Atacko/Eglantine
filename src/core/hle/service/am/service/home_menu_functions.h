@@ -39,4 +39,4 @@ private:
     KernelHelpers::ServiceContext m_context;
 };
 
-} // namespace Service::AM
+}

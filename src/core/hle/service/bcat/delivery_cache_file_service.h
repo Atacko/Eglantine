@@ -33,4 +33,4 @@ private:
     FileSys::VirtualFile current_file;
 };
 
-} // namespace Service::BCAT
+}

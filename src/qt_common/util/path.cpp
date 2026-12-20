@@ -26,4 +26,4 @@ bool OpenShaderCache(u64 program_id, QObject* parent) {
     return QDesktopServices::openUrl(QUrl::fromLocalFile(qt_shader_cache_path));
 }
 
-} // namespace QtCommon::Path
+}

@@ -59,6 +59,8 @@ The APK is written under `app/build/outputs/apk/<flavor>/<buildType>/`. Bundle t
 
 `build-android` builds the arm64 release APK on `ubuntu-24.04`, with the same identity files, CPM cache, and compiler cache as the desktop jobs, and uploads it as `eglantine-android-arm64-<sha>`. `ci` runs it alongside the other platforms and `release` publishes the APK, so a tag, branch, or daily build produces an installable APK without a local toolchain. See [CI](../CI.mdx).
 
+On GitHub Actions, Gradle checks the [Google Cloud mirror of Maven Central](https://docs.cloud.google.com/docs/buildpacks/java#hosted_maven_central_mirror) before Maven Central for build and app dependencies. It also checks the mirror before the Gradle Plugin Portal, which redirects some dependency requests to Maven Central. This reduces direct requests to Maven Central from shared runners.
+
 ## Build variants
 
 The Android Gradle project combines one product flavor with one build type. All listed flavors target `arm64-v8a` except ChromeOS, which targets `x86_64`.

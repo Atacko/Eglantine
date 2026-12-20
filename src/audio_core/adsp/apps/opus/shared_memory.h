@@ -17,4 +17,4 @@ struct SharedMemory {
     std::array<u64, 16> dsp_return_data{};
 };
 
-} // namespace AudioCore::ADSP::OpusDecoder
+}

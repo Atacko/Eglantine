@@ -37,36 +37,6 @@
 #include "common/common_types.h"
 #include "common/logging.h"
 
-// Switch 2 draw and dispatch diagnostics, all off unless one of these is set:
-//
-//   EDEN_NX2_DIAG=1          per-shader outcome counters: a summary line each second and a line for
-//                            every distinct failure (draw: vs/ps pair, dispatch: code address) the
-//                            first time and each time its count doubles.
-//   EDEN_NX2_DIAG_DIR=<dir>  a control directory (see tools/nx2/shader_lab.py):
-//                            - diag-state.json: every program seen (vertex, pixel, compute) with its
-//                              draw/dispatch counts, key and shader hash, and the program id
-//                              ("title"), written once a second;
-//                            - ablate.txt: programs to skip, re-read when it changes. One entry per
-//                              line: "key <hex16>" (the shader dump key, stable across runs), or
-//                              "vs|ps|cs <hex>" (an address as logged); "#" starts a comment;
-//                            - inspect.txt: one program key per line; for those the constant buffers
-//                              bound at each draw are watched and the words that change from frame
-//                              to frame are reported in diag-state.json;
-//                            - draw-list: create it and the next frame's draws and dispatches are
-//                              written to draw-list-<n>.tsv (the file is removed).
-//   EDEN_NX2_DIAG_SAMPLES=1  with a draw-list capture, count the samples each draw passes (an occlusion
-//                            query per draw, up to MaxProbeQueries) and add them to the draw list as
-//                            the "samples" column and to diag-state.json as "probe". A draw that
-//                            reaches the screen with real geometry but passes 0 samples is drawing
-//                            nothing visible. Draws made while the game itself counts occlusion
-//                            samples are not probed ("-").
-//   EDEN_NX2_LAB=1|open      start tools/nx2/shader_lab.py for <dir> (Linux/macOS; "open" also opens the
-//                            browser). EDEN_NX2_SHADER_DUMP and EDEN_NX2_FRAME_CAPTURE are passed on.
-//                            The script is looked up as tools/nx2/shader_lab.py from the working
-//                            directory, or EDEN_NX2_LAB_SCRIPT; EDEN_NX2_LAB_PYTHON picks the
-//                            interpreter (default python3). The address goes to <dir>/lab-url.txt
-//                            and the log; the lab exits with the emulator.
-//   EDEN_NX2_ABLATE_FILE=<f> use that file instead of <dir>/ablate.txt.
 namespace VideoCommon::Nx2Diag {
 
 inline const char* Env(const char* name) {
@@ -115,8 +85,6 @@ inline std::string Hex16(u64 value) {
     return text;
 }
 
-// EDEN_NX2_LAB: starts the shader lab beside the emulator. Runs once at program start, before logging
-// is up, so the outcome is kept in LabStatus() for the log and also printed to stderr.
 inline std::string& LabStatus() {
     static std::string status;
     return status;
@@ -148,7 +116,6 @@ inline bool StartLab() {
                 return quoted + '\'';
             };
             std::filesystem::create_directories(DrawListDir());
-            // An address left by an earlier run would point at a lab that is gone.
             std::error_code ignored;
             std::filesystem::remove(DrawListDir() / "lab-url.txt", ignored);
             std::string command = std::string{Env("EDEN_NX2_LAB_PYTHON") ? Env("EDEN_NX2_LAB_PYTHON") : "python3"} +
@@ -175,17 +142,12 @@ inline bool StartLab() {
     return true;
 }
 
-// Starts the lab when the process starts, not at the first draw: with only the game list open there
-// are no draws.
 inline const bool g_lab_autostart = StartLab();
 
-// diag_draw_lite: a drawing thread's cached answers per (vs, ps) and its draw counts per
-// (vs, ps, outcome), folded into Diagnostics under one lock (at a present, before the 1 s
-// summary, a full table or every 16 ms). Outcomes are string literals, compared by pointer.
 struct LiteAnswer {
     u64 vs{};
     u64 ps{};
-    u64 generation{}; ///< 0: empty (Diagnostics generations start at 1)
+    u64 generation{};
     u64 vkey{};
     u64 pkey{};
     bool ablated_v{};
@@ -197,7 +159,7 @@ struct LiteAnswer {
 struct LitePending {
     u64 vs{};
     u64 ps{};
-    const char* outcome{}; ///< nullptr: empty
+    const char* outcome{};
     u64 vkey{};
     u64 pkey{};
     u64 n{};
@@ -217,7 +179,7 @@ struct LiteTable {
     std::array<u16, Size> used_index{};
     u32 used{};
     u32 adds_since_check{};
-    u64 generation{}; ///< The generation the pending slots' keys belong to
+    u64 generation{};
     u64 seq{};
     std::chrono::steady_clock::time_point last_fold{};
 };
@@ -229,7 +191,6 @@ inline u32 LiteHash(u64 vs, u64 ps, const void* outcome) {
     return static_cast<u32>(h ^ (h >> 32));
 }
 
-// The calling thread's table (created by the first lite draw on that thread).
 inline std::unique_ptr<LiteTable>& ThreadLite() {
     thread_local std::unique_ptr<LiteTable> table;
     return table;
@@ -244,22 +205,17 @@ public:
         return instance;
     }
 
-    // diag_draw_lite verify: receives every draw synchronously, logs nothing.
     static Diagnostics& Shadow() {
         static Diagnostics instance{Quiet{}};
         return instance;
     }
 
-    // A separate instance that logs nothing (verify shadow, tests). `counters`: folds apply the
-    // Note counts as with EDEN_NX2_DIAG=1.
     explicit Diagnostics(Quiet, bool counters = false) : quiet{true}, force_counters{counters} {}
 
-    // A draw (shader addresses as logged) or dispatch (vs = code address, ps = 0) and what became of it.
     void Note(bool dispatch, u64 vs, u64 ps, std::string_view outcome, u64 instances, u64 vertices,
               std::string_view detail = {}) {
         std::scoped_lock lock{mutex};
         NoteLocked(dispatch, vs, ps, outcome, 1, instances, vertices, detail);
-        // diag_draw_lite: fold only when the summary is due, not at every dispatch.
         if (lite_used.load(std::memory_order_relaxed) &&
             std::chrono::steady_clock::now() - last_summary >= std::chrono::seconds{1}) {
             FoldOwnLocked();
@@ -267,7 +223,6 @@ public:
         SummaryLocked();
     }
 
-    // Registry of the programs seen, for diag-state.json. kind: 'v' vertex, 'p' pixel, 'c' compute.
     void Touch(char kind, u64 address, std::string_view outcome, u64 instances, u64 vertices,
                u32 width, u32 height) {
         std::scoped_lock lock{mutex};
@@ -275,9 +230,6 @@ public:
                     frame, nullptr);
     }
 
-    // The shader dump's key for the program at that address, so draw lists and dumps from different
-    // runs can be matched (addresses change between runs, the key is a hash of the code). `hash` is
-    // its shader hash (frame dump "shaders") once it is lowered, 0 until then.
     void RegisterProgram(u64 address, u64 key, u64 hash = 0) {
         std::scoped_lock lock{mutex};
         const auto [it, inserted] = program_keys.try_emplace(address, key);
@@ -288,14 +240,11 @@ public:
         program_hashes[address] = hash;
     }
 
-    // The running program id, written to diag-state.json as "title".
     void SetTitle(u64 program_id) {
         std::scoped_lock lock{mutex};
         title = program_id;
     }
 
-    // diag_draw_lite: bumped whenever an answer LiteResolve gives may change (control files
-    // re-read, a program key registered or changed, a capture starting or ending).
     u64 Generation() const {
         return generation.load(std::memory_order_relaxed);
     }
@@ -304,7 +253,6 @@ public:
         return frame_now.load(std::memory_order_relaxed);
     }
 
-    // The answers for a draw's programs as the synchronous calls would give them now.
     LiteAnswer Resolve(u64 vs, u64 ps, bool poll) {
         std::scoped_lock lock{mutex};
         if (poll) {
@@ -322,7 +270,6 @@ public:
         return answer;
     }
 
-    // The table's cached answer, refilled under the lock when the generation moved.
     const LiteAnswer& LiteLookup(LiteTable& table, u64 vs, u64 ps) {
         LiteAnswer& entry = table.answers[LiteHash(vs, ps, nullptr) & (LiteTable::Size - 1)];
         if (entry.generation == Generation() && entry.vs == vs && entry.ps == ps) [[likely]] {
@@ -336,11 +283,9 @@ public:
         return entry;
     }
 
-    // Counts one draw in the table (no lock unless it folds).
     void LiteAdd(LiteTable& table, const LiteAnswer& answer, const char* outcome, u64 instances,
                  u64 vertices, u32 width, u32 height) {
         if (answer.generation != table.generation) {
-            // The pending slots carry the keys of their generation: fold them first.
             if (table.used != 0) {
                 FoldLite(table);
             }
@@ -368,7 +313,6 @@ public:
         if (table.used >= LiteTable::FoldAt) {
             FoldLite(table);
         } else if (++table.adds_since_check >= 1024) {
-            // A safety net for a present on another thread: folds at least every 16 ms.
             table.adds_since_check = 0;
             if (std::chrono::steady_clock::now() - table.last_fold >= std::chrono::milliseconds{16}) {
                 FoldLite(table);
@@ -376,18 +320,15 @@ public:
         }
     }
 
-    // Applies the table's pending draws as their Touch/Note calls would have.
     void FoldLite(LiteTable& table) {
         std::scoped_lock lock{mutex};
         FoldLocked(table, force_counters || CountersEnabled());
     }
 
-    // Marks that a lite table exists, so Note and TickFrame fold the calling thread's one.
     void EnableLite() {
         lite_used.store(true, std::memory_order_relaxed);
     }
 
-    // Verify: one draw applied synchronously, with the keys and frame the lite path used.
     void ShadowDraw(u64 frame_value, const LiteAnswer& answer, const char* outcome, u64 instances,
                     u64 vertices, u32 width, u32 height, bool counters) {
         std::scoped_lock lock{mutex};
@@ -400,8 +341,6 @@ public:
         }
     }
 
-    // Verify: per-key differences of the draw state ('v'/'p' programs, draw counts) between two
-    // instances. Logs up to `lines` of them.
     u64 DrawDifferences(Diagnostics& other, u32& lines) {
         std::scoped_lock lock{mutex, other.mutex};
         u64 differences = 0;
@@ -488,8 +427,6 @@ public:
         }
     }
 
-    // One tab separated row of the frame being captured (only call while Capturing()). `query` is the
-    // probe query of the draw (NextQuery()) and vs/ps its programs, for the samples column.
     void Row(const std::string& row, int query = -1, u64 vs = 0, u64 ps = 0) {
         std::scoped_lock lock{mutex};
         if (capturing) {
@@ -497,7 +434,6 @@ public:
         }
     }
 
-    // The next probe query of the capture in progress, or -1 (not capturing or out of queries).
     int NextQuery() {
         std::scoped_lock lock{mutex};
         return capturing && query_count < MaxProbeQueries ? static_cast<int>(query_count++) : -1;
@@ -508,14 +444,11 @@ public:
         return query_count;
     }
 
-    // The samples passed by each probe query of the capture that is ending.
     void SetSamples(std::vector<u64> values) {
         std::scoped_lock lock{mutex};
         samples = std::move(values);
     }
 
-    // Frame boundary: exports the state, starts a capture when <dir>/draw-list exists and ends the
-    // running one.
     void TickFrame() {
         const auto& dir = DrawListDir();
         if (dir.empty()) {
@@ -598,8 +531,6 @@ public:
         }
     }
 
-    // The id of a capture that just began and wants a screenshot (capture-<id>.tga in the diag
-    // folder), taken once by the present code.
     std::optional<u32> TakeScreenshotRequest() {
         std::scoped_lock lock{mutex};
         return std::exchange(screenshot_request, std::nullopt);
@@ -610,8 +541,6 @@ public:
         return seq++;
     }
 
-    // True when the ablation file names this program for that kind ('v' vertex, 'p' pixel,
-    // 'c' compute), by address or by its dump key.
     bool Ablated(char kind, u64 address) {
         std::scoped_lock lock{mutex};
         Poll();
@@ -619,7 +548,6 @@ public:
         return ablated.contains({kind, address}) || (key != 0 && ablated_keys.contains(key));
     }
 
-    // True when the program with this key is being inspected (inspect.txt).
     bool Inspecting(u64 key) {
         if (key == 0 || DrawListDir().empty()) {
             return false;
@@ -629,13 +557,10 @@ public:
         return inspected.contains(key);
     }
 
-    // The words of constant buffer `slot` bound for that program at a draw or dispatch. The first call
-    // in each frame is compared with the same slot's first call in the previous frame.
     void Observe(u64 key, u32 slot, const std::vector<u32>& words) {
         std::scoped_lock lock{mutex};
         auto& watch = watches[{key, slot}];
         if (watch.last_frame == frame && !watch.first.empty()) {
-            // Later draws of the frame: words that differ from the frame's first draw vary per draw.
             for (size_t i = 0; i < words.size() && i < watch.first.size(); ++i) {
                 if (words[i] != watch.first[i]) {
                     watch.per_draw.insert(static_cast<u32>(i));
@@ -729,7 +654,6 @@ private:
         return true;
     }
 
-    // Re-reads the control files when they changed (checked at most every 250 ms).
     void Poll() {
         const auto now = std::chrono::steady_clock::now();
         if (now - last_poll < std::chrono::milliseconds{250}) {
@@ -791,7 +715,6 @@ private:
         if (good || quiet) {
             return;
         }
-        // A line each time the count reaches a power of two (several when n draws were folded).
         for (u64 reached = std::bit_ceil(before + 1); reached != 0 && reached <= count.n; reached <<= 1) {
             if (dispatch) {
                 LOG_WARNING(HW_GPU, "diag: dispatch cs={:#x} {} x{}{}{}", vs, outcome, reached,
@@ -820,8 +743,6 @@ private:
         LOG_INFO(HW_GPU, "diag 1s:{}", text.str());
     }
 
-    // `lite_seq`: a lite fold's sequence of the slot's last draw; the last-draw fields (address, frame,
-    // render target) follow only a newer draw. nullptr: a synchronous call, always newer.
     void TouchLocked(char kind, u64 address, u64 key, std::string_view outcome, u64 n, u64 instances,
                      u64 vertices, u32 width, u32 height, u64 last_frame, const u64* lite_seq) {
         auto& program = programs[{kind, key ? key : address}];
@@ -843,7 +764,6 @@ private:
     }
 
     void FoldLocked(LiteTable& table, bool counters) {
-        // Keeps the control files' 250 ms poll running without the per-draw calls.
         Poll();
         for (u32 i = 0; i < table.used; ++i) {
             LitePending& slot = table.pending[table.used_index[i]];
@@ -865,7 +785,6 @@ private:
         }
     }
 
-    // Folds the calling thread's lite table (Get() only: summaries and exports see every draw).
     void FoldOwnLocked() {
         if (!lite_used.load(std::memory_order_relaxed) || this != &Get()) {
             return;
@@ -875,7 +794,6 @@ private:
         }
     }
 
-    // diag-state.json, replaced atomically so a reader never sees half of it.
     void Export(const std::filesystem::path& dir, double seconds) {
         Poll();
         std::ostringstream out;
@@ -984,9 +902,9 @@ private:
     u32 next_capture{};
     std::optional<u32> screenshot_request;
     u64 frame{};
-    std::atomic<u64> frame_now{};       ///< frame, readable without the lock
-    std::atomic<u64> generation{1};     ///< See Generation()
-    std::atomic<bool> lite_used{};      ///< A diag_draw_lite table exists
+    std::atomic<u64> frame_now{};
+    std::atomic<u64> generation{1};
+    std::atomic<bool> lite_used{};
     bool quiet{};
     bool force_counters{};
 };
@@ -1001,4 +919,4 @@ inline bool Ablates() {
     return !AblateFile().empty();
 }
 
-} // namespace VideoCommon::Nx2Diag
+}

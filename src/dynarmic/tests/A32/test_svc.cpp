@@ -27,12 +27,12 @@ TEST_CASE("arm: svc", "[arm][A32]") {
     ArmSvcTestEnv test_env;
     A32::Jit jit{A32::UserConfig{&test_env}};
     test_env.code_mem = {
-        0xef0001ee,  // svc #0x1ee
-        0xe30a0071,  // mov r0, #41073
-        0xeafffffe,  // b +#0
+        0xef0001ee,
+        0xe30a0071,
+        0xeafffffe,
     };
 
-    jit.SetCpsr(0x000001d0);  // User-mode
+    jit.SetCpsr(0x000001d0);
 
     test_env.ticks_left = 3;
     CheckedRun([&]() { jit.Run(); });

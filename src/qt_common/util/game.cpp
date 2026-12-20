@@ -40,7 +40,7 @@ bool CreateShortcutLink(const std::filesystem::path& shortcut_path, const std::s
                         const std::filesystem::path& command, const std::string& arguments,
                         const std::string& categories, const std::string& keywords,
                         const std::string& name) try {
-#ifdef _WIN32 // Windows
+#ifdef _WIN32
     HRESULT hr = CoInitialize(nullptr);
     if (FAILED(hr)) {
         LOG_ERROR(Frontend, "CoInitialize failed");
@@ -104,14 +104,13 @@ bool CreateShortcutLink(const std::filesystem::path& shortcut_path, const std::s
         return false;
     }
     return true;
-#elif defined(__unix__) && !defined(__APPLE__) && !defined(__ANDROID__) // Any desktop NIX
+#elif defined(__unix__) && !defined(__APPLE__) && !defined(__ANDROID__)
     std::filesystem::path shortcut_path_full = shortcut_path / (name + ".desktop");
     std::ofstream shortcut_stream(shortcut_path_full, std::ios::binary | std::ios::trunc);
     if (!shortcut_stream.is_open()) {
         LOG_ERROR(Frontend, "Failed to create shortcut");
         return false;
     }
-    // TODO: Migrate fmt::print to std::print in futures STD C++ 23.
     fmt::print(shortcut_stream, "[Desktop Entry]\n");
     fmt::print(shortcut_stream, "Type=Application\n");
     fmt::print(shortcut_stream, "Version=1.0\n");
@@ -131,7 +130,7 @@ bool CreateShortcutLink(const std::filesystem::path& shortcut_path, const std::s
         fmt::print(shortcut_stream, "Keywords={}\n", keywords);
     }
     return true;
-#else                                                                   // Unsupported platform
+#else
     return false;
 #endif
 } catch (const std::exception& e) {
@@ -141,21 +140,18 @@ bool CreateShortcutLink(const std::filesystem::path& shortcut_path, const std::s
 
 bool MakeShortcutIcoPath(const u64 program_id, const std::string_view game_file_name,
                          std::filesystem::path& out_icon_path) {
-    // Get path to Yuzu icons directory & icon extension
     std::string ico_extension = "png";
 #if defined(_WIN32)
     out_icon_path = Common::FS::GetEdenPath(Common::FS::EdenPath::IconsDir);
     ico_extension = "ico";
-#elif !defined(__ANDROID__) // Any *nix but android
+#elif !defined(__ANDROID__)
     out_icon_path = Common::FS::GetDataDirectory("XDG_DATA_HOME") / "icons/hicolor/256x256";
 #endif
-    // Create icons directory if it doesn't exist
     if (!Common::FS::CreateDirs(out_icon_path)) {
         out_icon_path.clear();
         return false;
     }
 
-    // Create icon file path
     out_icon_path /= (program_id == 0 ? fmt::format("eden-{}.{}", game_file_name, ico_extension)
                                       : fmt::format("eden-{:016X}.{}", program_id, ico_extension));
     return true;
@@ -205,7 +201,6 @@ static QString GetGameListErrorRemoving(QtCommon::Game::InstalledEntryType type)
     }
 }
 
-// Game Content //
 void RemoveBaseContent(u64 program_id, InstalledEntryType type) {
     const auto res =
         ContentManager::RemoveBaseContent(system->GetFileSystemController(), program_id);
@@ -243,7 +238,6 @@ void RemoveAddOnContent(u64 program_id, InstalledEntryType type) {
                                     tr("Successfully removed %1 installed DLC.").arg(count));
 }
 
-// Global Content //
 
 void RemoveTransferableShaderCache(u64 program_id, GameListRemoveTarget target) {
     const auto shader_cache_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::ShaderDir);
@@ -343,15 +337,13 @@ void RemoveCacheStorage(u64 program_id) {
 
     const auto cache_storage_path = FileSys::SaveDataFactory::GetFullPath(
         {}, vfs_nand_dir, FileSys::SaveDataSpaceId::User, FileSys::SaveDataType::Cache,
-        0 /* program_id */, {}, 0);
+        0 , {}, 0);
 
     const auto path = Common::FS::ConcatPathSafe(nand_dir, cache_storage_path);
 
-    // Not an error if it wasn't cleared.
     Common::FS::RemoveDirRecursively(path);
 }
 
-// Metadata //
 void ResetMetadata(bool show_message) {
     const QString title = tr("Reset Metadata Cache");
 
@@ -374,10 +366,7 @@ void ResetMetadata(bool show_message) {
     }
 }
 
-// Uhhh //
 
-// TODO(crueter): Make QtCommon::Shortcut
-// Messages in pre-defined message boxes for less code spaghetti
 inline constexpr bool CreateShortcutMessagesGUI(ShortcutMessages imsg, const QString& game_title) {
     int result = 0;
     using namespace QtCommon::Frontend;
@@ -413,10 +402,8 @@ inline constexpr bool CreateShortcutMessagesGUI(ShortcutMessages imsg, const QSt
 void CreateShortcut(const std::string& game_path, const u64 program_id,
                     const std::string& game_title_, const ShortcutTarget& target,
                     std::string arguments_, const bool needs_title) {
-    // Get path to Eden executable
     std::filesystem::path command = GetEdenCommand();
 
-    // Shortcut path
     std::filesystem::path shortcut_path = GetShortcutPath(target);
 
     if (!std::filesystem::exists(shortcut_path)) {
@@ -434,7 +421,6 @@ void CreateShortcut(const std::string& game_path, const u64 program_id,
 
     std::string game_title{game_title_};
 
-    // Delete illegal characters from title
     if (needs_title) {
         game_title = fmt::format("{:016X}", program_id);
         if (control.first != nullptr) {
@@ -455,7 +441,6 @@ void CreateShortcut(const std::string& game_path, const u64 program_id,
 
     const QString qgame_title = QString::fromStdString(game_title);
 
-    // Get icon from game file
     std::vector<u8> icon_image_file{};
     if (control.second != nullptr) {
         icon_image_file = control.second->ReadAllBytes();
@@ -479,8 +464,6 @@ void CreateShortcut(const std::string& game_path, const u64 program_id,
     }
 
 #if defined(__unix__) && !defined(__APPLE__) && !defined(__ANDROID__)
-    // Special case for AppImages
-    // Warn once if we are making a shortcut to a volatile AppImage
     if (command.string().ends_with(".AppImage") && !UISettings::values.shortcut_already_warned) {
         if (!CreateShortcutMessagesGUI(ShortcutMessages::Volatile, qgame_title)) {
             return;
@@ -489,7 +472,6 @@ void CreateShortcut(const std::string& game_path, const u64 program_id,
     }
 #endif
 
-    // Create shortcut
     std::string arguments{arguments_};
     if (CreateShortcutMessagesGUI(ShortcutMessages::Fullscreen, qgame_title)) {
         arguments = "-f " + arguments;
@@ -506,8 +488,6 @@ void CreateShortcut(const std::string& game_path, const u64 program_id,
     CreateShortcutMessagesGUI(ShortcutMessages::Failed, qgame_title);
 }
 
-// TODO: You want this to be constexpr? Well too bad, clang19 doesn't believe this is a string
-// literal
 std::string GetShortcutPath(ShortcutTarget target) {
     {
         std::string shortcut_path{};
@@ -542,8 +522,7 @@ void CreateHomeMenuShortcut(ShortcutTarget target) {
     auto qlaunch_applet_nca = bis_system->GetEntry(QLaunchId, FileSys::ContentRecordType::Program);
     const auto game_path = qlaunch_applet_nca->GetFullPath();
 
-    // TODO(crueter): Make this use the Eden icon
-    CreateShortcut(game_path, QLaunchId, "Switch Home Menu", target, "-qlaunch", false);
+    CreateShortcut(game_path, QLaunchId, "Switch Home Menu", target, "--qlaunch", false);
 }
 
 bool SaveIconToFile(const std::filesystem::path& icon_path, const QImage& image) {
@@ -644,7 +623,6 @@ bool SaveIconToFile(const std::filesystem::path& icon_path, const QImage& image)
 
     return true;
 #elif defined(__unix__) && !defined(__APPLE__) && !defined(__ANDROID__)
-    // Convert and write the icon as a PNG
     if (!image.save(QString::fromStdString(icon_path.string()))) {
         LOG_ERROR(Frontend, "Could not write icon as PNG to file");
     } else {
@@ -656,4 +634,4 @@ bool SaveIconToFile(const std::filesystem::path& icon_path, const QImage& image)
 #endif
 }
 
-} // namespace QtCommon::Game
+}

@@ -55,4 +55,4 @@ private:
     void ReleaseFramebuffersLocked(Display& display);
 };
 
-} // namespace Service::Nvnflinger
+}

@@ -6,6 +6,12 @@ Settings change over time, so this page focuses on options with practical trade-
 
 First check whether a game works with the default settings. Change options only when needed, and prefer changing one setting at a time so you can identify its effect.
 
+## Restart prompts
+
+Eglantine compares the settings with the last applied values when you press **OK** or **Apply**. If a changed setting takes effect only after a game starts, Eglantine offers to restart the game now or later while a game is running. If a changed setting is read only when Eglantine starts, such as the **Performance > GPU** switches, the driver shader cache options, **Force X11 as Graphics Backend** or the Vulkan startup check, Eglantine offers to restart the emulator now or later. Choosing **Later** keeps the change saved for the next start.
+
+Eglantine saves the configuration before restarting. Stopping a running game for a restart asks for confirmation first, so you can save your progress or cancel. Settings that apply immediately, or changes that return to the previous value before you apply, do not prompt.
+
 ## General
 
 | Setting | What it does |
@@ -13,8 +19,13 @@ First check whether a game works with the default settings. Change options only 
 | **Force X11 as Graphics Backend** (Linux) | Forces the Qt application to use the X11 graphics backend instead of the default. |
 | **Enable Gamemode** (Linux) | Enables integration with Feral Interactive's GameMode when available. |
 | **Language** | Changes the emulator interface language, not the emulated game's language. |
+| **Start in Home Menu** | Opens the firmware Home Menu in fullscreen when the emulator starts. Requires installed firmware and keys; if either is missing, the game list opens instead. |
 
 Hotkeys can be removed from the hotkey configuration by right-clicking the relevant binding.
+In the Emulation menu, **Configure** uses the C mnemonic; its keyboard shortcut is `Ctrl+,`. While the configuration window is open, each category in the sidebar remembers its selected tab.
+In the View, Tools, and Help menus, **Post-Processing Shaders**, **Capture Screenshot**, and **Check for Updates** use H, S, and P respectively.
+
+The status bar's anti-aliasing button cycles through the available modes; right-click it to choose one. **NO AA** uses the inactive button appearance.
 
 ## Debug
 
@@ -26,6 +37,9 @@ Hotkeys can be removed from the hotkey configuration by right-clicking the relev
 | **Show Log in Console** | Controls whether the log is shown in the console. |
 
 ## Theme
+
+In the home screen customization panel, **Show game banner as background** switches the carousel backdrop between the centered game's banner and the selected background immediately.
+The home screen view buttons use an accent outline for the active view and a small underline when reached by keyboard navigation.
 
 Open **Emulation → Configure → General → UI** and use **Theme** to select **System**, **Default Light**, **Default Dark**, **Eglantine Light**, or **Eglantine Dark**. System uses the light or dark palette and accent exposed by the desktop through Qt, with live updates when the platform reports a palette change. On Linux, if Qt supplies a palette that disagrees with the desktop portal’s light or dark preference, System uses the matching built-in palette. The default themes use a blue accent. The Eglantine themes use the documentation site’s rose palette. Eglantine Dark uses brighter text and clearer control outlines. The application menu bar and Qt widgets follow the selected theme. On KDE Plasma, the app also asks KWin to paint the title bar and window frame with the selected theme; this needs a palette-aware window decoration such as Breeze, Oxygen, or Plastik. SVG-based Aurorae decorations (for example Sweet or Layan) draw fixed artwork and ignore per-application palettes. On other Wayland desktops, the app refreshes Qt’s client-drawn title bar for every open window when the theme changes. Linux desktops that draw the title bar themselves choose its colors. When the home screen background is a solid colour, changing the theme replaces it with a colour that suits the new theme. The configuration window opens at up to 1150 × 780 logical pixels by default, depending on available screen space. Configuration pages scroll when space is tight. Checkboxes show a filled indicator when selected, and the settings footer and library panels follow the active theme. The status bar uses color to distinguish the renderer, GPU accuracy, and console mode controls, with compact spacing between its elements.
 
@@ -78,7 +92,7 @@ See also [an extended breakdown of graphics options](./Graphics.mdx).
 | **Extended Dynamic State** | Selects how many Vulkan extended dynamic state features to use. Higher levels expose more features and may improve performance, but can cause graphical issues. |
 | **Vertex Input Dynamic State** | Enables Vulkan vertex input dynamic state. |
 | **Use persistent pipeline cache** | Saves shaders to storage to speed up later game launches. The UI describes disabling it as intended for debugging. |
-| **Use Vulkan pipeline cache** | Enables a GPU-vendor-specific Vulkan pipeline cache, which may improve shader loading when the driver does not save pipeline cache files itself. |
+| **Use Vulkan pipeline cache** | Enables a GPU-vendor-specific Vulkan pipeline cache, which may improve shader loading when the driver does not save pipeline cache files itself. If the driver rejects saved cache data, Eglantine discards it and retries with an empty cache. |
 | **Force Maxwell lowering for vertex shaders** | Translates Switch 2 vertex shaders through the Maxwell lowering instead of the direct Ampere frontend. The same lowering is used automatically when a vertex shader's direct translation is rejected or its pipeline fails to build. It is slower to translate, so leave it off unless the direct path misbehaves. |
 
 :::warning[Graphics extensions]

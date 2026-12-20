@@ -26,15 +26,13 @@ namespace Vulkan {
 
     class Device;
 
-/// Hints and requirements for the backing memory type of a commit
     enum class MemoryUsage {
-        DeviceLocal, ///< Requests device local host visible buffer, falling back to device local memory.
-        Upload,      ///< Requires a host visible memory type optimized for CPU to GPU uploads
-        Download,    ///< Requires a host visible memory type optimized for GPU to CPU readbacks
-        Stream,      ///< Requests device local host visible buffer, falling back host memory.
+        DeviceLocal,
+        Upload,
+        Download,
+        Stream,
     };
 
-/// What an allocation is for, for the spill counters (MemoryAllocator::TrackSpills).
     enum class AllocationKind : u8 {
         Other,
         StorageImage,
@@ -48,24 +46,16 @@ namespace Vulkan {
 
     [[nodiscard]] const char* AllocationKindName(AllocationKind kind);
 
-/// Allocations that asked for device-local memory (images, DeviceLocal and Stream buffers) and
-/// were placed in a memory type without DEVICE_LOCAL: VMA moves on to the next memory type once
-/// the device heap is at its budget, and the allocation stays in system memory for its lifetime.
-/// Cumulative. Only allocators that opted in (TrackSpills) count.
     struct AllocationSpills {
         static constexpr size_t KINDS = static_cast<size_t>(AllocationKind::Count);
         std::array<std::atomic<u64>, KINDS> count{};
         std::array<std::atomic<u64>, KINDS> bytes{};
-        /// Strict mode: device-local allocations made over the budget (the driver pages them) ...
         std::atomic<u64> over_budget_count{};
         std::atomic<u64> over_budget_bytes{};
-        /// ... and the ones no device-local memory type took, placed in host memory.
         std::atomic<u64> host_fallback_count{};
         std::atomic<u64> host_fallback_bytes{};
     };
 
-/// Counts `size` bytes of `kind` in `spills` when the allocation wanted device-local memory and
-/// got a memory type of `flags` without DEVICE_LOCAL. Returns whether it counted.
     bool CountSpill(AllocationSpills& spills, AllocationKind kind, bool wanted_device_local,
                     VkMemoryPropertyFlags flags, u64 size);
 
@@ -81,7 +71,6 @@ namespace Vulkan {
         }
     }
 
-/// Ownership handle of a memory commitment (real VMA allocation).
     class MemoryCommit {
     public:
         MemoryCommit() noexcept = default;
@@ -118,29 +107,18 @@ namespace Vulkan {
     private:
         void Release();
 
-        VmaAllocator allocator{};   ///< VMA allocator
-        VmaAllocation allocation{};  ///< VMA allocation handle
-        VkDeviceMemory memory{};      ///< Underlying VkDeviceMemory chosen by VMA
-        VkDeviceSize offset{};      ///< Offset of this allocation inside VkDeviceMemory
-        VkDeviceSize size{};        ///< Size of the allocation
-        void *mapped_ptr{};  ///< Optional persistent mapped pointer
+        VmaAllocator allocator{};
+        VmaAllocation allocation{};
+        VkDeviceMemory memory{};
+        VkDeviceSize offset{};
+        VkDeviceSize size{};
+        void *mapped_ptr{};
     };
 
-/// Memory allocator container.
-/// Allocates and releases memory allocations on demand.
     class MemoryAllocator {
     public:
-        /**
-         * Construct memory allocator
-         *
-         * @param device_  Device to allocate from
-         *
-         * @throw vk::Exception on failure
-         */
         explicit MemoryAllocator(const Device &device_);
 
-        /// Allocates from `allocator_` instead of the device's shared one (which is externally
-        /// synchronized). Used by VTX-HLE's replay, which must not race the render thread.
         explicit MemoryAllocator(const Device &device_, VmaAllocator allocator_);
 
         ~MemoryAllocator();
@@ -149,17 +127,11 @@ namespace Vulkan {
 
         MemoryAllocator(const MemoryAllocator &) = delete;
 
-        /// Counts this allocator's spills into `spills_` (null: none). `device_strict_`: images
-        /// and DeviceLocal buffers require a DEVICE_LOCAL memory type, over the budget too (the
-        /// driver pages), and take host memory only when no device-local type can hold them.
-        /// Set before the allocator is used.
         void TrackSpills(AllocationSpills* spills_, bool device_strict_) noexcept {
             spills = spills_;
             device_strict = device_strict_;
         }
 
-        /// `dedicated`: own device memory, returned to the driver on destruction (short-lived
-        /// images would otherwise leave holes in the shared blocks).
         vk::Image CreateImage(const VkImageCreateInfo &ci, bool dedicated = false,
                               bool transient = false,
                               AllocationKind kind = AllocationKind::Other) const;
@@ -169,13 +141,8 @@ namespace Vulkan {
             return CreateImage(ci, dedicated, transient, kind);
         }
 
-        /// A sparse resident image with nothing bound (reads return zero, writes are dropped), or
-        /// a null image when the device can't make one.
-        /// aliased: its sparse blocks may share memory (VK_IMAGE_CREATE_SPARSE_ALIASED_BIT).
         vk::Image CreateUnbackedImage(const VkImageCreateInfo &ci, bool aliased = false) const;
 
-        /// Device memory to bind to part of a sparse resource. Null when there is none left.
-        /// Device-local buffers in their own VMA pool; false when it doesn't apply or failed.
         bool CreateBufferInSeparatePool(const VkBufferCreateInfo& ci, MemoryUsage usage,
                                         const VmaAllocationCreateInfo& alloc_ci, VkBuffer& handle,
                                         VmaAllocation& allocation,
@@ -186,8 +153,6 @@ namespace Vulkan {
 
         void FreeSparseMemory(VmaAllocation allocation) const;
 
-        /// Counts the images that did not fit the device memory budget (made anyway, in host
-        /// memory or with nothing bound): the texture cache collects harder when it grows.
         u32 MemoryPressureEvents() const noexcept {
             return pressure_events.load(std::memory_order_relaxed);
         }
@@ -200,17 +165,8 @@ namespace Vulkan {
         vk::Buffer CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage,
                                 VkDeviceSize min_alignment) const;
 
-        /**
-         * Commits a memory with the specified requirements.
-         *
-         * @param requirements Requirements returned from a Vulkan call.
-         * @param usage        Indicates how the memory will be used.
-         *
-         * @returns A memory commit.
-         */
         MemoryCommit Commit(const VkMemoryRequirements &requirements, MemoryUsage usage);
 
-        /// Commits memory required by the buffer and binds it (for buffers created outside VMA).
         MemoryCommit Commit(const vk::Buffer &buffer, MemoryUsage usage);
 
     private:
@@ -229,20 +185,20 @@ namespace Vulkan {
             }
         }
 
-        const Device &device;                              ///< Device handle.
-        VmaAllocator allocator;                           ///< VMA allocator.
-        const VkPhysicalDeviceMemoryProperties properties; ///< Physical device memory properties.
-        VkDeviceSize buffer_image_granularity;            ///< Adjacent buffer/image granularity
+        const Device &device;
+        VmaAllocator allocator;
+        const VkPhysicalDeviceMemoryProperties properties;
+        VkDeviceSize buffer_image_granularity;
         u32 valid_memory_types{~0u};
         mutable std::atomic<u32> pressure_events{0};
         AllocationSpills* spills{};
         bool device_strict{};
+        mutable std::array<VmaPool, VK_MAX_MEMORY_TYPES> transient_image_pools{};
+        mutable std::mutex image_pool_mutex;
         mutable std::mutex buffer_type_mutex;
-        /// Memory type of device-local buffers by usage and flags (CreateBufferInSeparatePool).
         mutable std::unordered_map<u64, u32> buffer_memory_types;
     };
 
-    /// Logs VMA's blocks and allocations per memory type, and each heap's budget.
     void LogMemoryStatistics(const Device& device);
 
-} // namespace Vulkan
+}

@@ -35,12 +35,10 @@ Lobby::Lobby(QWidget* parent, QStandardItemModel* list,
       ui(std::make_unique<Ui::Lobby>()), announce_multiplayer_session(session), system{system_} {
     ui->setupUi(this);
 
-    // setup the watcher for background connections
     watcher = new QFutureWatcher<void>;
 
     model = new QStandardItemModel(ui->room_list);
 
-    // Create a proxy to the game list to get the list of games owned
     game_list = new QStandardItemModel;
     UpdateGameList(list);
 
@@ -66,9 +64,6 @@ Lobby::Lobby(QWidget* parent, QStandardItemModel* list,
     ui->nickname->setText(
         QString::fromStdString(UISettings::values.multiplayer_nickname.GetValue()));
 
-    // Try find the best nickname by default. Only the name the emulator itself shipped as a default
-    // is replaced here; any other default name was picked by the user and is caught by the warning
-    // before joining instead of being overwritten behind their back.
     const QString stored_nickname = ui->nickname->text().trimmed();
     if (stored_nickname.isEmpty() || NetworkMessage::IsShippedDefaultNickname(stored_nickname)) {
         const std::string profile_name = NetworkMessage::GetProfileUsername(system);
@@ -80,7 +75,6 @@ Lobby::Lobby(QWidget* parent, QStandardItemModel* list,
         }
     }
 
-    // UI Buttons
     connect(ui->refresh_list, &QPushButton::clicked, this, &Lobby::RefreshLobby);
     connect(ui->search, &QLineEdit::textChanged, proxy, &LobbyFilterProxyModel::SetFilterSearch);
     connect(ui->games_owned, &QCheckBox::toggled, proxy, &LobbyFilterProxyModel::SetFilterOwned);
@@ -89,11 +83,9 @@ Lobby::Lobby(QWidget* parent, QStandardItemModel* list,
     connect(ui->room_list, &QTreeView::doubleClicked, this, &Lobby::OnJoinRoom);
     connect(ui->room_list, &QTreeView::clicked, this, &Lobby::OnExpandRoom);
 
-    // Actions
     connect(&room_list_watcher, &QFutureWatcher<AnnounceMultiplayerRoom::RoomList>::finished, this,
             &Lobby::OnRefreshLobby);
 
-    // Load persistent filters after events are connected to make sure they apply
     ui->search->setText(
         QString::fromStdString(UISettings::values.multiplayer_filter_text.GetValue()));
     ui->games_owned->setChecked(UISettings::values.multiplayer_filter_games_owned.GetValue());
@@ -153,18 +145,15 @@ void Lobby::OnJoinRoom(const QModelIndex& source) {
     }
 
     if (const auto member = Network::GetRoomMember().lock()) {
-        // Prevent the user from trying to join a room while they are already joining.
         if (member->GetState() == Network::RoomMember::State::Joining) {
             return;
         } else if (member->IsConnected()) {
-            // And ask if they want to leave the room if they are already in one.
             if (!NetworkMessage::WarnDisconnect()) {
                 return;
             }
         }
     }
     QModelIndex index = source;
-    // If the user double clicks on a child row (aka the player list) then use the parent instead
     if (source.parent() != QModelIndex()) {
         index = source.parent();
     }
@@ -178,7 +167,6 @@ void Lobby::OnJoinRoom(const QModelIndex& source) {
         return;
     }
 
-    // Get a password to pass if the room is password protected
     QModelIndex password_index = proxy->index(index.row(), Column::ROOM_NAME);
     bool has_password = proxy->data(password_index, LobbyItemName::PasswordRole).toBool();
     const std::string password = has_password ? PasswordPrompt().toStdString() : "";
@@ -194,7 +182,6 @@ void Lobby::OnJoinRoom(const QModelIndex& source) {
     const std::string verify_uid =
         proxy->data(connection_index, LobbyItemHost::HostVerifyUIDRole).toString().toStdString();
 
-    // attempt to connect in a different thread
     QFuture<void> f = QtConcurrent::run([nickname, ip, port, password, verify_uid] {
         std::string token;
 #ifdef ENABLE_WEB_SERVICE
@@ -218,9 +205,7 @@ void Lobby::OnJoinRoom(const QModelIndex& source) {
     });
     watcher->setFuture(f);
 
-    // TODO(jroweboy): disable widgets and display a connecting while we wait
 
-    // Save settings
     UISettings::values.multiplayer_nickname = ui->nickname->text().toStdString();
     UISettings::values.multiplayer_filter_text = ui->search->text().toStdString();
     UISettings::values.multiplayer_filter_games_owned = ui->games_owned->isChecked();
@@ -250,14 +235,12 @@ void Lobby::RefreshLobby() {
         room_list_watcher.setFuture(
             QtConcurrent::run([session]() { return session->GetRoomList(); }));
     } else {
-        // TODO(jroweboy): Display an error box about announce couldn't be started
     }
 }
 
 void Lobby::OnRefreshLobby() {
     AnnounceMultiplayerRoom::RoomList new_room_list = room_list_watcher.result();
     for (auto room : new_room_list) {
-        // find the icon for the game if this person owns that game.
         QPixmap smdh_icon;
         for (int r = 0; r < game_list->rowCount(); ++r) {
             auto index = game_list->index(r, 0);
@@ -289,9 +272,6 @@ void Lobby::OnRefreshLobby() {
                               QString::fromStdString(room.verify_uid)),
         });
         model->appendRow(row);
-        // To make the rows expandable, add the member data as a child of the first column of the
-        // rows with people in them and have qt set them to colspan after the model is finished
-        // resetting
         if (!room.information.description.empty()) {
             first_item->appendRow(
                 new LobbyItemDescription(QString::fromStdString(room.information.description)));
@@ -301,7 +281,6 @@ void Lobby::OnRefreshLobby() {
         }
     }
 
-    // Re-enable the refresh button and resize the columns
     ui->refresh_list->setEnabled(true);
     ui->refresh_list->setText(tr("Refresh List"));
     ui->room_list->header()->stretchLastSection();
@@ -309,7 +288,6 @@ void Lobby::OnRefreshLobby() {
         ui->room_list->resizeColumnToContents(i);
     }
 
-    // Set the member list child items to span all columns
     for (int i = 0; i < proxy->rowCount(); i++) {
         auto parent = model->item(i, 0);
         for (int j = 0; j < parent->rowCount(); j++) {
@@ -328,14 +306,11 @@ void LobbyFilterProxyModel::UpdateGameList(QStandardItemModel* list) {
 }
 
 bool LobbyFilterProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const {
-    // Prioritize filters by fastest to compute
 
-    // pass over any child rows (aka row that shows the players in the room)
     if (sourceParent != QModelIndex()) {
         return true;
     }
 
-    // filter by empty rooms
     if (filter_empty) {
         QModelIndex member_list = sourceModel()->index(sourceRow, Column::MEMBER, sourceParent);
         int player_count =
@@ -345,7 +320,6 @@ bool LobbyFilterProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex& s
         }
     }
 
-    // filter by filled rooms
     if (filter_full) {
         QModelIndex member_list = sourceModel()->index(sourceRow, Column::MEMBER, sourceParent);
         int player_count =
@@ -357,7 +331,6 @@ bool LobbyFilterProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex& s
         }
     }
 
-    // filter by search parameters
     if (!filter_search.isEmpty()) {
         QModelIndex game_name = sourceModel()->index(sourceRow, Column::GAME_NAME, sourceParent);
         QModelIndex room_name = sourceModel()->index(sourceRow, Column::ROOM_NAME, sourceParent);
@@ -379,7 +352,6 @@ bool LobbyFilterProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex& s
         }
     }
 
-    // filter by game owned
     if (filter_owned) {
         QModelIndex game_name = sourceModel()->index(sourceRow, Column::GAME_NAME, sourceParent);
         QList<QModelIndex> owned_games;
@@ -388,7 +360,6 @@ bool LobbyFilterProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex& s
         }
         auto current_id = sourceModel()->data(game_name, LobbyItemGame::TitleIDRole).toLongLong();
         if (current_id == 0) {
-            // TODO(jroweboy): homebrew often doesn't have a game id and this hides them
             return false;
         }
         bool owned = false;

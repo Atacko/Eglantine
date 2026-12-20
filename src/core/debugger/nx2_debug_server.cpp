@@ -19,7 +19,6 @@ namespace {
 
 using boost::asio::ip::tcp;
 
-/// Longest request line; a client sending more is disconnected.
 constexpr size_t MAX_REQUEST = size_t{1} << 20;
 
 class Session : public std::enable_shared_from_this<Session> {
@@ -52,7 +51,6 @@ public:
     }
 
 private:
-    /// A non-blocking peek: end of stream or a reset means the client left.
     bool ClientGone() {
         boost::system::error_code error;
         socket.non_blocking(true, error);
@@ -78,7 +76,7 @@ private:
     std::string output;
 };
 
-} // Anonymous namespace
+}
 
 std::optional<Endpoint> ParseEndpoint(std::string_view text, std::string& error) {
     std::string_view host = "127.0.0.1";
@@ -172,8 +170,6 @@ struct Server::Impl {
         const tcp::endpoint address{boost::asio::ip::make_address(endpoint.host), endpoint.port};
         acceptor.open(address.protocol());
 #ifndef _WIN32
-        // Rebinding after a relaunch while the old socket is in TIME_WAIT. On Windows the option
-        // would let a second instance bind the same port instead.
         acceptor.set_option(tcp::acceptor::reuse_address(true));
 #endif
         acceptor.bind(address);
@@ -222,4 +218,4 @@ u16 Server::Port() const noexcept {
     return impl->acceptor.local_endpoint(error).port();
 }
 
-} // namespace Core::Nx2Debug
+}

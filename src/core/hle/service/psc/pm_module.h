@@ -16,4 +16,4 @@ public:
     ~IPmModule() override;
 };
 
-} // namespace Service::PSC
+}

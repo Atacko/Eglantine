@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Saturate, clamp and FMNMX with RuntimeInfo::nan_safe_min_max: NMin/NMax, which return the
-// operand that isn't NaN as the guest GPU does (Ocarina's Lost Woods bloom blew up from NaN).
 
 #include <unordered_map>
 #include <catch2/catch_test_macros.hpp>
@@ -13,7 +11,6 @@
 namespace {
 namespace IR = Shader::IR;
 
-// GLSL.std.450 instruction numbers
 constexpr u32 FMin = 37;
 constexpr u32 FMax = 40;
 constexpr u32 FClamp = 43;
@@ -46,7 +43,7 @@ std::unordered_map<u32, u32> CountExtInsts(bool nan_safe) {
         const u32 size = code[offset] >> 16;
         REQUIRE(size != 0);
         REQUIRE(offset + size <= code.size());
-        if ((code[offset] & 0xffffU) == 12) { // OpExtInst: type, result, set, instruction
+        if ((code[offset] & 0xffffU) == 12) {
             ++counts[code[offset + 4]];
         }
         offset += size;
@@ -54,7 +51,7 @@ std::unordered_map<u32, u32> CountExtInsts(bool nan_safe) {
     return counts;
 }
 
-} // namespace
+}
 
 TEST_CASE("NaN-safe min/max emits NMin/NMax for saturate, clamp and FMNMX",
           "[video_core][spirv][nan_safe_min_max]") {
@@ -69,7 +66,6 @@ TEST_CASE("NaN-safe min/max emits NMin/NMax for saturate, clamp and FMNMX",
     CHECK_FALSE(safe.contains(FClamp));
     CHECK_FALSE(safe.contains(FMin));
     CHECK_FALSE(safe.contains(FMax));
-    // Saturate and clamp take one NMax and one NMin each, plus the plain min and max.
     CHECK(safe.at(NMin) == 3);
     CHECK(safe.at(NMax) == 3);
 }

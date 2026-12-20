@@ -1,11 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The GPU untile of the NVN replay (nvn_untile_gpu.h) against the CPU untile it replaces
-// (FillStorageUpload, Tegra::Texture::UnswizzleTexture with the Switch 2 GOB order): the same
-// random block-linear bytes must give the same linear bytes for 2D, 2D array, 3D, mip chains,
-// compressed blocks and every texel size (1, 2, 3, 4, 6, 8, 12, 16 bytes). The GPU part needs a
-// device (SKIP without).
 
 #include <algorithm>
 #include <bit>
@@ -21,6 +16,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_untile_gpu.h"
+#include "video_core/renderer_vulkan/nvn/nvn_untile_staging.h"
 #include "video_core/renderer_vulkan/nvn/nvn_upload.h"
 #include "video_core/textures/decoders.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -29,58 +25,26 @@
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/vulkan_common/vma.h"
+#include "tests/nvn/vulkan_fixture.h"
 
 namespace {
 
 namespace Nvn = Vulkan::Nvn;
 using Nvn::UntileGpu;
+using NvnTest::HeadlessVulkan;
+using NvnTest::MakeHeadlessVulkan;
 
-struct HeadlessVulkan {
-    std::shared_ptr<Common::DynamicLibrary> library;
-    std::unique_ptr<Vulkan::vk::InstanceDispatch> dld;
-    Vulkan::vk::Instance instance;
-    std::unique_ptr<Vulkan::Device> device;
-};
-
-std::unique_ptr<HeadlessVulkan> MakeHeadlessVulkan() {
-    try {
-        auto result = std::make_unique<HeadlessVulkan>();
-        result->library = Vulkan::OpenLibrary(nullptr);
-        if (!result->library) {
-            return nullptr;
-        }
-        result->dld = std::make_unique<Vulkan::vk::InstanceDispatch>();
-        result->instance = Vulkan::CreateInstance(*result->library, *result->dld,
-                                                  VK_API_VERSION_1_1,
-                                                  Core::Frontend::WindowSystemType::Headless, false);
-        const std::vector<VkPhysicalDevice> devices = result->instance.EnumeratePhysicalDevices();
-        if (devices.empty()) {
-            return nullptr;
-        }
-        result->device = std::make_unique<Vulkan::Device>(
-            *result->instance, Vulkan::vk::PhysicalDevice(devices[0], *result->dld),
-            VK_NULL_HANDLE, *result->dld);
-        return result;
-    } catch (const std::exception&) {
-        return nullptr;
-    }
-}
-
-/// One texture shape: NVN target and format, texel extent, levels.
 struct Shape {
     const char* name;
     Nvn::TexTarget target;
     s32 format;
     u32 width;
     u32 height;
-    u32 depth; ///< 3D depth or array layers
+    u32 depth;
     u32 levels;
-    /// Bytes cut off the end of the storage's guest bytes (the CPU pads the missing GOBs with
-    /// zeros; the GPU input holds zeros there).
     u64 truncate{0};
 };
 
-/// The storage as CreateTextureNow shapes it (without a VkImage), no decode on upload.
 Nvn::Storage MakeStorage(const Shape& shape) {
     Nvn::Storage s;
     s.desc = {.target = static_cast<s32>(shape.target),
@@ -103,16 +67,16 @@ Nvn::Storage MakeStorage(const Shape& shape) {
     return s;
 }
 
-constexpr s32 FORMAT_R8 = 0x01;      // 1 byte
-constexpr s32 FORMAT_RG8 = 0x05;     // 2 bytes
-constexpr s32 FORMAT_RGB8 = 0x19;    // 3 bytes
-constexpr s32 FORMAT_RGBA8 = 0x25;   // 4 bytes
-constexpr s32 FORMAT_RGB16 = 0x1D;   // 6 bytes
-constexpr s32 FORMAT_RGBA16 = 0x16;  // 8 bytes
-constexpr s32 FORMAT_RGB32 = 0x22;   // 12 bytes
-constexpr s32 FORMAT_RGBA32 = 0x2E;  // 16 bytes
-constexpr s32 FORMAT_BC1 = 0x42;     // 8-byte 4x4 blocks
-constexpr s32 FORMAT_BC3 = 0x44;     // 16-byte 4x4 blocks
+constexpr s32 FORMAT_R8 = 0x01;
+constexpr s32 FORMAT_RG8 = 0x05;
+constexpr s32 FORMAT_RGB8 = 0x19;
+constexpr s32 FORMAT_RGBA8 = 0x25;
+constexpr s32 FORMAT_RGB16 = 0x1D;
+constexpr s32 FORMAT_RGBA16 = 0x16;
+constexpr s32 FORMAT_RGB32 = 0x22;
+constexpr s32 FORMAT_RGBA32 = 0x2E;
+constexpr s32 FORMAT_BC1 = 0x42;
+constexpr s32 FORMAT_BC3 = 0x44;
 
 using Nvn::TexTarget;
 
@@ -139,7 +103,94 @@ const std::vector<Shape>& Shapes() {
     return shapes;
 }
 
-} // Anonymous namespace
+}
+
+TEST_CASE("NVN untile and BC scratch waits only on wrap", "[nvn][untile-staging]") {
+    using Nvn::PlanUntileSlice;
+    constexpr u64 bytes = 8 * 1024 * 1024;
+    CHECK(PlanUntileSlice(31, bytes, 512, 256).offset == 256);
+    CHECK_FALSE(PlanUntileSlice(bytes - 256, bytes, 256, 256).reuse);
+    CHECK(PlanUntileSlice(bytes - 255, bytes, 16, 256).reuse);
+    CHECK(PlanUntileSlice(bytes, bytes, 16, 256).offset == 0);
+    u64 used = 0;
+    u64 barriers = 0;
+    for (size_t i = 0; i < 1024; ++i) {
+        constexpr u64 size = 64 * 1024;
+        const auto slice = PlanUntileSlice(used, bytes, size, 256);
+        REQUIRE((slice.offset >= used || (slice.reuse && slice.offset == 0)));
+        used = slice.offset + size;
+        REQUIRE(used <= bytes);
+        barriers += slice.reuse;
+    }
+    CHECK(barriers == 7);
+}
+
+TEST_CASE("NVN untile bounds large allocations per flight", "[nvn][untile-staging]") {
+    constexpr u64 MiB = u64{1} << 20;
+    Nvn::UntileFlightBudget flight;
+    CHECK_FALSE(flight.Reserve(97 * MiB, 64 * MiB));
+    CHECK_FALSE(flight.Reserve(64 * MiB, 97 * MiB));
+    REQUIRE(flight.Reserve(70 * MiB, 0));
+    CHECK_FALSE(flight.Reserve(60 * MiB, 60 * MiB));
+    REQUIRE(flight.Reserve(0, 85 * MiB));
+    CHECK(flight.Reserve(0, 85 * MiB));
+    CHECK(flight.Reserve(0, 60 * MiB));
+    CHECK_FALSE(flight.Reserve(0, 86 * MiB));
+    CHECK(flight.Reserve(32 * MiB, 32 * MiB));
+    Nvn::UntileFlightBudget next;
+    CHECK(next.Reserve(96 * MiB, 96 * MiB));
+}
+
+TEST_CASE("NVN untile checks every guest page including partial edges", "[nvn][untile-staging]") {
+    constexpr u64 start = 4095;
+    constexpr u64 length = 4098;
+    for (u64 missing : {0, 1, 2, 3}) {
+        CAPTURE(missing);
+        const auto mapped = [missing](u64 address) { return address / 4096 != missing; };
+        CHECK(Nvn::UntileRangeMapped(start, length, mapped) == (missing == 3));
+    }
+    CHECK_FALSE(Nvn::UntileRangeMapped(11, 41, [](u64 address) { return address < 51; }));
+}
+
+TEST_CASE("NVN untile gathers mip bytes once and pads the final GOB", "[nvn][untile-staging]") {
+    constexpr size_t size = 835;
+    Nvn::UntileGuestSpan span{size};
+    REQUIRE(span.Include(0, 512, 64));
+    REQUIRE(span.Include(512, 512, 64));
+    CHECK_FALSE(span.Include(513, 512, 64));
+    CHECK_FALSE(span.Include(512, ~u64{0}, 64));
+    REQUIRE(span.bytes == 1024);
+    std::vector<u8> staging(span.bytes + 2, 0xCD);
+    const std::span<u8> target{staging.data() + 1, static_cast<size_t>(span.bytes)};
+    size_t calls = 0;
+    REQUIRE(Nvn::GatherUntileInput(target, size, [&](u8* out, size_t count) {
+        ++calls;
+        std::memset(out, 0x53, count);
+        return count == size;
+    }));
+    CHECK(calls == 1);
+    CHECK(staging.front() == 0xCD);
+    CHECK(staging.back() == 0xCD);
+    CHECK(std::ranges::all_of(target.first(size), [](u8 b) { return b == 0x53; }));
+    CHECK(std::ranges::all_of(target.subspan(size), [](u8 b) { return b == 0; }));
+    CHECK_FALSE(Nvn::GatherUntileInput(target, size, [](u8*, size_t) { return false; }));
+}
+
+TEST_CASE("NVN staging copies unaligned inputs, whole slices and tails", "[nvn]") {
+    constexpr size_t mib = 1 << 20;
+    std::vector<u8> source(7 * mib + 41);
+    for (size_t i = 0; i < source.size(); ++i) {
+        source[i] = static_cast<u8>((i * 37) ^ (i >> 20));
+    }
+    for (const size_t size : {size_t{0}, size_t{17}, 4 * mib - 1, 4 * mib, 7 * mib + 31}) {
+        CAPTURE(size);
+        std::vector<u8> staging(size + 2, 0xCD);
+        Nvn::CopyUploadBytes(staging.data() + 1, source.data() + 3, size);
+        CHECK(staging.front() == 0xCD);
+        CHECK(staging.back() == 0xCD);
+        CHECK(std::equal(staging.begin() + 1, staging.end() - 1, source.begin() + 3));
+    }
+}
 
 TEST_CASE("NVN untile GPU: sizes and element choice follow the CPU untile", "[nvn]") {
     for (const Shape& shape : Shapes()) {
@@ -171,7 +222,6 @@ TEST_CASE("NVN untile GPU: sizes and element choice follow the CPU untile", "[nv
             CHECK((params.elements_x << params.element_log2) == row_bytes);
         }
     }
-    // Too big for the shader's 32-bit byte offsets, or empty: the caller untiles on the CPU.
     const UntileGpu::Piece too_big{.columns = 65536, .rows = 65536, .slices = 1,
                                    .bytes_per_block = 16};
     CHECK(!UntileGpu::Fits(too_big));
@@ -198,10 +248,8 @@ TEST_CASE("NVN untile GPU: the shader's linear bytes equal the CPU untile's", "[
         std::vector<u8> expected;
         u64 input_base;
         u64 output_base;
-        std::vector<u64> gpu_offsets; ///< per plan piece: where the shader writes it
+        std::vector<u64> gpu_offsets;
     };
-    // As the replay does (nvn_exec.cpp): each piece's output at an offset the shader can bind,
-    // compared with the CPU untile's bytes at its own staging offset.
     const u64 alignment = (std::max)(std::max<u64>(device.GetStorageBufferAlignment(), 16), u64{64});
     const auto align = [alignment](u64 value) {
         return (value + alignment - 1) / alignment * alignment;
@@ -218,8 +266,6 @@ TEST_CASE("NVN untile GPU: the shader's linear bytes equal the CPU untile's", "[
         c.plan = Nvn::PlanStorageUpload(s, c.guest_size);
         REQUIRE(c.plan.unsupported == nullptr);
         REQUIRE(!c.plan.pieces.empty());
-        // Random tiled bytes; the input holds zeros past the guest bytes (whole GOBs of the last
-        // piece), as the replay's staging copy does.
         std::vector<u8> guest(static_cast<size_t>(c.guest_size));
         for (u8& byte : guest) {
             byte = static_cast<u8>(random());
@@ -251,7 +297,6 @@ TEST_CASE("NVN untile GPU: the shader's linear bytes equal the CPU untile's", "[
         }
         input_bytes.resize(static_cast<size_t>(input_end), 0);
         std::memcpy(input_bytes.data() + c.input_base, guest.data(), guest.size());
-        // Whole 32-bit words: the shader's u32 view of the last piece's range.
         output_size = (gpu_end + 3) & ~u64{3};
         cases.push_back(std::move(c));
     }
@@ -283,7 +328,6 @@ TEST_CASE("NVN untile GPU: the shader's linear bytes equal the CPU untile's", "[
         vk::Buffer input = make_buffer(input_bytes.size(), MemoryUsage::Upload);
         std::memcpy(input.Mapped().data(), input_bytes.data(), input_bytes.size());
         input.Flush();
-        // A marker in every output byte: a byte the shader should write and did not shows up.
         vk::Buffer output = make_buffer(output_size, MemoryUsage::Download);
         std::memset(output.Mapped().data(), 0xA5, static_cast<size_t>(output_size));
         output.Flush();

@@ -78,7 +78,7 @@ void StoreResult(TranslatorVisitor& v, IR::Reg dest_reg, const IR::Value& result
         break;
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::ATOMS(u64 insn) {
     union {
@@ -106,4 +106,4 @@ void TranslatorVisitor::ATOMS(u64 insn) {
     StoreResult(*this, atoms.dest_reg, result, atoms.size);
 }
 
-} // namespace Shader::Maxwell
+}

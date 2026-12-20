@@ -36,7 +36,6 @@ Record::~Record() = default;
 void PopulateRecords(std::vector<Record>& records, QWindow* window) {
     using namespace Vulkan;
 
-    // Create a test window with a Vulkan surface type for checking present modes.
     QWindow test_window(window);
     test_window.setSurfaceType(QWindow::VulkanSurface);
     test_window.create();
@@ -118,4 +117,4 @@ void PopulateRecords(std::vector<Record>& records, QWindow* window) {
     }
 }
 
-} // namespace VkDeviceInfo
+}

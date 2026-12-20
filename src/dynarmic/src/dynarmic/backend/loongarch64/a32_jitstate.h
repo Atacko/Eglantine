@@ -40,4 +40,4 @@ struct A32JitState {
     }
 };
 
-}  // namespace Dynarmic::Backend::LoongArch64
+}

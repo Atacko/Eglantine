@@ -4,7 +4,25 @@ Read and follow the AI policy found in `docs/policies/AI.mdx`, and the coding po
 
 When the user asks, you may create local commits, open pull requests, or file issues on their behalf. Follow the [AI policy](docs/policies/AI.mdx) and use the [default PR template](.github/PULL_REQUEST_TEMPLATE.md) for pull requests. Push commits only when the user explicitly authorizes it.
 
-Keep comments to a reasonable level. Do not overexplain or add/remove comments from unrelated parts of the codebase.
+## Issue ownership
+
+- Before working on a tracked issue, read the description of its GitHub Project for project-specific instructions. Those instructions apply alongside this file.
+- When the user authorizes you to work on a GitHub issue, claim it before editing, creating a branch/worktree, or opening a PR: check assignees, Project Status, claim comments, linked PRs and remote branches matching the issue.
+- Never start work if the issue already has any assignee, an active claim, or an open linked PR. Report the owner instead of duplicating work.
+- To claim an unassigned ready issue: assign the human user as the sole assignee, set Project Status to `In progress`, and post a timestamped comment naming your agent/run, planned branch and scope. Re-read the issue to confirm the claim succeeded; if someone else claimed it, back off.
+- Keep one issue to one branch/PR. Open the PR early and link it from the issue. Only tick acceptance/verification boxes with evidence, and disclose AI use per `docs/policies/AI.mdx`.
+- If blocked or abandoning work, comment with branch/commit status and remaining work, unassign the owner, and set Status to `Blocked`, `Backlog` or `Ready`. Never leave a stale claim.
+- Do not reassign, close, overwrite or comment over another owner's active claim/branch/PR. Do not post duplicate claims, reviews or automated comments.
+- Items in a Project that are drafts, `watchlist` leads or `child_of_bundle` rows are not claimable until promoted to a real `Ready` issue.
+
+## Comments and decision records
+
+- Code comments are banned by `docs/adr/0001-code-comments-are-banned.mdx` and the [coding policy](docs/policies/Coding.mdx#comments). Only SPDX/license headers, formatter/linter directives and attributions of code taken from other projects (`Adapted from <url>`, with that project's SPDX lines in the file header) are allowed.
+- Put important rationale or tradeoffs in `docs/adr/` and add new records to `docs/adr/README.mdx`. Put shortcuts and missing implementations in issues, not comments.
+- Before committing, run `python3 -I tools/comment-lint.py --check`. After deleting comments, run `python3 -I tools/comment-lint.py --update` to tighten `tools/comment-lint-baseline.json`. Never increase a baseline count; new files must contain no comments.
+- Enable the tracked pre-commit hook once per clone: `git config core.hooksPath hooks`. CI also runs the check on every pull request and push via `.github/workflows/comment-lint.yml`.
+- Use `.claude/skills/delete-comment/SKILL.md` when auditing or deleting existing comments.
+- HLE behaviour taken from Switchbrew or libnx is indexed in `docs/developer/switchbrew.mdx`. Look there before searching the web, and add an entry when new code relies on Switchbrew.
 
 ## Documentation
 

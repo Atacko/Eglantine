@@ -55,7 +55,6 @@ static bool LoadDualImmediate(TranslatorVisitor& v, bool P, bool U, bool W, Reg 
                                      : v.ir.Sub(reg_n, v.ir.Imm32(imm));
     const IR::U32 address = P ? offset_address : reg_n;
 
-    // NOTE: If alignment is exactly off by 4, each word is an atomic access.
     const IR::U64 data = v.ir.ReadMemory64(address, IR::AccType::ATOMIC);
 
     if (v.ir.current_location.EFlag()) {
@@ -84,7 +83,6 @@ static bool LoadDualLiteral(TranslatorVisitor& v, bool U, bool W, Reg t, Reg t2,
     const auto address = U ? v.ir.Add(v.ir.Imm32(v.ir.AlignPC(4)), v.ir.Imm32(imm))
                            : v.ir.Sub(v.ir.Imm32(v.ir.AlignPC(4)), v.ir.Imm32(imm));
 
-    // NOTE: If alignment is exactly off by 4, each word is an atomic access.
     const IR::U64 data = v.ir.ReadMemory64(address, IR::AccType::ATOMIC);
 
     if (v.ir.current_location.EFlag()) {
@@ -118,7 +116,6 @@ static bool StoreDual(TranslatorVisitor& v, bool P, bool U, bool W, Reg n, Reg t
     const IR::U64 data = v.ir.current_location.EFlag() ? v.ir.Pack2x32To1x64(reg_t2, reg_t)
                                                        : v.ir.Pack2x32To1x64(reg_t, reg_t2);
 
-    // NOTE: If alignment is exactly off by 4, each word is an atomic access.
     v.ir.WriteMemory64(address, data, IR::AccType::ATOMIC);
 
     if (W) {
@@ -193,7 +190,6 @@ bool TranslatorVisitor::thumb32_LDREXD(Reg n, Reg t, Reg t2) {
     const auto address = ir.GetRegister(n);
     const auto [lo, hi] = ir.ExclusiveReadMemory64(address, IR::AccType::ATOMIC);
 
-    // DO NOT SWAP hi AND lo IN BIG ENDIAN MODE, THIS IS CORRECT BEHAVIOUR
     ir.SetRegister(t, lo);
     ir.SetRegister(t2, hi);
     return true;
@@ -290,4 +286,4 @@ bool TranslatorVisitor::thumb32_TBH(Reg n, Reg m) {
     return TableBranch(*this, n, m, true);
 }
 
-}  // namespace Dynarmic::A32
+}

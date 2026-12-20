@@ -39,7 +39,6 @@ constexpr std::array<Settings::GameListMode, 3> Modes{
     Settings::GameListMode::CarouselView,
 };
 
-/// How many stacked cards each side of the centered one can show.
 constexpr std::array<int, 5> SideCounts{3, 4, 5, 6, 8};
 
 constexpr std::array<HomeBackground::Kind, 3> Kinds{
@@ -116,7 +115,6 @@ QIcon MakeKindIcon(HomeBackground::Kind kind, const QColor& color, qreal dpr) {
 
     switch (kind) {
     case HomeBackground::Kind::Picture: {
-        // A pale photo frame with a sun and a mountain.
         QColor frame = color;
         frame.setAlphaF(color.alphaF() * 0.35);
         p.setBrush(frame);
@@ -131,7 +129,6 @@ QIcon MakeKindIcon(HomeBackground::Kind kind, const QColor& color, qreal dpr) {
         p.drawRoundedRect(QRectF(4, 4, 32, 32), 3, 3);
         break;
     case HomeBackground::Kind::Gradient: {
-        // A diagonal blend from the full color to a faint tint of it.
         QLinearGradient blend(QPointF(4, 4), QPointF(36, 36));
         blend.setColorAt(0.0, color);
         QColor end = color;
@@ -145,7 +142,6 @@ QIcon MakeKindIcon(HomeBackground::Kind kind, const QColor& color, qreal dpr) {
     return QIcon(pixmap);
 }
 
-/// Draws each recent background as a full-cell rounded thumbnail with an even border.
 class RecentThumbDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
@@ -165,7 +161,6 @@ public:
         const QPalette& pal = option.palette;
         const bool selected = option.state & QStyle::State_Selected;
         const bool hovered = option.state & QStyle::State_MouseOver;
-        // Mid is black on some dark palettes, so derive the idle border from the text colour.
         QColor color = pal.color(QPalette::Text);
         color.setAlpha(70);
         qreal width = 1.0;
@@ -188,7 +183,7 @@ public:
     }
 };
 
-} // namespace
+}
 
 BackgroundDropZone::BackgroundDropZone(HomeBackground* background_, QWidget* parent)
     : QFrame{parent}, background{background_} {
@@ -258,7 +253,6 @@ void BackgroundDropZone::paintEvent(QPaintEvent*) {
     if (drag_active || (hovered && has_image)) {
         border_color = pal.color(QPalette::Highlight);
     } else if (!has_image) {
-        // Keep the empty drop zone visible; hover only strengthens the gray.
         border_color = pal.color(QPalette::Text);
         border_color.setAlpha(hovered ? 150 : 90);
     }
@@ -331,7 +325,6 @@ void ColorSwatchButton::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
 
-    // The body shows the background color itself; only the border is palette-derived.
     const QPalette& pal = palette();
     QColor border = pal.color(QPalette::Text);
     border.setAlpha(70);
@@ -365,7 +358,6 @@ HomeCustomizePanel::HomeCustomizePanel(HomeBackground* background_, QWidget* par
     layout->setContentsMargins(16, 12, 16, 16);
     layout->setSpacing(8);
 
-    // Header
     auto* header = new QHBoxLayout;
     header->setSpacing(8);
     title_icon = new QLabel(scroll_content);
@@ -380,11 +372,9 @@ HomeCustomizePanel::HomeCustomizePanel(HomeBackground* background_, QWidget* par
     header->addWidget(close_button);
     layout->addLayout(header);
 
-    // Background
     background_label = MakeHeading(scroll_content, 1.15);
     layout->addWidget(background_label);
 
-    // The background kind: a picture, a solid color or a two-color gradient.
     kind_group = new QButtonGroup(this);
     kind_group->setExclusive(true);
     auto* kind_row = new QHBoxLayout;
@@ -496,7 +486,6 @@ HomeCustomizePanel::HomeCustomizePanel(HomeBackground* background_, QWidget* par
 
     layout->addSpacing(12);
 
-    // Display mode
     mode_label = MakeHeading(scroll_content, 1.15);
     layout->addWidget(mode_label);
 
@@ -520,7 +509,6 @@ HomeCustomizePanel::HomeCustomizePanel(HomeBackground* background_, QWidget* par
     });
     layout->addLayout(mode_row);
 
-    // The platform frame drawn over game icons; only the icon modes can show it.
     border_check = new QCheckBox(scroll_content);
     border_check->setCursor(Qt::PointingHandCursor);
     connect(border_check, &QCheckBox::toggled, this, [this](bool show) {
@@ -530,7 +518,6 @@ HomeCustomizePanel::HomeCustomizePanel(HomeBackground* background_, QWidget* par
     });
     layout->addWidget(border_check);
 
-    // The frame the cards wear when icon borders are on.
     cartridge_row = new QWidget(scroll_content);
     auto* cartridge_layout = new QVBoxLayout(cartridge_row);
     cartridge_layout->setContentsMargins(0, 0, 0, 0);
@@ -556,7 +543,6 @@ HomeCustomizePanel::HomeCustomizePanel(HomeBackground* background_, QWidget* par
     cartridge_layout->addLayout(cartridge_buttons_row);
     layout->addWidget(cartridge_row);
 
-    // How many cards the carousel stacks up on each side of the centered one.
     side_count_row = new QWidget(scroll_content);
     auto* side_count_layout = new QVBoxLayout(side_count_row);
     side_count_layout->setContentsMargins(0, 0, 0, 0);
@@ -572,7 +558,6 @@ HomeCustomizePanel::HomeCustomizePanel(HomeBackground* background_, QWidget* par
         button->setCheckable(true);
         button->setFixedHeight(28);
         button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        // The button ids are the counts themselves, so the signal can carry one straight out.
         side_count_group->addButton(button, SideCounts[i]);
         side_count_buttons_row->addWidget(button);
         side_count_buttons[i] = button;
@@ -583,7 +568,6 @@ HomeCustomizePanel::HomeCustomizePanel(HomeBackground* background_, QWidget* par
     side_count_layout->addLayout(side_count_buttons_row);
     layout->addWidget(side_count_row);
 
-    // The centered game's banner can stand in for the background.
     banner_check = new QCheckBox(scroll_content);
     banner_check->setCursor(Qt::PointingHandCursor);
     connect(banner_check, &QCheckBox::toggled, this, [this](bool show) {
@@ -593,7 +577,6 @@ HomeCustomizePanel::HomeCustomizePanel(HomeBackground* background_, QWidget* par
     });
     layout->addWidget(banner_check);
 
-    // Icon size
     auto* size_row = new QHBoxLayout;
     icon_size_title = new QLabel(scroll_content);
     icon_size_value = new QLabel(scroll_content);
@@ -639,8 +622,6 @@ void HomeCustomizePanel::SyncFromSettings() {
         mode_buttons[i]->setChecked(Modes[i] == mode);
     }
 
-    // The stack depth choice only exists in the carousel; a hand-edited config value checks
-    // the nearest offered count.
     side_count_row->setVisible(mode == Settings::GameListMode::CarouselView);
     const int side_count = UISettings::values.carousel_side_count.GetValue();
     size_t nearest = 0;
@@ -657,7 +638,6 @@ void HomeCustomizePanel::SyncFromSettings() {
         const QSignalBlocker blocker(banner_check);
         banner_check->setChecked(UISettings::values.carousel_banner_background.GetValue());
     }
-    // The frame choice only matters while icon borders are drawn.
     const u8 cartridge_kind = std::min<u8>(1, UISettings::values.game_cartridge_kind.GetValue());
     for (size_t i = 0; i < cartridge_buttons.size(); ++i) {
         cartridge_buttons[i]->setChecked(i == cartridge_kind);
@@ -675,12 +655,11 @@ void HomeCustomizePanel::SyncFromSettings() {
     solid_swatch->SetColor(color);
     gradient_swatch_start->SetColor(color);
     gradient_swatch_end->SetColor(color2);
-    // Only the picture kind uses the drop zone; each fill kind shows its own color row.
     drop_zone->setVisible(kind == HomeBackground::Kind::Picture);
     solid_row->setVisible(kind == HomeBackground::Kind::Solid);
     gradient_row->setVisible(kind == HomeBackground::Kind::Gradient);
 
-    // The size of the current mode: each mode keeps its own.
+    icon_size_slider->setMaximum(IconSizeToStep(UISettings::MaxGameIconSizeForMode(mode)));
     if (!icon_size_slider->isSliderDown()) {
         icon_size_slider->setValue(IconSizeToStep(UISettings::GameIconSize(mode)));
     }
@@ -734,7 +713,6 @@ QPixmap HomeCustomizePanel::Thumbnail(const QString& path) {
                !still.isNull()) {
         HomeBackground::PaintCover(p, rect, still);
     } else {
-        // Videos have no cheap still: show a play glyph and the file name.
         p.setPen(Qt::NoPen);
         p.setBrush(pal.color(QPalette::Text));
         const QPointF c(rect.center().x() + 1, rect.center().y() - 6);
@@ -764,7 +742,6 @@ void HomeCustomizePanel::RefreshRecents() {
         }
     }
 
-    // Only offer recents once a background has been used, and only while a picture can use them.
     const bool show_recents = paths.size() > 1 || !current.isEmpty();
     const bool picture =
         HomeBackground::KindFromInt(UISettings::values.home_background_kind.GetValue()) ==
@@ -822,7 +799,9 @@ void HomeCustomizePanel::UpdateIconSizeLabel() {
     const u32 size = IconSizeAt(icon_size_slider->value());
     const char* name = size == 64    ? QT_TR_NOOP("Standard")
                        : size == 128 ? QT_TR_NOOP("Large")
-                       : size == 256 ? QT_TR_NOOP("Full Size")
+                       : size == 256 && UISettings::values.game_list_mode.GetValue() !=
+                                            Settings::GameListMode::CarouselView
+                           ? QT_TR_NOOP("Full Size")
                                      : nullptr;
     icon_size_value->setText(name ? QStringLiteral("%1 (%2px)").arg(tr(name)).arg(size)
                                   : QStringLiteral("%1px").arg(size));

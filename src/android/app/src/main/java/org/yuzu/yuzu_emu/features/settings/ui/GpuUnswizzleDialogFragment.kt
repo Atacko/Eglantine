@@ -31,7 +31,6 @@ class GpuUnswizzleDialogFragment : DialogFragment() {
         binding = DialogGpuUnswizzleBinding.inflate(LayoutInflater.from(requireContext()))
         val item = settingsViewModel.clickedItem as GpuUnswizzleSetting
 
-        // Setup texture size dropdown
         val textureSizeEntries = resources.getStringArray(item.textureSizeChoicesId)
         val textureSizeValues = resources.getIntArray(item.textureSizeValuesId)
         val textureSizeAdapter = ArrayAdapter(
@@ -41,7 +40,6 @@ class GpuUnswizzleDialogFragment : DialogFragment() {
         )
         binding.dropdownTextureSize.setAdapter(textureSizeAdapter)
 
-        // Setup stream size dropdown
         val streamSizeEntries = resources.getStringArray(item.streamSizeChoicesId)
         val streamSizeValues = resources.getIntArray(item.streamSizeValuesId)
         val streamSizeAdapter = ArrayAdapter(
@@ -51,7 +49,6 @@ class GpuUnswizzleDialogFragment : DialogFragment() {
         )
         binding.dropdownStreamSize.setAdapter(streamSizeAdapter)
 
-        // Setup chunk size dropdown
         val chunkSizeEntries = resources.getStringArray(item.chunkSizeChoicesId)
         val chunkSizeValues = resources.getIntArray(item.chunkSizeValuesId)
         val chunkSizeAdapter = ArrayAdapter(
@@ -61,7 +58,6 @@ class GpuUnswizzleDialogFragment : DialogFragment() {
         )
         binding.dropdownChunkSize.setAdapter(chunkSizeAdapter)
 
-        // Load current values
         val isEnabled = item.isEnabled()
         binding.switchEnable.isChecked = isEnabled
 
@@ -81,18 +77,15 @@ class GpuUnswizzleDialogFragment : DialogFragment() {
                 binding.dropdownChunkSize.setText(chunkSizeEntries[chunkSizeIndex], false)
             }
         } else {
-            // Set default/recommended values when disabling
             binding.dropdownTextureSize.setText(textureSizeEntries[3], false)
             binding.dropdownStreamSize.setText(streamSizeEntries[3], false)
             binding.dropdownChunkSize.setText(chunkSizeEntries[3], false)
         }
 
-        // Clear adapter filters after setText to fix rotation bug
         textureSizeAdapter.filter.filter(null)
         streamSizeAdapter.filter.filter(null)
         chunkSizeAdapter.filter.filter(null)
 
-        // Enable/disable dropdowns based on switch state
         updateDropdownsState(isEnabled)
         binding.switchEnable.setOnCheckedChangeListener { _, checked ->
             updateDropdownsState(checked)
@@ -103,11 +96,8 @@ class GpuUnswizzleDialogFragment : DialogFragment() {
             .setView(binding.root)
             .create()
 
-        // Setup button listeners
         binding.btnDefault.setOnClickListener {
-            // Reset to defaults
             item.reset()
-            // Refresh values with adapters reset
             val textureSizeIndex = textureSizeValues.indexOf(item.getTextureSize())
             if (textureSizeIndex >= 0) {
                 binding.dropdownTextureSize.setText(textureSizeEntries[textureSizeIndex], false)
@@ -120,7 +110,6 @@ class GpuUnswizzleDialogFragment : DialogFragment() {
             if (chunkSizeIndex >= 0) {
                 binding.dropdownChunkSize.setText(chunkSizeEntries[chunkSizeIndex], false)
             }
-            // Clear filters
             textureSizeAdapter.filter.filter(null)
             streamSizeAdapter.filter.filter(null)
             chunkSizeAdapter.filter.filter(null)
@@ -136,7 +125,6 @@ class GpuUnswizzleDialogFragment : DialogFragment() {
         binding.btnOk.setOnClickListener {
             if (binding.switchEnable.isChecked) {
                 item.enable()
-                // Save the selected values
                 val selectedTextureIndex = textureSizeEntries.indexOf(
                     binding.dropdownTextureSize.text.toString()
                 )
@@ -158,7 +146,6 @@ class GpuUnswizzleDialogFragment : DialogFragment() {
                     item.setChunkSize(chunkSizeValues[selectedChunkIndex])
                 }
             } else {
-                // Disable GPU unswizzle
                 item.disable()
             }
 
@@ -167,7 +154,6 @@ class GpuUnswizzleDialogFragment : DialogFragment() {
             dialog.dismiss()
         }
 
-        // Ensure filters are cleared after dialog is shown
         binding.root.post {
             textureSizeAdapter.filter.filter(null)
             streamSizeAdapter.filter.filter(null)

@@ -4,13 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Whether the shader precache builds the SPIR-V the game's dispatches build. Hidden:
-//   EGLANTINE_WARM_IDENTITY=<shader dir>/<title id> ./tests "[.warm_identity]"
-// Pairs the compute entries of warm-compute.bin with those of vulkan.bin (what the game ran) by
-// pipeline key, translates both with one profile, the precache entry with the guesses the
-// precache uses, and compares the SPIR-V. A pair that differs gave the driver a program the
-// dispatch won't ask for, so the dispatch still compiles. EGLANTINE_WARM_IDENTITY_OUT=<file>
-// writes one line per pair.
 
 #include <cstdio>
 #include <cstdlib>
@@ -87,9 +80,6 @@ std::string Translate(Shader::Environment& env) try {
     return fmt::format("error {}", std::string{exception.what()}.substr(0, 100));
 }
 
-/// The reads a game translation made that the precache answers differently, by kind (the
-/// stage cache's read kinds). Only the first differing read counts: later ones may sit on a path
-/// the precache never takes.
 std::string FirstGuessDifference(std::span<const VideoCommon::StageCache::Translation::Read> reads,
                                  Shader::Environment& warm, std::string& detail) {
     for (const auto& read : reads) {
@@ -133,8 +123,6 @@ std::string FirstGuessDifference(std::span<const VideoCommon::StageCache::Transl
     return {};
 }
 
-/// Reads the compute entries of a pipeline cache file (vulkan.bin or warm-compute.bin) without
-/// the loader, which deletes a file it rejects.
 ComputeEntries ReadCompute(const std::filesystem::path& path) {
     ComputeEntries out;
     std::ifstream file(path, std::ios::binary | std::ios::ate);
@@ -155,7 +143,6 @@ ComputeEntries ReadCompute(const std::filesystem::path& path) {
             if (envs.size() == 1 && envs.front().ShaderStage() == Shader::Stage::Compute) {
                 Key key;
                 file.read(reinterpret_cast<char*>(&key), sizeof(key));
-                // A program rebuilt for a filled pointer slot has a later record: keep the last.
                 out.insert_or_assign(key, std::move(envs.front()));
             } else {
                 Vulkan::GraphicsPipelineCacheKey key;
@@ -168,7 +155,7 @@ ComputeEntries ReadCompute(const std::filesystem::path& path) {
     return out;
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("Shader precache builds the game's SPIR-V", "[.warm_identity]") {
     const char* const directory = std::getenv("EGLANTINE_WARM_IDENTITY");

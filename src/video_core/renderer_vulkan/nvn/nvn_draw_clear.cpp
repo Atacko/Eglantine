@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Clears the attachment clear cannot express: color clears with a channel write mask and
-// depth/stencil clears with a partial stencil mask. They run as a full-screen triangle with the
-// legacy path's host clear shaders in a render pass of their own.
 
 #include <cstring>
 
@@ -194,7 +191,6 @@ VkPipeline ClearPipelines::Get(const Device& device, const ClearPipelineKey& key
 
 namespace {
 
-/// Records one full-screen triangle with `pipeline` into a render pass over `view` only.
 bool DrawClearTriangle(DrawHost& host, Context::Impl& impl, VkRenderPass render_pass, VkImageView view,
                        VkExtent2D target_extent, VkRect2D rect, VkPipeline pipeline,
                        VkPipelineLayout layout, const std::array<f32, 4>& push, bool gated) {
@@ -218,11 +214,7 @@ bool DrawClearTriangle(DrawHost& host, Context::Impl& impl, VkRenderPass render_
                                 .width = rect.extent.width,
                                 .height = rect.extent.height}
                  : GpuProf::Tag{}};
-        // A render pass has no external dependency with the sync diet: order it after the pass that
-        // just ended (the target was written there).
         host.HostBarrierBeforePass();
-        // A barrier request may wait for the next command (EDEN_NX2_TRY_BARRIER_MERGE): asking
-        // for the command buffer again records it before the pass begins.
         cmd = host.HostCmd();
         const VkRenderPassBeginInfo begin{
             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
@@ -263,7 +255,7 @@ bool DrawClearTriangle(DrawHost& host, Context::Impl& impl, VkRenderPass render_
     }
 }
 
-} // namespace
+}
 
 bool DrawContext::MaskedColorClear(const VC::ClearColorPayload& p, VkRect2D rect, bool gated) {
     const TargetBinding& target = color_targets[p.index];
@@ -308,7 +300,6 @@ bool DrawContext::MaskedColorClear(const VC::ClearColorPayload& p, VkRect2D rect
             return false;
         }
     }
-    // One render pass per layer of the attachment (a slice of a 3D texture is a layer).
     for (u32 i = 0; i < shape.layer_count; ++i) {
         ViewKey view_key = shape.key;
         view_key.type = VK_IMAGE_VIEW_TYPE_2D;
@@ -318,8 +309,6 @@ bool DrawContext::MaskedColorClear(const VC::ClearColorPayload& p, VkRect2D rect
         if (!view) {
             return false;
         }
-        // The condition region (if any) is closed around every pass, so it is re-opened per layer
-        // by DrawClearTriangle only when `gated`.
         if (!DrawClearTriangle(*host, impl, render_pass, view, shape.extent, rect, clear_pipeline,
                                *resources.clears.layout, color, gated)) {
             return false;
@@ -372,4 +361,4 @@ bool DrawContext::MaskedStencilClear(const VC::ClearDepthStencilPayload& p, VkRe
     return true;
 }
 
-} // namespace Vulkan::Nvn
+}

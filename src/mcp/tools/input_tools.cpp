@@ -4,8 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Controller input through the virtual gamepad engine, which every emulated controller always
-// listens to on its own port (no remapping needed), plus readback of what HID actually sees.
 
 #include <algorithm>
 #include <array>
@@ -33,7 +31,6 @@ namespace {
 using VirtualButton = InputCommon::VirtualGamepad::VirtualButton;
 using VirtualStick = InputCommon::VirtualGamepad::VirtualStick;
 
-/// Button names accepted by the tools, mapped to virtual gamepad buttons.
 constexpr std::array<std::pair<std::string_view, VirtualButton>, 20> kButtons{{
     {"A", VirtualButton::ButtonA},
     {"B", VirtualButton::ButtonB},
@@ -57,7 +54,6 @@ constexpr std::array<std::pair<std::string_view, VirtualButton>, 20> kButtons{{
     {"CAPTURE", VirtualButton::ButtonCapture},
 }};
 
-/// JSON array of every button name in kButtons, for schema enums.
 json ButtonEnum() {
     json names = json::array();
     for (const auto& [name, button] : kButtons) {
@@ -66,8 +62,6 @@ json ButtonEnum() {
     return names;
 }
 
-/// Looks up a button by its exact (upper case) name. Callers dereference the result directly,
-/// relying on the schema enum to have rejected unknown names.
 std::optional<VirtualButton> ParseButton(std::string_view name) {
     for (const auto& [n, button] : kButtons) {
         if (n == name) {
@@ -77,8 +71,6 @@ std::optional<VirtualButton> ParseButton(std::string_view name) {
     return std::nullopt;
 }
 
-/// Returns the frontend's virtual gamepad, or nullptr with error set if there is no host or
-/// input subsystem.
 InputCommon::VirtualGamepad* Gamepad(ToolContext& ctx, std::string& error) {
     if (!ctx.host) {
         error = "no frontend host";
@@ -92,12 +84,10 @@ InputCommon::VirtualGamepad* Gamepad(ToolContext& ctx, std::string& error) {
     return input->GetVirtualGamepad();
 }
 
-/// Sleeps for ms clamped to 0..60000, returning early if the server is stopping.
 void SleepMs(int ms) {
     SleepUnlessStopping(std::chrono::milliseconds{std::clamp(ms, 0, 60000)});
 }
 
-/// Records an Input event on the timeline, if one is attached.
 void LogInput(ToolContext& ctx, const std::string& what) {
     if (ctx.timeline) {
         ctx.timeline->Push(EventKind::Input, 0, "mcp", what);
@@ -112,7 +102,6 @@ json StickArray() {
                 {"description", "[x, y], each in -1..1 (up is +y)."}};
 }
 
-/// Joins a JSON array of button names with "+" (e.g. "ZL+ZR") for log and reply text.
 std::string JoinButtons(const json& buttons) {
     std::string out;
     for (const auto& b : buttons) {
@@ -121,8 +110,6 @@ std::string JoinButtons(const json& buttons) {
     return out;
 }
 
-/// press_buttons: holds all buttons together for hold_ms, releases them, and repeats with gap_ms
-/// between presses. Blocks the calling worker thread for the whole duration.
 ToolResult PressButtons(ToolContext& ctx, const json& args) {
     std::string error;
     auto* pad = Gamepad(ctx, error);
@@ -154,8 +141,6 @@ ToolResult PressButtons(ToolContext& ctx, const json& args) {
     return ToolResult::Text(fmt::format("pressed {} x{}", JoinButtons(args.at("buttons")), repeat));
 }
 
-/// set_stick: moves a stick and either recenters it after hold_ms or, with hold_ms 0, leaves it
-/// latched until the next call.
 ToolResult SetStick(ToolContext& ctx, const json& args) {
     std::string error;
     auto* pad = Gamepad(ctx, error);
@@ -179,7 +164,6 @@ ToolResult SetStick(ToolContext& ctx, const json& args) {
                                         : "stick latched (call again with 0,0 to center)");
 }
 
-/// Total wall-clock length of a step list in ms, using the same defaults as RunInputSteps.
 long long StepsDurationMs(const json& steps) {
     long long total_ms = 0;
     for (const auto& step : steps) {
@@ -188,7 +172,6 @@ long long StepsDurationMs(const json& steps) {
     return total_ms;
 }
 
-/// input_sequence: runs the steps on one player and reports their total duration.
 ToolResult InputSequence(ToolContext& ctx, const json& args) {
     const auto& steps = args.at("steps");
     if (std::string error = RunInputSteps(ctx, NpadIndex(args), steps); !error.empty()) {
@@ -198,7 +181,6 @@ ToolResult InputSequence(ToolContext& ctx, const json& args) {
         fmt::format("ran {} steps in ~{} ms", steps.size(), StepsDurationMs(steps)));
 }
 
-/// release_all: releases every virtual button and centers all sticks on every player.
 ToolResult ReleaseAll(ToolContext& ctx, const json&) {
     std::string error;
     auto* pad = Gamepad(ctx, error);
@@ -210,7 +192,6 @@ ToolResult ReleaseAll(ToolContext& ctx, const json&) {
     return ToolResult::Text("all virtual buttons released and sticks centered");
 }
 
-/// Returns the frontend's touch screen driver, or nullptr with error set if there is none.
 InputCommon::TouchScreen* Touch(ToolContext& ctx, std::string& error) {
     auto* input = ctx.host ? ctx.host->GetInputSubsystem() : nullptr;
     if (!input) {
@@ -220,7 +201,6 @@ InputCommon::TouchScreen* Touch(ToolContext& ctx, std::string& error) {
     return input->GetTouchScreen();
 }
 
-/// tap: presses finger 0 at (x, y) for hold_ms, `repeat` times with gap_ms between taps.
 ToolResult Tap(ToolContext& ctx, const json& args) {
     std::string error;
     auto* touch = Touch(ctx, error);
@@ -242,8 +222,6 @@ ToolResult Tap(ToolContext& ctx, const json& args) {
     return ToolResult::Text(fmt::format("tapped ({:.3f}, {:.3f})", x, y));
 }
 
-/// swipe: drags finger 0 in a straight line, moving it about every 16 ms over duration_ms, then
-/// holds at the end for hold_end_ms before lifting.
 ToolResult Swipe(ToolContext& ctx, const json& args) {
     std::string error;
     auto* touch = Touch(ctx, error);
@@ -269,8 +247,6 @@ ToolResult Swipe(ToolContext& ctx, const json& args) {
     return ToolResult::Text("swiped");
 }
 
-/// get_controller_state: ControllerStateJson for the requested player, or an error if the npad
-/// index has no emulated controller.
 ToolResult ControllerState(ToolContext& ctx, const json& args) {
     json state = ControllerStateJson(ctx, NpadIndex(args));
     if (state.is_null()) {
@@ -280,9 +256,8 @@ ToolResult ControllerState(ToolContext& ctx, const json& args) {
     return ToolResult::Structured(std::move(state));
 }
 
-} // namespace
+}
 
-/// Schema of the shared `player` argument: 1-8, or 9 for handheld.
 json PlayerSchema() {
     return json{{"description", "1-8 for players 1-8 (default 1), or 9 for handheld mode."},
                 {"type", "integer"},
@@ -292,7 +267,7 @@ json PlayerSchema() {
 
 size_t NpadIndex(const json& args) {
     const int player = args.value("player", 1);
-    return static_cast<size_t>(player - 1); // 9 -> 8 = handheld
+    return static_cast<size_t>(player - 1);
 }
 
 json InputStepsSchema() {
@@ -311,8 +286,6 @@ json InputStepsSchema() {
                   {"additionalProperties", false}}}};
 }
 
-/// Presses, holds and releases each step's buttons and sticks in turn (at most 60 s in total).
-/// Returns an error message, or empty on success.
 std::string RunInputSteps(ToolContext& ctx, size_t npad, const json& steps) {
     std::string error;
     auto* pad = Gamepad(ctx, error);
@@ -323,7 +296,6 @@ std::string RunInputSteps(ToolContext& ctx, size_t npad, const json& steps) {
     if (total_ms > 60000) {
         return "sequence longer than 60 s; split it into several calls";
     }
-    // Background work passes a stop token: a stopped route lets go of the pad within ~50 ms.
     const auto wait = [&](int ms) {
         const auto until = std::chrono::steady_clock::now() +
                            std::chrono::milliseconds{std::clamp(ms, 0, 60000)};
@@ -369,7 +341,6 @@ std::string RunInputSteps(ToolContext& ctx, size_t npad, const json& steps) {
     return {};
 }
 
-/// Connection, style, pressed buttons and stick positions of one controller, or null.
 json ControllerStateJson(ToolContext& ctx, size_t npad) {
     if (!ctx.system) {
         return nullptr;
@@ -401,7 +372,6 @@ json ControllerStateJson(ToolContext& ctx, size_t npad) {
     };
 }
 
-/// Registers the button, stick, touch, input sequence and controller state tools.
 void RegisterInputTools(ToolRegistry& registry) {
     const json button_list = {{"type", "array"},
                               {"items", {{"type", "string"}, {"enum", ButtonEnum()}}},
@@ -532,4 +502,4 @@ void RegisterInputTools(ToolRegistry& registry) {
     });
 }
 
-} // namespace Mcp
+}

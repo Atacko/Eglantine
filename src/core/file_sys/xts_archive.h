@@ -67,4 +67,4 @@ private:
 
     Core::Crypto::KeyManager& keys;
 };
-} // namespace FileSys
+}

@@ -59,4 +59,4 @@ AppletDataBroker::AppletDataBroker(Core::System& system_)
 
 AppletDataBroker::~AppletDataBroker() = default;
 
-} // namespace Service::AM
+}

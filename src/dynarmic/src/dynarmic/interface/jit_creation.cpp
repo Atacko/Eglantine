@@ -21,7 +21,7 @@ bool TryCreate(const Config& config, std::optional<Jit>& output, std::string_vie
     }
 }
 
-} // namespace
+}
 
 bool TryCreateJit(const A32::UserConfig& config, std::optional<A32::Jit>& output) {
     return TryCreate(config, output, "A32");
@@ -31,4 +31,4 @@ bool TryCreateJit(const A64::UserConfig& config, std::optional<A64::Jit>& output
     return TryCreate(config, output, "A64");
 }
 
-} // namespace Dynarmic
+}

@@ -32,13 +32,12 @@ class KClientSession;
 class KernelCore;
 class KPort;
 class SessionRequestHandler;
-} // namespace Kernel
+}
 
 namespace Service::SM {
 
 class Controller;
 
-/// Interface to "sm:" service
 class SM final : public ServiceFramework<SM> {
 public:
     explicit SM(ServiceManager& service_manager_, Core::System& system_);
@@ -70,6 +69,8 @@ public:
                            u32 max_sessions, SessionRequestHandlerFactory handler_factory);
     Result UnregisterService(const std::string& name);
     Result GetServicePort(Kernel::KClientPort** out_client_port, const std::string& name);
+    [[nodiscard]] std::optional<std::string> FindServiceName(
+        const Kernel::KClientPort* port) const;
 
     template <std::derived_from<SessionRequestHandler> T>
     std::shared_ptr<T> GetService(const std::string& name, bool block = false) const {
@@ -94,7 +95,6 @@ public:
 
     void InvokeControlRequest(HLERequestContext& context);
 
-    /// Names of the registered services (for debugging tools), unsorted.
     std::vector<std::string> GetRegisteredServiceNames() const {
         std::scoped_lock l{lock};
         std::vector<std::string> names;
@@ -113,17 +113,14 @@ private:
     std::shared_ptr<SM> sm_interface;
     std::unique_ptr<Controller> controller_interface;
 
-    /// Map of registered services, retrieved using GetServicePort.
     mutable std::mutex lock;
     ::Common::unordered_map<std::string, SessionRequestHandlerFactory> registered_services;
     ::Common::unordered_map<std::string, Kernel::KClientPort*> service_ports;
 
-    /// Kernel context
     Kernel::KernelCore& kernel;
     Kernel::KEvent* deferral_event{};
 };
 
-/// Runs SM services.
 void LoopProcess(Core::System& system);
 
-} // namespace Service::SM
+}

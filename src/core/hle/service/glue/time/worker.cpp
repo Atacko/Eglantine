@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/scope_exit.h"
+#include "core/det_mode.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/hle/service/glue/time/file_timestamp_worker.h"
@@ -33,6 +34,11 @@ TimeWorker::TimeWorker(Core::System& system, StandardSteadyClockResource& steady
         "Time::SteadyClockEvent",
         [this](s64 time,
                std::chrono::nanoseconds ns_late) -> std::optional<std::chrono::nanoseconds> {
+            if (Core::Det::WallSeconds(m_system)) {
+                m_steady_clock_resource.UpdateTime();
+                m_time_m->SetStandardSteadyClockBaseTime(m_steady_clock_resource.GetTime());
+                return std::nullopt;
+            }
             m_timer_steady_clock->Signal(m_system.Kernel());
             return std::nullopt;
         });
@@ -145,23 +151,21 @@ void TimeWorker::ThreadFunc(std::stop_token stop_token) {
         s32 index{};
 
         if (m_pm_state_change_handler.m_priority != 0) {
-            // TODO: gIPmModuleService::GetEvent() 1
             index = WaitAny(m_system.Kernel(),
-                            &m_event->GetReadableEvent(), // 0
-                            &m_alarm_worker.GetEvent()    // 1
+                            &m_event->GetReadableEvent(),
+                            &m_alarm_worker.GetEvent()
             );
         } else {
-            // TODO: gIPmModuleService::GetEvent() 1
             index = WaitAny(m_system.Kernel(),
-                            &m_event->GetReadableEvent(),                       // 0
-                            &m_alarm_worker.GetEvent(),                         // 1
-                            &m_alarm_worker.GetTimerEvent().GetReadableEvent(), // 2
-                            m_local_clock_event,                                // 3
-                            m_network_clock_event,                              // 4
-                            m_ephemeral_clock_event,                            // 5
-                            &m_timer_steady_clock->GetReadableEvent(),          // 6
-                            &m_timer_file_system->GetReadableEvent(),           // 7
-                            m_standard_user_auto_correct_clock_event            // 8
+                            &m_event->GetReadableEvent(),
+                            &m_alarm_worker.GetEvent(),
+                            &m_alarm_worker.GetTimerEvent().GetReadableEvent(),
+                            m_local_clock_event,
+                            m_network_clock_event,
+                            m_ephemeral_clock_event,
+                            &m_timer_steady_clock->GetReadableEvent(),
+                            &m_timer_file_system->GetReadableEvent(),
+                            m_standard_user_auto_correct_clock_event
             );
         }
 
@@ -207,10 +211,6 @@ void TimeWorker::ThreadFunc(std::stop_token stop_token) {
 
             [[maybe_unused]] auto offset_before{
                 m_ig_report_network_clock_context_set ? m_report_network_clock_context.offset : 0};
-            // TODO system report "standard_netclock_operation"
-            //              "clock_time" = time
-            //              "context_offset_before" = offset_before
-            //              "context_offset_after"  = context.offset
             m_report_network_clock_context = context;
             if (!m_ig_report_network_clock_context_set) {
                 m_ig_report_network_clock_context_set = true;
@@ -238,10 +238,6 @@ void TimeWorker::ThreadFunc(std::stop_token stop_token) {
             [[maybe_unused]] auto offset_before{m_ig_report_ephemeral_clock_context_set
                                                     ? m_report_ephemeral_clock_context.offset
                                                     : 0};
-            // TODO system report "ephemeral_netclock_operation"
-            //              "clock_time" = time
-            //              "context_offset_before" = offset_before
-            //              "context_offset_after"  = context.offset
             m_report_ephemeral_clock_context = context;
             if (!m_ig_report_ephemeral_clock_context_set) {
                 m_ig_report_ephemeral_clock_context_set = true;
@@ -284,4 +280,4 @@ void TimeWorker::ThreadFunc(std::stop_token stop_token) {
     }
 }
 
-} // namespace Service::Glue::Time
+}

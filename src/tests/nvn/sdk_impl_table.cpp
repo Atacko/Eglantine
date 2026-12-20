@@ -12,21 +12,16 @@
 
 #include "core/hle/nvn/sdk_impl_table.h"
 
-// The SDK's GetProcAddress implementation table (FindSdkImplTables / SdkImplOffset) and the
-// texture handle rule read from its nvnDeviceGetTextureHandle. The images are synthetic: the
-// instruction words are the ones the games' SDKs compile these functions to (checked with a
-// disassembler on Ocarina of Time's and Donkey Kong Bananza 1.0.0 / 3.2.0's images, which are not
-// part of the repository).
 
 using namespace Core::NvnHle;
 
 namespace {
 
 constexpr u32 Ret = 0xD65F03C0;
-constexpr u32 LdrX0 = 0xF9400000;      // ldr x0, [x0]
-constexpr u32 StrX1 = 0xF9000001;      // str x1, [x0]
-constexpr u32 LdrW0Flags = 0xB9402000; // ldr w0, [x0, #0x20]
-constexpr u32 StrW1Flags = 0xB9002001; // str w1, [x0, #0x20]
+constexpr u32 LdrX0 = 0xF9400000;
+constexpr u32 StrX1 = 0xF9000001;
+constexpr u32 LdrW0Flags = 0xB9402000;
+constexpr u32 StrW1Flags = 0xB9002001;
 constexpr u32 SxtwX8W1 = 0x93407C28;
 constexpr u32 SxtwX9W2 = 0x93407C49;
 constexpr u32 CmpW1Zero = 0x7100003F;
@@ -69,7 +64,6 @@ struct Image {
     }
 };
 
-/// An SDK whose texture handle function is `texture_handle`.
 Image MakeImage(std::initializer_list<u32> texture_handle) {
     Image image;
     REQUIRE(std::ranges::is_sorted(image.names));
@@ -89,17 +83,25 @@ Image MakeImage(std::initializer_list<u32> texture_handle) {
     return image;
 }
 
-/// Ocarina of Time's SDK (sdk+0x651c60): texture id 0 gives the null handle.
+TEST_CASE("NVN SDK buffer pool getter must read a free pointer field", "[nvn][sdk_pool]") {
+    Image image;
+    CHECK(SdkBufferPoolOffset(image.bytes, image.Function({0xf9400800, Ret})) == 0x10);
+    CHECK(SdkBufferPoolOffset(image.bytes, image.Function({0xf9401400, Ret})) == 0x28);
+    CHECK(SdkBufferPoolOffset(image.bytes, image.Function({0xf9400400, Ret})) == 0);
+    CHECK(SdkBufferPoolOffset(image.bytes, image.Function({0xf9400c00, Ret})) == 0);
+    CHECK(SdkBufferPoolOffset(image.bytes, image.Function({0xf9400800, 0})) == 0);
+    CHECK(SdkBufferPoolOffset(image.bytes, IMAGE_SIZE - 4) == 0);
+}
+
 Image NullForZeroSdk() {
     return MakeImage({SxtwX8W1, SxtwX9W2, CmpW1Zero, OrrX8X8X9Lsl20, CselX0XzrX8Eq, Ret});
 }
 
-/// Donkey Kong Bananza 3.2.0's SDK (sdk+0x5d52c0): no texture id test.
 Image PlainSdk() {
     return MakeImage({SxtwX8W1, SxtwX9W2, OrrX0X8X9Lsl20, Ret});
 }
 
-} // namespace
+}
 
 TEST_CASE("nvn sdk implementation table: found by its DLSS accessors, entries by name",
           "[nvn][sdkimpl]") {
@@ -113,7 +115,6 @@ TEST_CASE("nvn sdk implementation table: found by its DLSS accessors, entries by
     CHECK(!SdkImplOffset(image.bytes, image.names, tables, "nvnQueueSubmitCommands"));
     CHECK(!SdkImplOffset(image.bytes, image.names, {}, "nvnDeviceGetTextureHandle"));
 
-    // Unsorted names are not the SDK's binary-searched table; a missing accessor is no table.
     std::vector<std::string> unsorted = image.names;
     std::swap(unsorted[0], unsorted[1]);
     CHECK(FindSdkImplTables(image.bytes, unsorted).empty());
@@ -148,12 +149,9 @@ TEST_CASE("nvn sdk texture handle rule: only an SDK that tests the texture id nu
     };
     CHECK(rule(NullForZeroSdk()));
     CHECK_FALSE(rule(PlainSdk()));
-    // The same test written with the operands the other way round.
     CHECK(rule(MakeImage({SxtwX8W1, SxtwX9W2, CmpW1Zero, OrrX8X8X9Lsl20, CselX0X8XzrNe, Ret})));
-    // A compare without the null select, or a select of another register's compare: no rule.
     CHECK_FALSE(rule(MakeImage({SxtwX8W1, SxtwX9W2, CmpW1Zero, OrrX0X8X9Lsl20, Ret})));
     CHECK_FALSE(rule(MakeImage({SxtwX8W1, SxtwX9W2, OrrX8X8X9Lsl20, CselX0XzrX8Eq, Ret})));
-    // No `ret` within the function's few instructions: not this shape.
     CHECK_FALSE(rule(MakeImage({SxtwX8W1, SxtwX9W2, CmpW1Zero, OrrX8X8X9Lsl20, CselX0XzrX8Eq,
                                 SxtwX8W1, SxtwX8W1, SxtwX8W1, Ret})));
 }

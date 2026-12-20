@@ -30,8 +30,6 @@ enum class FPType {
 
 constexpr size_t normalized_point_position = 62;
 
-/// value = (sign ? -1 : +1) * mantissa/(2^62) * 2^exponent
-/// 63rd bit of mantissa is always set (unless value is zero)
 struct FPUnpacked {
     bool sign;
     int exponent;
@@ -42,7 +40,6 @@ inline bool operator==(const FPUnpacked& a, const FPUnpacked& b) {
     return std::tie(a.sign, a.exponent, a.mantissa) == std::tie(b.sign, b.exponent, b.mantissa);
 }
 
-/// return value = (sign ? -1 : +1) * value * 2^exponent
 constexpr FPUnpacked ToNormalized(bool sign, int exponent, u64 value) {
     if (value == 0) {
         return {sign, 0, 0};
@@ -90,4 +87,4 @@ FPT FPRound(FPUnpacked op, FPCR fpcr, FPSR& fpsr) {
     return FPRound<FPT>(op, fpcr, fpcr.RMode(), fpsr);
 }
 
-}  // namespace Dynarmic::FP
+}

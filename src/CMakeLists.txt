@@ -7,16 +7,13 @@
 # SPDX-FileCopyrightText: 2018 yuzu Emulator Project
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# Enable modules to include each other's files
 include_directories(.)
 
-# Dynarmic
 if((ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64 OR ARCHITECTURE_riscv64 OR ARCHITECTURE_loongarch64) AND NOT YUZU_STATIC_ROOM)
     add_subdirectory(dynarmic)
     add_library(dynarmic::dynarmic ALIAS dynarmic)
 endif()
 
-# CMake seems to only define _DEBUG on Windows
 set_property(DIRECTORY APPEND PROPERTY
     COMPILE_DEFINITIONS $<$<CONFIG:Debug>:_DEBUG> $<$<NOT:$<CONFIG:Debug>>:NDEBUG>)
 
@@ -24,25 +21,17 @@ if(YUZU_STATIC_BUILD)
     add_compile_definitions(QT_STATICPLUGIN)
 endif()
 
-# Build identifiers. NIGHTLY_BUILD is deliberately not a global compile definition: the compiler
-# cache hashes the command line, and a nightly/release mismatch would make every object unusable to
-# the other configuration. Nightly builds read Common::g_is_nightly_build from the generated
-# scm_rev.cpp instead; only the Android JNI target needs the define (set in its own CMakeLists).
 
-# Legacy (android only)
 if(YUZU_LEGACY)
     message(WARNING "Making legacy build. Performance may suffer.")
     add_compile_definitions(YUZU_LEGACY)
 endif()
 
-# Genshin Spoof (android only)
 if(GENSHIN_SPOOF)
     message(WARNING "Making Genshin spoof build")
     add_compile_definitions(GENSHIN_SPOOF)
 endif()
 
-# Build ID (mingw only right now)
-# Pretty much just refers to the CI "target" for this build
 if(NOT BUILD_ID)
     if(ARCHITECTURE_x86_64)
         set(BUILD_ID amd64)
@@ -59,37 +48,19 @@ endif()
 
 add_compile_definitions(BUILD_ID="${BUILD_ID}")
 
-# Set compilation flags
 if(MSVC)
-    # Avoid windows.h min/max macros with both cl.exe and clang-cl.
     add_compile_definitions(NOMINMAX)
 endif()
 
 if(MSVC AND NOT CXX_CLANG)
     set(CMAKE_CONFIGURATION_TYPES Debug Release CACHE STRING "" FORCE)
 
-    # Silence "deprecation" warnings
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE _SCL_SECURE_NO_WARNINGS)
 
-    # Avoid windows.h from including some usually unused libs like winsocks.h, since this might cause some redefinition errors.
     add_compile_definitions(WIN32_LEAN_AND_MEAN)
 
-    # Ensure that projects are built with Unicode support.
     add_compile_definitions(UNICODE _UNICODE)
 
-    # /W4                 - Level 4 warnings
-    # /MP                 - Multi-threaded compilation
-    # /Zm                 - Specifies the precompiled header memory allocation limit
-    # /Zo                 - Enhanced debug info for optimized builds
-    # /permissive-        - Enables stricter C++ standards conformance checks
-    # /EHsc               - C++-only exception handling semantics
-    # /utf-8              - Set source and execution character sets to UTF-8
-    # /volatile:iso       - Use strict standards-compliant volatile semantics.
-    # /Zc:externConstexpr - Allow extern constexpr variables to have external linkage, like the standard mandates
-    # /Zc:inline          - Let codegen omit inline functions in object files
-    # /Zc:preprocessor    - Enable standards-conforming preprocessor
-    # /Zc:throwingNew     - Let codegen assume `operator new` (without std::nothrow) will never return null
-    # /GT                 - Supports fiber safety for data allocated using static thread-local storage
     add_compile_options(
         /MP
         /Zm200
@@ -105,41 +76,39 @@ if(MSVC AND NOT CXX_CLANG)
         /Zc:throwingNew
         /GT
 
-        # External headers diagnostics
-        /external:anglebrackets # Treats all headers included by #include <header>, where the header file is enclosed in angle brackets (< >), as external headers
-        /external:W0 # Sets the default warning level to 0 for external headers, effectively disabling warnings for them.
+        /external:anglebrackets
+        /external:W0
 
-        /we4062 # Enumerator 'identifier' in a switch of enum 'enumeration' is not handled
-        /we4189 # 'identifier': local variable is initialized but not referenced
-        /we4265 # 'class': class has virtual functions, but destructor is not virtual
-        /we4388 # 'expression': signed/unsigned mismatch
-        /we4389 # 'operator': signed/unsigned mismatch
-        /we4456 # Declaration of 'identifier' hides previous local declaration
-        /we4457 # Declaration of 'identifier' hides function parameter
-        /we4458 # Declaration of 'identifier' hides class member
-        /we4459 # Declaration of 'identifier' hides global declaration
-        /w45505 # 'function': unreferenced local function has been removed
-        /we4547 # 'operator': operator before comma has no effect; expected operator with side-effect
-        /we4549 # 'operator1': operator before comma has no effect; did you intend 'operator2'?
-        /we4555 # Expression has no effect; expected expression with side-effect
-        /we4826 # Conversion from 'type1' to 'type2' is sign-extended. This may cause unexpected runtime behavior.
-        /we5038 # data member 'member1' will be initialized after data member 'member2'
-        /we5233 # explicit lambda capture 'identifier' is not used
-        /we5245 # 'function': unreferenced function with internal linkage has been removed
+        /we4062
+        /we4189
+        /we4265
+        /we4388
+        /we4389
+        /we4456
+        /we4457
+        /we4458
+        /we4459
+        /w45505
+        /we4547
+        /we4549
+        /we4555
+        /we4826
+        /we5038
+        /we5233
+        /we5245
 
-        /wd4100 # 'identifier': unreferenced formal parameter
-        /wd4324 # 'struct_name': structure was padded due to __declspec(align())
-        /wd4201 # nonstandard extension used : nameless struct/union
-        /wd4702 # unreachable code (when used with LTO)
+        /wd4100
+        /wd4324
+        /wd4201
+        /wd4702
 
-        $<$<CONFIG:Release>:/GS-> # No stack buffer overflow checks
-        /Gy # Enable function level linking
-        /GR- # Disable run time type information
+        $<$<CONFIG:Release>:/GS->
+        /Gy
+        /GR-
     )
 
     if(NOT CXX_CLANG)
         add_compile_options(
-            # Warnings
             /W4
             /WX-
         )
@@ -156,8 +125,17 @@ else()
         add_compile_options(
             $<$<COMPILE_LANGUAGE:C,CXX>:-fwrapv>
             $<$<COMPILE_LANGUAGE:C,CXX>:-pipe>
-            # Disable RTTI (C++ only)
             $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)
+    else()
+        add_compile_definitions(_CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE _SCL_SECURE_NO_WARNINGS
+                                WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+        add_compile_options(
+            $<$<COMPILE_LANGUAGE:C,CXX>:/clang:-fwrapv>
+            $<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>
+            $<$<COMPILE_LANGUAGE:C,CXX>:/Gy>
+            $<$<COMPILE_LANGUAGE:CXX>:/GR->
+            $<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/GS->)
+        set(CMAKE_EXE_LINKER_FLAGS_RELEASE "/DEBUG /MANIFEST:NO /INCREMENTAL:NO /OPT:REF,ICF" CACHE STRING "" FORCE)
     endif()
 
     if(ENABLE_WERROR)
@@ -174,7 +152,6 @@ else()
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wmissing-declarations>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wshadow>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wunused>
-            # Some compilers could particularly misbehave :)
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-error-all>)
     endif()
     add_compile_options(
@@ -183,14 +160,14 @@ else()
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
 
-    if(ENABLE_WERROR AND (NOT MSVC))
+    if(ENABLE_WERROR)
         add_compile_options(
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-error=unused>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-error=unused-function>
         )
     endif()
 
-    if(CXX_CLANG OR CXX_ICC OR CXX_APPLE) # Clang, AppleClang, or Intel C++
+    if(CXX_CLANG OR CXX_ICC OR CXX_APPLE)
         if(NOT MSVC)
             add_compile_options(
                 $<$<COMPILE_LANGUAGE:C,CXX>:-Wshadow-uncaptured-local>
@@ -214,27 +191,16 @@ else()
         add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-stdlib=libc++>)
     endif()
 
-    # GCC bugs
     if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "11" AND CXX_GCC)
-        # These diagnostics would be great if they worked, but are just completely broken
-        # and produce bogus errors on external libraries like fmt.
         add_compile_options(
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-array-bounds>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-stringop-overread>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-stringop-overflow>)
     endif()
     if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "13" AND CXX_GCC)
-        # GCC 13.3 at -O3 unswitches the switch in Maxwell3D::FrontCallMultiMethod's word loop
-        # and loses its load_mme.instruction case: macro code is never stored and every
-        # Switch 2 title renders black. GCC 13 is where switch unswitching was added.
         add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-fno-unswitch-loops>)
     endif()
 
-    # Set file offset size to 64 bits.
-    #
-    # On modern Unixes, this is typically already the case. The lone exception is
-    # glibc, which may default to 32 bits. glibc allows this to be configured
-    # by setting _FILE_OFFSET_BITS.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR MINGW)
         add_compile_definitions(_FILE_OFFSET_BITS=64)
     endif()
@@ -242,7 +208,6 @@ else()
     if(YUZU_STATIC_BUILD AND NOT APPLE AND NOT MSVC)
         add_compile_options(-static)
 
-        # yuzu-cmd requires us to explicitly link libpthread, libgcc, and libstdc++ as static
         add_link_options(-Wl,-Bstatic -static -lpthread)
         add_link_options(-static-libgcc -static-libstdc++)
     endif()
@@ -250,15 +215,12 @@ else()
     if(MINGW)
         add_compile_definitions(MINGW_HAS_SECURE_API)
 
-        # Only windows has this requirement
         if(WIN32 AND ARCHITECTURE_x86_64)
             add_compile_options("-msse4.1")
         endif()
     endif()
 
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR MINGW)
-        # GNU ar: Create thin archive files.
-        # Requires binutils-2.19 or later.
         set(CMAKE_C_ARCHIVE_CREATE "<CMAKE_AR> qcTP <TARGET> <LINK_FLAGS> <OBJECTS>")
         set(CMAKE_C_ARCHIVE_APPEND "<CMAKE_AR> qTP  <TARGET> <LINK_FLAGS> <OBJECTS>")
         set(CMAKE_CXX_ARCHIVE_CREATE "<CMAKE_AR> qcTP <TARGET> <LINK_FLAGS> <OBJECTS>")

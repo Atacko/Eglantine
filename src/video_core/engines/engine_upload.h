@@ -13,6 +13,7 @@
 #include "common/scratch_buffer.h"
 
 namespace Tegra {
+struct SaveStateAccess;
 class MemoryManager;
 }
 
@@ -61,6 +62,8 @@ struct Registers {
 };
 
 class State {
+    friend struct ::Tegra::SaveStateAccess;
+
 public:
     explicit State(MemoryManager& memory_manager_, Registers& regs_);
     ~State();
@@ -75,7 +78,6 @@ public:
                write_offset <= copy_size && words <= (copy_size - write_offset) / sizeof(u32);
     }
 
-    /// Binds a rasterizer to this engine.
     void BindRasterizer(VideoCore::RasterizerInterface* rasterizer);
 
     GPUVAddr ExecTargetAddress() const {
@@ -101,4 +103,4 @@ private:
     VideoCore::RasterizerInterface* rasterizer = nullptr;
 };
 
-} // namespace Tegra::Engines::Upload
+}

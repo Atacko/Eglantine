@@ -90,7 +90,7 @@ NvResult nvmap::IocCreate(IocCreateParams& params) {
         LOG_CRITICAL(Service_NVDRV, "Failed to create Object");
         return result;
     }
-    handle_description->orig_size = params.size; // Orig size is the unaligned size
+    handle_description->orig_size = params.size;
     params.handle = handle_description->id;
     LOG_DEBUG(Service_NVDRV, "handle: {}, size: {:#x}", handle_description->id, params.size);
 
@@ -110,7 +110,6 @@ NvResult nvmap::IocAlloc(IocAllocParams& params, DeviceFD fd) {
         return NvResult::BadValue;
     }
 
-    // Force page size alignment at a minimum
     if (params.align < YUZU_PAGESIZE) {
         params.align = YUZU_PAGESIZE;
     }
@@ -145,7 +144,6 @@ NvResult nvmap::IocAlloc(IocAllocParams& params, DeviceFD fd) {
 NvResult nvmap::IocGetId(IocGetIdParams& params) {
     LOG_DEBUG(Service_NVDRV, "called");
 
-    // See the comment in FromId for extra info on this function
     if (!params.handle) {
         LOG_CRITICAL(Service_NVDRV, "Error!");
         return NvResult::BadValue;
@@ -154,8 +152,7 @@ NvResult nvmap::IocGetId(IocGetIdParams& params) {
     auto handle_description{file.GetHandle(params.handle)};
     if (!handle_description) {
         LOG_CRITICAL(Service_NVDRV, "Error!");
-        return NvResult::AccessDenied; // This will always return EPERM irrespective of if the
-                                       // handle exists or not
+        return NvResult::AccessDenied;
     }
 
     params.id = handle_description->id;
@@ -165,10 +162,6 @@ NvResult nvmap::IocGetId(IocGetIdParams& params) {
 NvResult nvmap::IocFromId(IocFromIdParams& params) {
     LOG_DEBUG(Service_NVDRV, "called, id:{}", params.id);
 
-    // Handles and IDs are always the same value in nvmap however IDs can be used globally given the
-    // right permissions.
-    // Since we don't plan on ever supporting multiprocess we can skip implementing handle refs and
-    // so this function just does simple validation and passes through the handle id.
     if (!params.id) {
         LOG_CRITICAL(Service_NVDRV, "Zero Id is invalid!");
         return NvResult::BadValue;
@@ -213,7 +206,7 @@ NvResult nvmap::IocParam(IocParamParams& params) {
         params.result = static_cast<u32_le>(handle_description->align);
         break;
     case HandleParameterType::Base:
-        params.result = static_cast<u32_le>(-22); // posix EINVAL
+        params.result = static_cast<u32_le>(-22);
         break;
     case HandleParameterType::Heap:
         if (handle_description->allocated)
@@ -254,10 +247,9 @@ NvResult nvmap::IocFree(IocFreeParams& params, DeviceFD fd) {
         params.flags.raw = 0;
         params.flags.map_uncached.Assign(freeInfo->was_uncached);
     } else {
-        // This is possible when there's internal dups or other duplicates.
     }
 
     return NvResult::Success;
 }
 
-} // namespace Service::Nvidia::Devices
+}

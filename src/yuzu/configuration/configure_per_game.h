@@ -60,16 +60,18 @@ class ConfigurePerGame : public QDialog {
     Q_OBJECT
 
 public:
-    // Cannot use std::filesystem::path due to https://bugreports.qt.io/browse/QTBUG-73263
     explicit ConfigurePerGame(QWidget* parent, u64 title_id_, const std::string& file_name,
                               std::vector<VkDeviceInfo::Record>& vk_device_records,
                               Core::System& system_);
     ~ConfigurePerGame() override;
 
-    /// Save all button configurations to settings file
     void ApplyConfiguration();
 
     void LoadFromFile(FileSys::VirtualFile file_);
+
+signals:
+    void RestartEmulatorRequested();
+    void RestartGameRequested();
 
 private:
     void changeEvent(QEvent* event) override;
@@ -79,11 +81,11 @@ private:
 
     void LoadConfiguration();
 
-    // Creates the tabs built from settings widgets, and lists every tab in the tab widget.
     void BuildSettingTabs();
     void AddTabs();
-    // Moves pending edits into the settings so the Tweaks tab compares against them.
     void ApplySettingTabs();
+    [[nodiscard]] Settings::SettingsSnapshot CaptureState() const;
+    void RequestRestart(const Settings::RestartChanges& changes);
     void ApplyRecommendedSettings(const std::set<std::string>& keys);
 
     std::unique_ptr<Ui::ConfigurePerGame> ui;
@@ -95,6 +97,7 @@ private:
     std::unique_ptr<QtConfig> game_config;
 
     Core::System& system;
+    Settings::SettingsSnapshot applied_settings;
     std::unique_ptr<ConfigurationShared::Builder> builder;
     std::shared_ptr<std::vector<ConfigurationShared::Tab*>> tab_group;
 

@@ -94,7 +94,6 @@ void EmitIR<IR::Opcode::LogicalShiftLeft32>(biscuit::Assembler& as, EmitContext&
     auto& shift_arg = args[1];
     auto& carry_arg = args[2];
 
-    // TODO: Add full implementation
     ASSERT(carry_inst != nullptr);
     ASSERT(shift_arg.IsImmediate());
 
@@ -135,7 +134,6 @@ void EmitIR<IR::Opcode::LogicalShiftRight32>(biscuit::Assembler& as, EmitContext
     auto& operand_arg = args[0];
     auto& shift_arg = args[1];
 
-    // TODO: Add full implementation
     ASSERT(carry_inst == nullptr);
     ASSERT(shift_arg.IsImmediate());
 
@@ -234,16 +232,13 @@ static void AddImmWithFlags(biscuit::Assembler& as, biscuit::GPR rd, biscuit::GP
         bitsize == 32 ? as.ADDW(rd, rs, Xscratch0) : as.ADD(rd, rs, Xscratch0);
     }
 
-    // N
     as.SEQZ(flags, rd);
     as.SLLI(flags, flags, 30);
-    // Z
     as.SLTZ(Xscratch1, rd);
     as.SLLI(Xscratch1, Xscratch1, 31);
     as.OR(flags, flags, Xscratch1);
 
     if constexpr (bitsize == 32) {
-        // C
         if (mcl::bit::sign_extend<12>(imm) == imm) {
             as.ADDI(Xscratch1, rs, imm);
         } else {
@@ -253,7 +248,6 @@ static void AddImmWithFlags(biscuit::Assembler& as, biscuit::GPR rd, biscuit::GP
         as.LUI(Xscratch0, 0x20000);
         as.AND(Xscratch1, Xscratch1, Xscratch0);
         as.OR(flags, flags, Xscratch1);
-        // V
         as.LI(Xscratch0, imm);
         as.ADD(Xscratch1, rs, Xscratch0);
         as.XOR(Xscratch0, Xscratch0, rs);
@@ -572,4 +566,4 @@ void EmitIR<IR::Opcode::MinUnsigned64>(biscuit::Assembler&, EmitContext&, IR::In
     ASSERT(false && "Unimplemented instruction");
 }
 
-}  // namespace Dynarmic::Backend::RV64
+}

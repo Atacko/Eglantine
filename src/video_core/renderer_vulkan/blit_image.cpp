@@ -109,7 +109,6 @@ struct PointBlitRegion {
     std::array<s32, 2> source_end;
 };
 
-// The vertex stage's PushConstants first, then those of temporal_upscale.frag.
 struct TemporalUpscalePushConstants {
     PushConstants vertex;
     std::array<float, 2> jitter;
@@ -122,7 +121,6 @@ struct TemporalUpscalePushConstants {
     float padding;
 };
 
-// The vertex stage's PushConstants first, then temporal_sharpen.frag's FsrRcasCon.
 struct TemporalSharpenPushConstants {
     PushConstants vertex;
     std::array<u32, 4> rcas;
@@ -146,7 +144,6 @@ constexpr std::array TWO_TEXTURES_DESCRIPTOR_SET_LAYOUT_BINDINGS{
     TEXTURE_DESCRIPTOR_SET_LAYOUT_BINDING<0>,
     TEXTURE_DESCRIPTOR_SET_LAYOUT_BINDING<1>,
 };
-// temporal_upscale.frag: input colour, motion vectors and history, then the next history (storage).
 constexpr std::array TEMPORAL_UPSCALE_DESCRIPTOR_SET_LAYOUT_BINDINGS{
     TEXTURE_DESCRIPTOR_SET_LAYOUT_BINDING<0>,
     TEXTURE_DESCRIPTOR_SET_LAYOUT_BINDING<1>,
@@ -515,7 +512,6 @@ void BindBlitState(vk::CommandBuffer cmdbuf, const Region2D& dst_region) {
         .minDepth = 0.0f,
         .maxDepth = 1.0f,
     };
-    // TODO: Support scissored blits
     const VkRect2D scissor{
         .offset = offset,
         .extent = extent,
@@ -678,7 +674,7 @@ void BeginRenderPass(vk::CommandBuffer& cmdbuf, VkRenderPass render_pass,
     };
     cmdbuf.BeginRenderPass(renderpass_bi, VK_SUBPASS_CONTENTS_INLINE);
 }
-} // Anonymous namespace
+}
 
 BlitImageHelper::BlitImageHelper(const Device& device_, Scheduler& scheduler_,
                                  StateTracker& state_tracker_, DescriptorPool& descriptor_pool)
@@ -785,7 +781,6 @@ void BlitImageHelper::BlitColor(const Framebuffer* dst_framebuffer, const ImageV
     const bool is_linear = filter == Tegra::Engines::Fermi2D::Filter::Bilinear;
     const auto point_axis_supported = [](s32 start, s32 end, s32 dst_start, s32 dst_end) {
         const s64 dst_size = std::abs(s64{dst_end} - dst_start);
-        // Bound the integer products used to find a source texel at each pixel centre.
         return dst_size > 0 && dst_size <= 32768 && std::abs(s64{start}) <= 16384 &&
                std::abs(s64{end}) <= 16384;
     };
@@ -819,8 +814,6 @@ void BlitImageHelper::BlitColor(const Framebuffer* dst_framebuffer, VkImageView 
     };
     const VkPipelineLayout layout = *one_texture_pipeline_layout;
     const VkPipeline pipeline = FindOrEmplaceColorPipeline(key);
-    // Read the framebuffer now: the texture cache's framebuffer slots can move before the
-    // worker records this.
     const VkRenderPass render_pass = dst_framebuffer->RenderPass();
     const VkFramebuffer framebuffer = dst_framebuffer->Handle();
     const VkExtent2D render_area = dst_framebuffer->RenderArea();
@@ -831,7 +824,6 @@ void BlitImageHelper::BlitColor(const Framebuffer* dst_framebuffer, VkImageView 
         TransitionImageLayout(cmdbuf, src_image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         BeginRenderPass(cmdbuf, render_pass, framebuffer, render_area);
         const VkDescriptorSet descriptor_set = one_texture_descriptor_allocator.Commit();
-        // The source was just transitioned: describe it in that layout.
         UpdateOneTextureDescriptorSet(device, descriptor_set, src_sampler, src_image_view,
                                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
@@ -841,7 +833,6 @@ void BlitImageHelper::BlitColor(const Framebuffer* dst_framebuffer, VkImageView 
         cmdbuf.Draw(3, 1, 0, 0);
         cmdbuf.EndRenderPass();
     });
-    // The blit replaced the bound pipeline and its static state, the color write mask among it.
     scheduler.InvalidateState();
 }
 
@@ -1085,7 +1076,6 @@ void BlitImageHelper::ConvertR16ToD16(const Framebuffer* dst_framebuffer,
 void BlitImageHelper::ConvertABGR8ToD24S8(const Framebuffer* dst_framebuffer,
                                           const ImageView& src_image_view) {
     if (!device.IsExtShaderStencilExportSupported()) {
-        // Shader requires VK_EXT_shader_stencil_export which is not available
         LOG_WARNING(Render_Vulkan, "ConvertABGR8ToD24S8 requires shader_stencil_export, skipping");
         return;
     }
@@ -2237,4 +2227,4 @@ void BlitImageHelper::ConvertPipeline(vk::Pipeline& pipeline, VkRenderPass rende
     }, device.StaticPipelineCache());
 }
 
-} // namespace Vulkan
+}

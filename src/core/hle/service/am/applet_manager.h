@@ -61,10 +61,10 @@ private:
     std::condition_variable m_cv;
 
     WindowSystem* m_window_system{};
-    bool m_docked{}; // console mode the applets were last told about
+    bool m_docked{};
 
     FrontendAppletParameters m_pending_parameters{};
     std::unique_ptr<Process> m_pending_process{};
 };
 
-} // namespace Service::AM
+}

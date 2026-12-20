@@ -69,7 +69,7 @@ jobs:
 
       - name: Setup build from compatibility pin
         if: hashFiles('.github/actions/setup-build/action.yml') == ''
-        uses: Djihads80/Eglantine/.github/actions/setup-build@583b125d5a2a330bc3e04fed213b908db5f6a8f2
+        uses: Djihads80/Eglantine/.github/actions/setup-build@14aa381ba53bbd6fc54e389252cf3a53f33d3f13
         with:
           platform: ${{ env.PLATFORM }}
           sha: ${{ inputs.sha }}
@@ -103,6 +103,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=OFF \
             -DYUZU_TESTS=OFF \
+            -DENABLE_SCARLETNX=OFF \
             -DYUZU_CMD=ON \
             -DYUZU_ROOM=OFF \
             -DYUZU_ROOM_STANDALONE=OFF \
@@ -145,6 +146,25 @@ jobs:
       # A self-contained app bundle: macdeployqt copies Qt and every other Homebrew library both
       # programs load into the bundle, then the leftover Homebrew search paths are removed so a
       # machine with Homebrew still uses the bundled copies. Ad-hoc signed, not notarized.
+      # The RenHDrum library is opened at runtime, so nothing links it and macdeployqt cannot
+      # see it either: build it from the pinned release (the same recipe nix/renhdrum.nix uses)
+      # and stage it into the bundle beside the executables, where the loader looks. Upstream
+      # publishes no macOS library of its own.
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Build RenHDrum library
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v0.5.0 \
+            https://github.com/trzz1214/RenHDrum "$RUNNER_TEMP/renhdrum"
+          cd "$RUNNER_TEMP/renhdrum"
+          cargo build --release --locked
+          built=$(find target -name 'librenhdrum.dylib' -path '*/release/*' -type f | head -1)
+          test -n "$built"
+          # absolute: the step has cd'd into the clone, a relative target would land there
+          install -m 755 "$built" "$GITHUB_WORKSPACE/build/release/bin/librenhdrum.dylib"
+
       - name: Package macOS app
         shell: bash
         run: |
@@ -156,6 +176,12 @@ jobs:
             test "$(lipo -archs "$binary")" = arm64
           done
           cp build/release/bin/eden-cli "$app/Contents/MacOS/eden-cli"
+          # The dlopen'd RenHDrum library rides in Contents/Resources/: SDL_GetBasePath()
+          # points there on macOS (not at MacOS/), so the loader's base-path search finds
+          # it. codesign --deep signs it together with the rest.
+          test -f build/release/bin/librenhdrum.dylib
+          mkdir -p "$app/Contents/Resources"
+          cp build/release/bin/librenhdrum.dylib "$app/Contents/Resources/"
           "$(brew --prefix qt@6)/bin/macdeployqt" "$app" \
             -executable="$app/Contents/MacOS/eden-cli" -libpath="$(brew --prefix)/lib" \
             -always-overwrite -verbose=1

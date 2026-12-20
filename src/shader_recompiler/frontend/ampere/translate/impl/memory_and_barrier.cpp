@@ -61,7 +61,7 @@ namespace {
     return IR::U32{v.ir.Select(in_bounds, v.ir.LoadLocal(word_offset), v.ir.Imm32(0U))};
 }
 
-} // Anonymous namespace
+}
 
 IR::U64 TranslatorVisitor::PackU64Gpr(u32 reg) {
     if (reg == 255U) {
@@ -271,7 +271,6 @@ void TranslatorVisitor::RED(const Instruction& insn) {
         break;
     case 3U:
     case 4U:
-        // Maxwell AtomOpNotApplicable: INC/DEC for U32/S32 in RED is a no-op read.
         (void)ir.LoadGlobal32(address);
         break;
     case 5U:
@@ -439,13 +438,19 @@ void TranslatorVisitor::LDGSTS(const Instruction& insn, bool load_global) {
 
 void TranslatorVisitor::LDL_STL(const Instruction& insn) {
     const u32 opcode = insn.Bits(0, 12);
-    const bool store = opcode == 0x387U;
+    const bool store = opcode == 0x387U || opcode == 0x987U;
     const u32 size = insn.Bits(73, 3);
     const auto [bit_size, is_signed] = SharedLocalBitSize(size);
     const u32 ra = insn.Bits(24, 8);
     const u32 raw_off = insn.Bits(40, 24);
 
-    const IR::U32 offset = ra == 255U ? ir.Imm32(raw_off) : AddByteOffset32(ir, R(ra), raw_off);
+    IR::U32 offset = ra == 255U ? ir.Imm32(raw_off) : AddByteOffset32(ir, R(ra), raw_off);
+    if (insn.Bits(91, 1) != 0U) {
+        const u32 ureg = insn.Bits(store ? 64U : 32U, 6);
+        if (ureg != 63U) {
+            offset = IR::U32{ir.IAdd(offset, UR(ureg))};
+        }
+    }
     const IR::U32 word_offset = offset.IsImmediate()
                                     ? ir.Imm32(offset.U32() / 4U)
                                     : IR::U32{ir.ShiftRightArithmetic(offset, ir.Imm32(2U))};
@@ -607,8 +612,6 @@ void TranslatorVisitor::ISBE(const Instruction& insn) {
             return;
         }
         IR::U32 value = ir.IsbeRead(addr);
-        // The task shader reads its launch index. Without a task shader, the mesh shader
-        // receives the launch index directly. Child mesh groups use their task's payload.
         if (env.IsNvnHleProgram() && (stage == Stage::Task || env.MeshRegisters()[2] == 0)) {
             const auto first = ir.GetCbuf(ir.Imm32(0), MeshDriverOffset(
                 0, VideoCommon::Nvn::DriverMeshFirstOffset));
@@ -633,4 +636,4 @@ void TranslatorVisitor::ISBE(const Instruction& insn) {
     }
 }
 
-} // namespace Shader::Ampere
+}

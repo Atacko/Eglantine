@@ -40,4 +40,4 @@ void TranslatorVisitor::FSWZADD(u64 insn) {
     }
 }
 
-} // namespace Shader::Maxwell
+}

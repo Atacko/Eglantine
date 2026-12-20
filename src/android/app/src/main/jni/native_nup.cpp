@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// NUP tooling for the Android frontend: packing a loose dump into a .nup archive, extracting
-// one back into a dump and editing the metadata the game list shows. Everything runs on a
-// worker thread; the frontend polls jobPoll() for progress and can cancel with jobCancel().
 
 #include <array>
 #include <atomic>
@@ -48,7 +45,6 @@ struct Job {
     std::string error;
 };
 
-/// Thrown by a job that stopped because the frontend asked it to.
 struct Cancelled {};
 
 Job g_job;
@@ -78,7 +74,6 @@ std::string GetError() {
     return g_job.error;
 }
 
-/// Starts `run` unless a job is already running.
 bool StartJob(std::function<void()> run) {
     if (g_job.state.load() == JobRunning) {
         return false;
@@ -123,7 +118,7 @@ jobjectArray MetadataToArray(JNIEnv* env, const Nup::Metadata& metadata) {
     return array;
 }
 
-} // namespace
+}
 
 extern "C" {
 
@@ -258,4 +253,4 @@ jstring Java_org_yuzu_yuzu_1emu_utils_NupTools_jobError(JNIEnv* env, jobject) {
     return Common::Android::ToJString(env, error);
 }
 
-} // extern "C"
+}

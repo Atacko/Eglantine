@@ -26,9 +26,8 @@ constexpr std::array<std::pair<EventKind, std::string_view>, 11> kKindNames{{
     {EventKind::Frame, "frame"},
     {EventKind::Break, "break"},
 }};
-} // namespace
+}
 
-/// Short name of an event kind ("log", "crash", ...), or "unknown".
 std::string_view EventKindName(EventKind kind) {
     for (const auto& [k, name] : kKindNames) {
         if (k == kind) {
@@ -38,7 +37,6 @@ std::string_view EventKindName(EventKind kind) {
     return "unknown";
 }
 
-/// Event kind for a short name, or nullopt if the name is unknown.
 std::optional<EventKind> EventKindFromName(std::string_view name) {
     for (const auto& [k, n] : kKindNames) {
         if (n == name) {
@@ -48,12 +46,10 @@ std::optional<EventKind> EventKindFromName(std::string_view name) {
     return std::nullopt;
 }
 
-/// Creates a ring holding `capacity` events (at least one).
 Timeline::Timeline(size_t capacity, FrameSource frame_source_)
     : frame_source{std::move(frame_source_)}, start{std::chrono::steady_clock::now()},
       ring(capacity == 0 ? 1 : capacity) {}
 
-/// Stores an event stamped with time and frame, wakes waiters, and returns its sequence number.
 u64 Timeline::Push(EventKind kind, u8 level, std::string source, std::string message) {
     const u64 time_us = static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
                                              std::chrono::steady_clock::now() - start)
@@ -78,7 +74,6 @@ u64 Timeline::Push(EventKind kind, u8 level, std::string source, std::string mes
     return seq;
 }
 
-/// True if the event passes the query's kind, level, source and text filters.
 bool Timeline::Matches(const Event& event, const Query& query) {
     if (!query.kinds.empty() &&
         std::find(query.kinds.begin(), query.kinds.end(), event.kind) == query.kinds.end()) {
@@ -96,7 +91,6 @@ bool Timeline::Matches(const Event& event, const Query& query) {
     return true;
 }
 
-/// Matching events after `since_seq`, up to the limit, with dropped and truncated counts.
 Timeline::QueryResult Timeline::Read(const Query& query) const {
     QueryResult result;
     std::scoped_lock lock{mutex};
@@ -127,12 +121,10 @@ Timeline::QueryResult Timeline::Read(const Query& query) const {
     return result;
 }
 
-/// Blocks until an event after `since_seq` matches the query, or the timeout passes.
 std::optional<Event> Timeline::WaitFor(const Query& query, std::chrono::milliseconds timeout) const {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     u64 cursor = query.since_seq;
     std::unique_lock lock{mutex};
-    // Scans events after the cursor (the lock is held) and advances it.
     const auto scan = [&]() -> std::optional<Event> {
         const u64 capacity = ring.size();
         const u64 oldest = last_seq >= capacity ? last_seq - capacity + 1 : 1;
@@ -148,7 +140,7 @@ std::optional<Event> Timeline::WaitFor(const Query& query, std::chrono::millisec
     std::optional<Event> found = scan();
     while (!found && !closed) {
         if (cv.wait_until(lock, deadline) == std::cv_status::timeout) {
-            found = scan(); // anything that arrived with the timeout
+            found = scan();
             break;
         }
         found = scan();
@@ -180,4 +172,4 @@ u64 Timeline::LastSeq() const {
     return last_seq;
 }
 
-} // namespace Mcp
+}

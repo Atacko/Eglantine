@@ -8,6 +8,7 @@
 
 #include "common/div_ceil.h"
 
+#include "core/det_mode.h"
 #include "core/hle/service/cmif_types.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/service.h"
@@ -265,8 +266,6 @@ void ReadInArgument(bool is_domain, CallArguments& args, const u8* raw_data, HLE
             constexpr size_t ArgEnd = ArgOffset + ArgSize;
 
             if constexpr (ArgumentTraits<ArgType>::Type == ArgumentType::InProcessId) {
-                // TODO: abort parsing if PID is not provided?
-                // TODO: validate against raw data value?
                 std::get<ArgIndex>(args).pid = ctx.GetPID();
             } else {
                 std::memcpy(&std::get<ArgIndex>(args), raw_data + ArgOffset, ArgSize);
@@ -294,7 +293,6 @@ void ReadInArgument(bool is_domain, CallArguments& args, const u8* raw_data, HLE
         } else if constexpr (ArgumentTraits<ArgType>::Type == ArgumentType::InLargeData) {
             constexpr size_t BufferSize = sizeof(typename ArgType::Type);
 
-            // Clear the existing data.
             std::memset(&std::get<ArgIndex>(args), 0, BufferSize);
 
             std::span<const u8> buffer{};
@@ -304,7 +302,7 @@ void ReadInArgument(bool is_domain, CallArguments& args, const u8* raw_data, HLE
                 buffer = ctx.ReadBuffer(InBufferIndex);
             } else if constexpr (ArgType::Attr & BufferAttr_HipcMapAlias) {
                 buffer = ctx.ReadBufferA(InBufferIndex);
-            } else /* if (ArgType::Attr & BufferAttr_HipcPointer) */ {
+            } else  {
                 buffer = ctx.ReadBufferX(InBufferIndex);
             }
 
@@ -321,7 +319,7 @@ void ReadInArgument(bool is_domain, CallArguments& args, const u8* raw_data, HLE
                     buffer = ctx.ReadBuffer(InBufferIndex);
                 } else if constexpr (ArgType::Attr & BufferAttr_HipcMapAlias) {
                     buffer = ctx.ReadBufferA(InBufferIndex);
-                } else /* if (ArgType::Attr & BufferAttr_HipcPointer) */ {
+                } else  {
                     buffer = ctx.ReadBufferX(InBufferIndex);
                 }
             }
@@ -335,17 +333,18 @@ void ReadInArgument(bool is_domain, CallArguments& args, const u8* raw_data, HLE
         } else if constexpr (ArgumentTraits<ArgType>::Type == ArgumentType::OutLargeData) {
             constexpr size_t BufferSize = sizeof(typename ArgType::Type);
 
-            // Clear the existing data.
             std::memset(&std::get<ArgIndex>(args).raw, 0, BufferSize);
 
             return ReadInArgument<MethodArguments, CallArguments, PrevAlign, DataOffset, HandleIndex, InBufferIndex, OutBufferIndex + 1, RawDataFinished, ArgIndex + 1>(is_domain, args, raw_data, ctx, temp);
         } else if constexpr (ArgumentTraits<ArgType>::Type == ArgumentType::OutBuffer) {
             using ElementType = typename ArgType::Type;
 
-            // Set up scratch buffer.
             auto& buffer = temp[OutBufferIndex];
             if (ctx.CanWriteBuffer(OutBufferIndex)) {
                 buffer.resize_destructive(ctx.GetWriteBufferSize(OutBufferIndex));
+                if (Core::Det::ModeActive()) {
+                    std::memset(buffer.data(), 0, buffer.size());
+                }
             } else {
                 buffer.resize_destructive(0);
             }
@@ -410,7 +409,7 @@ void WriteOutArgument(bool is_domain, CallArguments& args, u8* raw_data, HLERequ
                 ctx.WriteBuffer(std::get<ArgIndex>(args), OutBufferIndex);
             } else if constexpr (ArgType::Attr & BufferAttr_HipcMapAlias) {
                 ctx.WriteBufferB(&std::get<ArgIndex>(args), BufferSize, OutBufferIndex);
-            } else /* if (ArgType::Attr & BufferAttr_HipcPointer) */ {
+            } else  {
                 ctx.WriteBufferC(&std::get<ArgIndex>(args), BufferSize, OutBufferIndex);
             }
 
@@ -424,7 +423,7 @@ void WriteOutArgument(bool is_domain, CallArguments& args, u8* raw_data, HLERequ
                     ctx.WriteBuffer(buffer.data(), size, OutBufferIndex);
                 } else if constexpr (ArgType::Attr & BufferAttr_HipcMapAlias) {
                     ctx.WriteBufferB(buffer.data(), size, OutBufferIndex);
-                } else /* if (ArgType::Attr & BufferAttr_HipcPointer) */ {
+                } else  {
                     ctx.WriteBufferC(buffer.data(), size, OutBufferIndex);
                 }
             }
@@ -439,7 +438,6 @@ void WriteOutArgument(bool is_domain, CallArguments& args, u8* raw_data, HLERequ
 template <bool Domain, typename T, typename... A>
 void CmifReplyWrapImpl(HLERequestContext& ctx, T& t, Result (T::*f)(A...)) {
     const auto mgr = ctx.GetManager().get();
-    // Verify domain state.
     if constexpr (!Domain) {
         const bool is_domain = mgr ? mgr->IsDomain() : false;
         ASSERT_MSG(!is_domain,
@@ -459,22 +457,18 @@ void CmifReplyWrapImpl(HLERequestContext& ctx, T& t, Result (T::*f)(A...)) {
     OutTemporaryBuffers buffers{};
     auto call_arguments = std::tuple<typename UnwrapArg<A>::Type...>();
 
-    // Read inputs.
     const size_t offset_plus_command_id = ctx.GetDataPayloadOffset() + 2;
     ReadInArgument<MethodArguments>(is_domain, call_arguments, reinterpret_cast<u8*>(ctx.CommandBuffer() + offset_plus_command_id), ctx, buffers);
 
-    // Call.
     const auto Callable = [&]<typename... CallArgs>(CallArgs&... args) {
         return (t.*f)(args...);
     };
     const Result res = std::apply(Callable, call_arguments);
 
-    // Write result.
     const RequestLayout layout = GetReplyOutLayout<MethodArguments>(is_domain);
     IPC::ResponseBuilder rb{ctx, 2 + Common::DivCeil(layout.cmif_raw_data_size, sizeof(u32)), layout.copy_handle_count, layout.move_handle_count + layout.domain_interface_count};
     rb.Push(res);
 
-    // Write out arguments.
     WriteOutArgument<MethodArguments>(is_domain, call_arguments, reinterpret_cast<u8*>(ctx.CommandBuffer() + rb.GetCurrentOffset()), ctx, buffers);
 }
 // clang-format on
@@ -485,4 +479,4 @@ inline void ServiceFramework<Self>::CmifReplyWrap(HLERequestContext& ctx) {
     return CmifReplyWrapImpl<Domain>(ctx, *static_cast<Self*>(this), F);
 }
 
-} // namespace Service
+}

@@ -134,15 +134,12 @@ void ProcessPitchLinear(std::span<const u8> input, std::span<u8> output, size_t 
 }
 
 struct SubSurface {
-    u64 offset;    ///< From the surface's address
-    size_t size;   ///< Bytes
-    u32 height;    ///< Lines the part has
-    u32 origin_y;  ///< The blit's first line in it
+    u64 offset;
+    size_t size;
+    u32 height;
+    u32 origin_y;
 };
 
-// The part of a surface a blit covers: the rows of blocks (block linear) or the lines (pitch) from
-// its first line to its last. A tile copied into a layer of a large texture used to read and write
-// back the whole layer (64-256 MiB), which also gave every block of a Switch 2 sparse layer memory.
 SubSurface CoveredRows(const Fermi2D::Surface& surface, u32 bytes_per_pixel, s32 x0, s32 y0,
                        u32 extent_x, u32 extent_y, size_t surface_size) {
     const SubSurface whole{0, surface_size, surface.height, static_cast<u32>(y0)};
@@ -173,7 +170,7 @@ SubSurface CoveredRows(const Fermi2D::Surface& surface, u32 bytes_per_pixel, s32
     return part.offset + part.size <= surface_size ? part : whole;
 }
 
-} // namespace
+}
 
 struct SoftwareBlitEngine::BlitEngineImpl {
     Common::ScratchBuffer<u8> tmp_buffer;
@@ -182,9 +179,6 @@ struct SoftwareBlitEngine::BlitEngineImpl {
     Common::ScratchBuffer<f32> intermediate_src;
     Common::ScratchBuffer<f32> intermediate_dst;
 
-    // Buffers grown for one large surface are freed after the blit rather than kept for the rest
-    // of the session; small ones stay. 16 MiB kept title 1's boot mip blits (64/16/4/1 MiB levels)
-    // in 16 such buffers, 256 MiB, across its 2D engines.
     void ReleaseLargeBuffers() {
         constexpr size_t LargeCapacity = 2_MiB;
         for (auto* const buffer : {&tmp_buffer, &src_buffer, &dst_buffer}) {
@@ -223,10 +217,6 @@ bool SoftwareBlitEngine::Blit(Fermi2D::Surface& src, Fermi2D::Surface& dst,
 
     const u32 dst_extent_x = config.dst_x1 - config.dst_x0;
     const u32 dst_extent_y = config.dst_y1 - config.dst_y0;
-    // Both sizes below drive the row arithmetic of this software copy, and the destination ones
-    // are used for writes. Guessing four bytes per pixel for an undecodable format makes a copy
-    // write past the end of the bounded span, so refuse the blit instead of guessing. The
-    // accelerated path does not use these and is not affected.
     const auto src_pixel_format = VideoCore::Surface::TryPixelFormatFromRenderTargetFormat(src.format);
     const auto dst_pixel_format = VideoCore::Surface::TryPixelFormatFromRenderTargetFormat(dst.format);
     if (!src_pixel_format || !dst_pixel_format) {
@@ -289,7 +279,6 @@ bool SoftwareBlitEngine::Blit(Fermi2D::Surface& src, Fermi2D::Surface& dst,
         output_converter->ConvertFrom(impl->intermediate_dst, impl->dst_buffer);
     };
 
-    // Do actual Blit
 
     impl->dst_buffer.resize_destructive(dst_copy_size);
     if (src.linear == Fermi2D::MemoryLayout::BlockLinear) {
@@ -302,7 +291,6 @@ bool SoftwareBlitEngine::Blit(Fermi2D::Surface& src, Fermi2D::Surface& dst,
                                   src.pitch, config.src_x0, src_part.origin_y, src_bytes_per_pixel);
     }
 
-    // Conversion Phase
     if (no_passthrough) {
         if (src.format != dst.format || config.filter == Fermi2D::Filter::Bilinear) {
             conversion_phase_ir();
@@ -331,9 +319,9 @@ bool SoftwareBlitEngine::Blit(Fermi2D::Surface& src, Fermi2D::Surface& dst,
                                      dst.pitch, config.dst_x0, dst_part.origin_y,
                                      static_cast<size_t>(dst_bytes_per_pixel));
         }
-    } // tmp_buffer2 writes the destination back here
+    }
     impl->ReleaseLargeBuffers();
     return true;
 }
 
-} // namespace Tegra::Engines::Blitter
+}

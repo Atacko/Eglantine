@@ -10,6 +10,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 #include "common/alignment.h"
@@ -39,8 +40,6 @@ nvhost_as_gpu::nvhost_as_gpu(Core::System& system_, Module& module_, NvCore::Con
 
 nvhost_as_gpu::~nvhost_as_gpu() {
     Nx2GpuMemoryRegistry::Get().RemoveListener(this);
-    // Leave shared ranges to the process's other address spaces; like this address space's own
-    // ranges, one nobody else maps stays allocated.
     for (const auto& [key, range] : nx2_device_ranges) {
         if (range.shared) {
             Nx2GpuMemoryRegistry::Get().ReleaseDeviceRange(range.asid, key.first, key.second);
@@ -68,22 +67,26 @@ NvResult nvhost_as_gpu::Ioctl1(DeviceFD fd, Ioctl command, std::span<const u8> i
         case 0x9: {
             const auto result = WrapFixed(this, &nvhost_as_gpu::AllocAsEx, input, output);
             if (result == NvResult::Success && g_nx2_driver) {
-                Nx2GpuMemoryRegistry::Get().AddListener(
-                    this,
-                    [this](u64 gpu_address, u64 cpu_address, u64 size) {
-                        Nx2Map(gpu_address, cpu_address, size);
-                    },
-                    [this](u64 gpu_address, u64 size) { Nx2Unmap(gpu_address, size); },
-                    [this](u64 cpu_address, u64 size) { Nx2Release(cpu_address, size); },
-                    [this](u64 gpu_address, u64 size, bool create) {
-                        Nx2Sparse(gpu_address, size, create);
-                    },
-                    [this](u64 gpu_address, u64 cpu_address, u64 size) {
-                        Nx2BackSparse(gpu_address, cpu_address, size);
-                    },
-                    [this](u64 gpu_address, u64 cpu_address, u64 size) {
-                        Nx2SparseTile(gpu_address, cpu_address, size);
-                    });
+                if (!Nx2GpuMemoryRegistry::Get().AddListener(
+                        this,
+                        [this](u64 gpu_address, u64 cpu_address, u64 size) {
+                            return Nx2Map(gpu_address, cpu_address, size);
+                        },
+                        [this](u64 gpu_address, u64 size) { Nx2Unmap(gpu_address, size); },
+                        [this](u64 cpu_address, u64 size) { Nx2Release(cpu_address, size); },
+                        [this](u64 gpu_address, u64 size, bool create) {
+                            return Nx2Sparse(gpu_address, size, create);
+                        },
+                        [this](u64 gpu_address, u64 cpu_address, u64 size) {
+                            return Nx2BackSparse(gpu_address, cpu_address, size);
+                        },
+                        [this](u64 gpu_address, u64 cpu_address, u64 size) {
+                            return Nx2SparseTile(gpu_address, cpu_address, size);
+                        }) &&
+                    Core::SaveState::Enabled()) {
+                    RollbackNx2Init();
+                    return NvResult::MemoryMapFailed;
+                }
             }
             return result;
         }
@@ -135,16 +138,14 @@ void nvhost_as_gpu::OnOpen(NvCore::SessionId session_id, DeviceFD fd) {
     nx2_session = session_id;
 }
 
-void nvhost_as_gpu::Nx2Map(u64 gpu_address, u64 cpu_address, u64 size) {
+bool nvhost_as_gpu::Nx2Map(u64 gpu_address, u64 cpu_address, u64 size) {
     std::scoped_lock lock(mutex);
     auto* session = container.GetSession(nx2_session);
     if (!gmmu || session == nullptr) {
         LOG_ERROR(Service_NVDRV, "Switch 2 GPU mapping {:#x}+{:#x}: no address space or session",
                   gpu_address, size);
-        return;
+        return false;
     }
-    // The same CPU range is often mapped twice (at its own address and in a sparse region), so
-    // reuse its SMMU mapping.
     Nx2DeviceRange range{};
     if (const auto it = nx2_device_ranges.find({cpu_address, size}); it != nx2_device_ranges.end()) {
         range = it->second;
@@ -159,7 +160,6 @@ void nvhost_as_gpu::Nx2Map(u64 gpu_address, u64 cpu_address, u64 size) {
             }
             return address;
         };
-        // EDEN_NX2_PRIVATE_DEVICE_RANGES=1 (A/B aid): a range per address space.
         static const bool private_ranges = std::getenv("EDEN_NX2_PRIVATE_DEVICE_RANGES") != nullptr;
         if (private_ranges) {
             range = {allocate(), false};
@@ -171,20 +171,19 @@ void nvhost_as_gpu::Nx2Map(u64 gpu_address, u64 cpu_address, u64 size) {
         if (range.address == 0) {
             LOG_CRITICAL(Service_NVDRV, "Switch 2 GPU memory {:#x}+{:#x}: out of SMMU space",
                          cpu_address, size);
-            return;
+            return false;
         }
     }
     const DAddr device_address = range.address;
     nx2_device_ranges[{cpu_address, size}] = range;
     Nx2GpuMemoryRegistry::Get().RecordDeviceRange(cpu_address, size, device_address);
-    // On the GPU thread, like unmaps: a GMMU map takes the texture cache lock, and the callers hold
-    // nx2:gpu locks that the GPU thread takes under that lock (sparse blocks backed on write).
     system.GPU().MapInOrder(
         gpu_address, size, [gmmu = gmmu, gpu_address, device_address, size] {
             gmmu->Map(gpu_address, device_address, size, Tegra::PTEKind::PITCH, false);
         });
     LOG_DEBUG(Service_NVDRV, "Switch 2 GPU mapping {:#x}+{:#x} -> CPU {:#x}", gpu_address, size,
               cpu_address);
+    return true;
 }
 
 void nvhost_as_gpu::Nx2Unmap(u64 gpu_address, u64 size) {
@@ -192,7 +191,6 @@ void nvhost_as_gpu::Nx2Unmap(u64 gpu_address, u64 size) {
     if (!gmmu) {
         return;
     }
-    // The GPU thread may still be running command lists that use the range.
     system.GPU().RunInOrder([gmmu = gmmu, gpu_address, size] { gmmu->Unmap(gpu_address, size); });
     LOG_DEBUG(Service_NVDRV, "Switch 2 GPU unmapping {:#x}+{:#x}", gpu_address, size);
 }
@@ -207,12 +205,11 @@ void nvhost_as_gpu::Nx2Release(u64 cpu_address, u64 size) {
     nx2_device_ranges.erase(it);
     if (range.shared &&
         !Nx2GpuMemoryRegistry::Get().ReleaseDeviceRange(range.asid, cpu_address, size)) {
-        return; // another address space of the process still maps it
+        return;
     }
     auto* session = container.GetSession(nx2_session);
     auto* const mapper = range.heap && session != nullptr ? session->mapper.get() : nullptr;
     auto& smmu = system.Host1x().MemoryManager();
-    // Queued after the GPU unmaps of the range, so the GPU thread is done with it.
     system.GPU().RunInOrder([&smmu, mapper, range, cpu_address, size] {
         if (range.heap) {
             if (mapper != nullptr) {
@@ -226,77 +223,140 @@ void nvhost_as_gpu::Nx2Release(u64 cpu_address, u64 size) {
     LOG_DEBUG(Service_NVDRV, "Switch 2 released backing {:#x}+{:#x}", cpu_address, size);
 }
 
-void nvhost_as_gpu::Nx2Sparse(u64 gpu_address, u64 size, bool create) {
+void nvhost_as_gpu::RollbackNx2Init() {
+    std::scoped_lock lock(mutex);
+    auto& smmu = system.Host1x().MemoryManager();
+    auto* session = container.GetSession(nx2_session);
+    auto* const mapper = session != nullptr ? session->mapper.get() : nullptr;
+    auto old_gmmu = std::exchange(gmmu, nullptr);
+    auto old_sparse = std::exchange(nx2_sparse_ranges, {});
+    auto old_devices = std::exchange(nx2_device_ranges, {});
+    std::vector<std::pair<std::pair<u64, u64>, Nx2DeviceRange>> to_free;
+    to_free.reserve(old_devices.size());
+    for (const auto& [key, range] : old_devices) {
+        if (!range.shared) {
+            Nx2GpuMemoryRegistry::Get().ForgetDeviceRange(key.first, range.address);
+            to_free.emplace_back(key, range);
+        } else if (Nx2GpuMemoryRegistry::Get().ReleaseDeviceRange(range.asid, key.first,
+                                                                  key.second)) {
+            to_free.emplace_back(key, range);
+        }
+    }
+    if (old_gmmu || !old_sparse.empty() || !to_free.empty()) {
+        system.GPU().RunInOrder([old_gmmu = std::move(old_gmmu), &smmu, mapper,
+                                 old_sparse = std::move(old_sparse),
+                                 to_free = std::move(to_free)] {
+            for (const auto& [gpu_address, range] : old_sparse) {
+                if (old_gmmu) {
+                    old_gmmu->Unmap(gpu_address, range.first);
+                }
+                smmu.Unmap(range.second, range.first);
+                smmu.Free(range.second, Common::AlignUp(range.first, 0x20000));
+            }
+            for (const auto& [key, range] : to_free) {
+                if (range.heap) {
+                    if (mapper != nullptr) {
+                        mapper->Unmap(key.first, key.second);
+                    }
+                } else {
+                    smmu.Unmap(range.address, key.second);
+                    smmu.Free(range.address, Common::AlignUp(key.second, 0x20000));
+                }
+            }
+        });
+    }
+    vm.big_page_allocator.reset();
+    vm.small_page_allocator.reset();
+    vm.big_page_size = VM::DEFAULT_BIG_PAGE_SIZE;
+    vm.big_page_size_bits = static_cast<u32>(std::countr_zero<u32>(VM::DEFAULT_BIG_PAGE_SIZE));
+    vm.va_range_start = u64{VM::DEFAULT_BIG_PAGE_SIZE} << VM::VA_START_SHIFT;
+    vm.va_range_split = VM::DEFAULT_VA_SPLIT;
+    vm.va_range_end = VM::DEFAULT_VA_RANGE;
+    vm.initialised = false;
+    vm.absolute_big_page_limit = false;
+}
+
+bool nvhost_as_gpu::Nx2Sparse(u64 gpu_address, u64 size, bool create) {
     std::scoped_lock lock(mutex);
     if (!gmmu) {
-        return;
+        return false;
     }
     auto& smmu = system.Host1x().MemoryManager();
     const u64 device_size = Common::AlignUp(size, 0x20000);
     if (!create) {
         const auto it = nx2_sparse_ranges.find(gpu_address);
         if (it == nx2_sparse_ranges.end()) {
-            return;
+            return true;
         }
         const DAddr device_address = it->second.second;
         nx2_sparse_ranges.erase(it);
-        // After the command lists that may still use it.
         system.GPU().RunInOrder([gmmu = gmmu, &smmu, gpu_address, size, device_address,
                                  device_size] {
             gmmu->Unmap(gpu_address, size);
             smmu.Unmap(device_address, size);
             smmu.Free(device_address, device_size);
         });
-        return;
+        return true;
     }
     const DAddr device_address = smmu.Allocate(device_size);
     if (device_address == 0) {
         LOG_CRITICAL(Service_NVDRV, "Switch 2 sparse region {:#x}+{:#x}: out of SMMU space",
                      gpu_address, size);
-        return;
+        return false;
     }
     nx2_sparse_ranges[gpu_address] = {size, device_address};
-    // On the GPU thread, as in Nx2Map.
     system.GPU().MapInOrder(
         gpu_address, size, [gmmu = gmmu, gpu_address, device_address, size] {
             gmmu->Map(gpu_address, device_address, size, Tegra::PTEKind::PITCH, false);
         });
     LOG_DEBUG(Service_NVDRV, "Switch 2 sparse region {:#x}+{:#x} -> device {:#x}", gpu_address,
               size, device_address);
+    return true;
 }
 
-void nvhost_as_gpu::Nx2BackSparse(u64 gpu_address, u64 cpu_address, u64 size) {
+bool nvhost_as_gpu::Nx2BackSparse(u64 gpu_address, u64 cpu_address, u64 size) {
     std::scoped_lock lock(mutex);
     auto it = nx2_sparse_ranges.upper_bound(gpu_address);
     auto* session = container.GetSession(nx2_session);
     if (it == nx2_sparse_ranges.begin() || session == nullptr) {
-        return;
+        LOG_ERROR(Service_NVDRV,
+                  "Switch 2 sparse backing {:#x}+{:#x}: missing sparse region or session",
+                  gpu_address, size);
+        return false;
     }
     --it;
     const auto& [start, range] = *it;
     const auto& [region_size, device_address] = range;
     if (size > region_size || gpu_address - start > region_size - size) {
-        return;
+        LOG_ERROR(Service_NVDRV,
+                  "Switch 2 sparse backing {:#x}+{:#x}: outside sparse region {:#x}+{:#x}",
+                  gpu_address, size, start, region_size);
+        return false;
     }
     system.Host1x().MemoryManager().Map(device_address + (gpu_address - start), cpu_address, size,
                                         session->asid, true);
+    return true;
 }
 
-void nvhost_as_gpu::Nx2SparseTile(u64 gpu_address, u64 cpu_address, u64 size) {
+bool nvhost_as_gpu::Nx2SparseTile(u64 gpu_address, u64 cpu_address, u64 size) {
     std::scoped_lock lock(mutex);
     auto it = nx2_sparse_ranges.upper_bound(gpu_address);
     auto* session = container.GetSession(nx2_session);
-    if (it == nx2_sparse_ranges.begin() || session == nullptr) {
-        return;
+    if (!gmmu || it == nx2_sparse_ranges.begin() || session == nullptr) {
+        LOG_ERROR(Service_NVDRV,
+                  "Switch 2 sparse tile {:#x}+{:#x}: missing address space, region, or session",
+                  gpu_address, size);
+        return false;
     }
     --it;
     const auto& [start, range] = *it;
     const auto& [region_size, device_address] = range;
     if (size > region_size || gpu_address - start > region_size - size) {
-        return;
+        LOG_ERROR(Service_NVDRV,
+                  "Switch 2 sparse tile {:#x}+{:#x}: outside sparse region {:#x}+{:#x}",
+                  gpu_address, size, start, region_size);
+        return false;
     }
-    // In GPU-thread order: command lists submitted before the request still see the old tile.
-    // Publish cached writes before changing either translation or its device backing.
     const DAddr device = device_address + (gpu_address - start);
     const auto canonical = cpu_address != 0
                                ? Nx2GpuMemoryRegistry::Get().DeviceAddressOf(cpu_address, size)
@@ -317,14 +377,11 @@ void nvhost_as_gpu::Nx2SparseTile(u64 gpu_address, u64 cpu_address, u64 size) {
             }
             memory->Map(gpu_address, device, size, Tegra::PTEKind::PITCH, false);
         });
+    return true;
 }
 
 void nvhost_as_gpu::OnClose(DeviceFD fd) {}
 
-// NVGPU_AS_IOCTL_GET_SYNC_RO_MAP: Switch 2 NvRm (with characteristics flag 26) asks for the
-// read-only syncpoint shim, a GPU page whose u32 at id * sync_size reads as that syncpoint's
-// value; NVN waits on syncpoints through it and asserts without one. Same scheme as
-// changes.patch, placed on the last page of the VA range.
 NvResult nvhost_as_gpu::GetSyncRoMap(IoctlGetSyncRoMap& params) {
     std::scoped_lock lock(mutex);
     if (!vm.initialised || !gmmu) {
@@ -370,15 +427,11 @@ NvResult nvhost_as_gpu::AllocAsEx(IoctlAllocAsEx& params) {
         vm.va_range_start = params.big_page_size << VM::VA_START_SHIFT;
     }
 
-    // If this is unspecified then default values should be used
     if (params.va_range_start) {
         vm.va_range_start = params.va_range_start;
         vm.va_range_split = params.va_range_split;
         vm.va_range_end = params.va_range_end;
         if (vm.va_range_split == 0) {
-            // Switch 2 NvRm (flags 5, no big page size) asks for small pages over the whole range
-            // and then reserves 4 KiB VA up to 512 GiB. Keep a small big-page region past the end
-            // so both allocators stay valid.
             vm.va_range_split = vm.va_range_end;
             vm.va_range_end += 4ULL << 30;
             vm.absolute_big_page_limit = true;
@@ -393,8 +446,6 @@ NvResult nvhost_as_gpu::AllocAsEx(IoctlAllocAsEx& params) {
     vm.small_page_allocator.emplace(start_pages, end_pages);
 
     const auto start_big_pages{static_cast<u32>(vm.va_range_split >> vm.big_page_size_bits)};
-    // The Switch 1 layout passes the big-page region length as the limit (so the limit stays above
-    // the start there); a split past the region length needs the absolute end instead.
     const auto end_big_pages{static_cast<u32>(
         (vm.absolute_big_page_limit ? vm.va_range_end : vm.va_range_end - vm.va_range_split) >>
         vm.big_page_size_bits)};
@@ -436,6 +487,16 @@ NvResult nvhost_as_gpu::AllocateSpace(IoctlAllocSpace& params) {
 
     if ((params.flags & MappingFlags::Fixed) != MappingFlags::None) {
         allocator.AllocateFixed(static_cast<u32>(params.offset >> page_size_bits), params.pages);
+    } else if (const auto forced = std::exchange(savestate_offset, std::nullopt)) {
+        if (!CanForceOffsetLocked(*forced, params.pages, params.page_size, page_size_bits,
+                                  allocator)) {
+            LOG_ERROR(Service_NVDRV,
+                      "Save state: AllocateSpace forced offset {:#x} ({:#x} pages) is invalid",
+                      *forced, params.pages);
+            return NvResult::BadValue;
+        }
+        allocator.AllocateReplayed(static_cast<u32>(*forced >> page_size_bits), params.pages);
+        params.offset = *forced;
     } else {
         params.offset = static_cast<u64>(allocator.Allocate(params.pages)) << page_size_bits;
         if (!params.offset) {
@@ -461,6 +522,46 @@ NvResult nvhost_as_gpu::AllocateSpace(IoctlAllocSpace& params) {
     return NvResult::Success;
 }
 
+bool nvhost_as_gpu::CanForceOffsetLocked(u64 offset, u32 pages, u32 page_size, u32 page_size_bits,
+                                         const VM::Allocator& allocator) const {
+    if (offset == 0 || pages == 0 || !Common::IsAligned(offset, page_size)) {
+        return false;
+    }
+    const u64 start_page = offset >> page_size_bits;
+    const u64 va_start = allocator.GetVAStart();
+    const u64 va_limit = allocator.GetVALimit();
+    if (start_page < va_start || start_page > va_limit || pages > va_limit - start_page) {
+        return false;
+    }
+    const u64 end = offset + (static_cast<u64>(pages) << page_size_bits);
+    const auto overlaps = [offset, end](const auto& map, auto size_of) {
+        auto it = map.upper_bound(offset);
+        if (it != map.end() && it->first < end) {
+            return true;
+        }
+        if (it != map.begin()) {
+            --it;
+            if (it->first == offset || size_of(it->second) > offset - it->first) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (overlaps(allocation_map, [](const Allocation& a) { return a.size; })) {
+        return false;
+    }
+    if (overlaps(mapping_map, [this](const Mapping& m) {
+            if (m.fixed) {
+                return m.size;
+            }
+            const u32 ps = m.big_page ? vm.big_page_size : VM::YUZU_PAGESIZE;
+            return Common::AlignUp(m.size, ps);
+        })) {
+        return false;
+    }
+    return true;
+}
+
 bool nvhost_as_gpu::FreeMappingLocked(u64 offset) noexcept {
     if (auto const it = mapping_map.find(offset); it != mapping_map.end()) {
         auto const mapping = it->second;
@@ -472,8 +573,6 @@ bool nvhost_as_gpu::FreeMappingLocked(u64 offset) noexcept {
             allocator.Free(u32(mapping.offset >> page_size_bits), u32(aligned_size >> page_size_bits));
         }
         nvmap.UnpinHandle(mapping.handle);
-        // Sparse mappings shouldn't be fully unmapped, just returned to their sparse state
-        // Only FreeSpace can unmap them fully
         if (mapping.sparse_alloc) {
             gmmu->MapSparse(offset, mapping.size, mapping.big_page);
         } else {
@@ -500,7 +599,6 @@ NvResult nvhost_as_gpu::FreeSpace(IoctlFreeSpace& params) {
             if (!FreeMappingLocked(mapping_offset))
                 return NvResult::BadValue;
 
-        // Unset sparse flag if required
         if (allocation.sparse)
             gmmu->Unmap(params.offset, allocation.size);
 
@@ -573,7 +671,6 @@ NvResult nvhost_as_gpu::MapBufferEx(IoctlMapBufferEx& params) {
         return NvResult::BadValue;
     }
 
-    // Remaps a subregion of an existing mapping to a different PA
     if ((params.flags & MappingFlags::Remap) != MappingFlags::None) {
         if (auto const it = mapping_map.find(params.offset); it != mapping_map.end()) {
             auto const mapping = it->second;
@@ -629,7 +726,22 @@ NvResult nvhost_as_gpu::MapBufferEx(IoctlMapBufferEx& params) {
         u32 page_size{big_page ? vm.big_page_size : VM::YUZU_PAGESIZE};
         u32 page_size_bits{big_page ? vm.big_page_size_bits : VM::PAGE_SIZE_BITS};
 
-        params.offset = u64(allocator.Allocate(u32(Common::AlignUp(size, page_size) >> page_size_bits))) << page_size_bits;
+        const u64 full_pages = Common::AlignUp(size, page_size) >> page_size_bits;
+        const u32 pages = u32(full_pages);
+        if (const auto forced = std::exchange(savestate_offset, std::nullopt)) {
+            if (full_pages > (std::numeric_limits<u32>::max)() ||
+                !CanForceOffsetLocked(*forced, pages, page_size, page_size_bits, allocator)) {
+                LOG_ERROR(Service_NVDRV,
+                          "Save state: MapBufferEx forced offset {:#x} ({:#x} pages) is invalid",
+                          *forced, pages);
+                nvmap.UnpinHandle(params.handle);
+                return NvResult::BadValue;
+            }
+            allocator.AllocateReplayed(u32(*forced >> page_size_bits), pages);
+            params.offset = *forced;
+        } else {
+            params.offset = u64(allocator.Allocate(pages)) << page_size_bits;
+        }
         if (!params.offset) {
             ASSERT_MSG(false, "Failed to allocate free space in the GPU AS!");
             return NvResult::InsufficientMemory;
@@ -659,8 +771,6 @@ NvResult nvhost_as_gpu::UnmapBuffer(IoctlUnmapBuffer& params) {
             allocator.Free(u32(mapping.offset >> page_size_bits), u32(mapping.size >> page_size_bits));
         }
 
-        // Sparse mappings shouldn't be fully unmapped, just returned to their sparse state
-        // Only FreeSpace can unmap them fully
         if (mapping.sparse_alloc) {
             gmmu->MapSparse(params.offset, mapping.size, mapping.big_page);
         } else {
@@ -677,6 +787,10 @@ NvResult nvhost_as_gpu::UnmapBuffer(IoctlUnmapBuffer& params) {
 NvResult nvhost_as_gpu::BindChannel(IoctlBindChannel& params) {
     LOG_DEBUG(Service_NVDRV, "called, fd={:X}", params.fd);
 
+    if (Core::SaveState::Enabled() && module.GetJournalDevice(params.fd) != JournalDevice::Gpu) {
+        LOG_ERROR(Service_NVDRV, "BindChannel: fd {} is not an open GPU channel", params.fd);
+        return NvResult::BadParameter;
+    }
     auto gpu_channel_device = module.GetDevice<nvhost_gpu>(params.fd);
     gpu_channel_device->channel_state->memory_manager = gmmu;
     return NvResult::Success;
@@ -740,4 +854,4 @@ Kernel::KEvent* nvhost_as_gpu::QueryEvent(u32 event_id) {
     return nullptr;
 }
 
-} // namespace Service::Nvidia::Devices
+}

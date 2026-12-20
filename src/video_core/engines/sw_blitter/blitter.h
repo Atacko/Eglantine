@@ -24,4 +24,4 @@ private:
     std::unique_ptr<BlitEngineImpl> impl;
 };
 
-} // namespace Tegra::Engines::Blitter
+}

@@ -99,4 +99,4 @@ Result IHomeMenuFunctions::IsForceTerminateApplicationDisabledForDebug(
     R_SUCCEED();
 }
 
-} // namespace Service::AM
+}

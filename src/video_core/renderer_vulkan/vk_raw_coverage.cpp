@@ -40,8 +40,6 @@ RawCoverageRings::RawCoverageRings(const Device& device, MemoryAllocator& alloca
     };
     for (Ring& ring : rings) {
         ring.buffer = allocator.CreateBuffer(create_info, MemoryUsage::Download);
-        // The GPU adds to the counter while the host stamps the present number next to it: a
-        // flush of non-coherent memory would write the whole range back over the GPU's records.
         if (!ring.buffer.IsHostCoherent()) {
             LOG_WARNING(HW_GPU, "[raw] coverage off: no host-coherent readback memory{}",
                         path_field);
@@ -109,8 +107,6 @@ const RawCoverageRings::Window* RawCoverageRings::Poll(std::chrono::steady_clock
         pending_tick = old.last_tick;
         return &pending_window;
     }
-    // The shaders' writes to the old ring become visible to the host once this completes (and
-    // every earlier use of the ring has).
     queue.HostReadBarrier();
     pending_tick = (std::max)(old.last_tick, queue.CurrentTick());
     return nullptr;
@@ -163,4 +159,4 @@ bool SchedulerRawCoverageQueue::IsDone(u64 tick) {
     return scheduler.IsFree(tick);
 }
 
-} // namespace Vulkan
+}

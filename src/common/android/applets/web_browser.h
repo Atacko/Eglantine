@@ -27,4 +27,4 @@ public:
 void InitJNI(JNIEnv* env);
 void CleanupJNI(JNIEnv* env);
 
-} // namespace Common::Android::WebBrowser
+}

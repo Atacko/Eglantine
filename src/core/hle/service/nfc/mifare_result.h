@@ -17,4 +17,4 @@ constexpr Result ResultNfcDisabled(ErrorModule::NFCMifare, 80);
 constexpr Result ResultTagRemoved(ErrorModule::NFCMifare, 97);
 constexpr Result ResultNotAMifare(ErrorModule::NFCMifare, 288);
 
-} // namespace Service::NFC::Mifare
+}

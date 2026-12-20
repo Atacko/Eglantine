@@ -17,7 +17,6 @@ class System;
 }
 
 namespace std {
-// Hash used to create lists from AlbumFileId data
 template <>
 struct hash<Service::Capture::AlbumFileId> {
     size_t operator()(const Service::Capture::AlbumFileId& pad_id) const noexcept {
@@ -34,7 +33,7 @@ struct hash<Service::Capture::AlbumFileId> {
     }
 };
 
-} // namespace std
+}
 
 namespace Service::Capture {
 
@@ -93,4 +92,4 @@ private:
     Core::System& system;
 };
 
-} // namespace Service::Capture
+}

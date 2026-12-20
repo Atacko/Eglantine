@@ -30,7 +30,7 @@ std::string CurrentExceptionType() {
     return "of unknown type";
 }
 
-} // namespace
+}
 
 std::optional<std::string> TryGetHostTimeZone() {
 #if __cpp_lib_chrono >= 201907L && !defined(MINGW)
@@ -41,6 +41,10 @@ std::optional<std::string> TryGetHostTimeZone() {
     }
 #endif
     return std::nullopt;
+}
+
+[[noreturn]] void ThrowUnicodeConversionError(const char* message) {
+    throw std::range_error{message};
 }
 
 void ReportUncaughtException(const std::exception_ptr& exception) {
@@ -74,9 +78,8 @@ void TryAppendRingLine(std::mutex& mutex, const std::atomic<std::size_t>& capaci
             lines.pop_front();
         }
     } catch (const std::exception&) {
-        // The log ring is best effort, including when memory is exhausted.
     }
 }
 
-} // namespace Log
-} // namespace Common
+}
+}

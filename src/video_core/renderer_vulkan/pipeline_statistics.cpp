@@ -98,4 +98,4 @@ void PipelineStatistics::Report() const {
              report);
 }
 
-} // namespace Vulkan
+}

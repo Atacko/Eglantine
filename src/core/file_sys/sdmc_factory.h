@@ -12,7 +12,6 @@ namespace FileSys {
 class RegisteredCache;
 class PlaceholderCache;
 
-/// File system interface to the SDCard archive
 class SDMCFactory {
 public:
     explicit SDMCFactory(VirtualDir sd_dir_, VirtualDir sd_mod_dir_);
@@ -39,4 +38,4 @@ private:
     std::unique_ptr<PlaceholderCache> placeholder;
 };
 
-} // namespace FileSys
+}

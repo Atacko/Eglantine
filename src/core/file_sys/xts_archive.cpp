@@ -179,4 +179,4 @@ VirtualDir NAX::GetParentDirectory() const {
     return file->GetContainingDirectory();
 }
 
-} // namespace FileSys
+}

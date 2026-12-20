@@ -33,7 +33,7 @@ constexpr float BASE_ICON_BUTTON_SIZE = 36.0f;
 [[maybe_unused]] constexpr float BASE_WIDTH = 1280.0f;
 constexpr float BASE_HEIGHT = 720.0f;
 
-} // Anonymous namespace
+}
 
 QtSoftwareKeyboardDialog::QtSoftwareKeyboardDialog(
     QWidget* parent, Core::System& system_, bool is_inline_,
@@ -364,7 +364,6 @@ QtSoftwareKeyboardDialog::QtSoftwareKeyboardDialog(
         });
     }
 
-    // TODO (Morph): Remove this when InputInterpreter no longer relies on the HID backend
     if (system.IsPoweredOn()) {
         input_interpreter = std::make_unique<InputInterpreter>(system);
     }
@@ -487,14 +486,12 @@ void QtSoftwareKeyboardDialog::open() {
         const auto* const curr_button =
             keyboard_buttons[static_cast<std::size_t>(bottom_osk_index)][row][column];
 
-        // This is a workaround for setFocus() randomly not showing focus in the UI
         QCursor::setPos(curr_button->mapToGlobal(curr_button->rect().center()));
         break;
     }
     case BottomOSKIndex::NumberPad: {
         const auto* const curr_button = numberpad_buttons[row][column];
 
-        // This is a workaround for setFocus() randomly not showing focus in the UI
         QCursor::setPos(curr_button->mapToGlobal(curr_button->rect().center()));
         break;
     }
@@ -506,8 +503,6 @@ void QtSoftwareKeyboardDialog::open() {
 }
 
 void QtSoftwareKeyboardDialog::reject() {
-    // Pressing the ESC key in a dialog calls QDialog::reject().
-    // We will override this behavior to the "Cancel" action on the software keyboard.
     TranslateButtonPress(Core::HID::NpadButton::X);
 }
 
@@ -576,7 +571,6 @@ void QtSoftwareKeyboardDialog::MoveAndResizeWindow(QPoint pos, QSize size) {
     QDialog::move(pos);
     QDialog::resize(size);
 
-    // High DPI
     const float dpi_scale = screen()->logicalDotsPerInch() / 96.0f;
 
     RescaleKeyboardElements(size.width(), size.height(), dpi_scale);
@@ -1152,10 +1146,7 @@ void QtSoftwareKeyboardDialog::NormalKeyboardButtonClicked(QPushButton* button) 
         ui->line_edit_osk->insert(button->text());
     }
 
-    // Revert the keyboard to lowercase if the shift key is active.
     if (bottom_osk_index == BottomOSKIndex::UpperCase && !caps_lock_enabled) {
-        // This is set to true since ChangeBottomOSKIndex will change bottom_osk_index to LowerCase
-        // if bottom_osk_index is UpperCase and caps_lock_enabled is true.
         caps_lock_enabled = true;
         ChangeBottomOSKIndex();
     }
@@ -1211,10 +1202,7 @@ void QtSoftwareKeyboardDialog::InlineKeyboardButtonClicked(QPushButton* button) 
     const auto button_text = button->text();
     InlineTextInsertString(Common::U16StringFromBuffer(button_text.utf16(), button_text.size()));
 
-    // Revert the keyboard to lowercase if the shift key is active.
     if (bottom_osk_index == BottomOSKIndex::UpperCase && !caps_lock_enabled) {
-        // This is set to true since ChangeBottomOSKIndex will change bottom_osk_index to LowerCase
-        // if bottom_osk_index is UpperCase and caps_lock_enabled is true.
         caps_lock_enabled = true;
         ChangeBottomOSKIndex();
     }
@@ -1235,11 +1223,6 @@ void QtSoftwareKeyboardDialog::InlineTextInsertString(std::u16string_view string
 }
 
 void QtSoftwareKeyboardDialog::SetupMouseHover() {
-    // setFocus() has a bug where continuously changing focus will cause the focus UI to
-    // mysteriously disappear. A workaround we have found is using the mouse to hover over
-    // the buttons to act in place of the button focus. As a result, we will have to set
-    // a blank cursor when hovering over all the buttons and set a no focus policy so the
-    // buttons do not stay in focus in addition to the mouse hover.
     for (auto* button : all_buttons) {
         button->setCursor(QCursor(Qt::BlankCursor));
         button->setFocusPolicy(Qt::NoFocus);
@@ -1383,7 +1366,6 @@ void QtSoftwareKeyboardDialog::TranslateButtonPress(Core::HID::NpadButton button
 }
 
 void QtSoftwareKeyboardDialog::MoveButtonDirection(Direction direction) {
-    // Changes the row or column index depending on the direction.
     auto move_direction = [this, direction](std::size_t max_rows, std::size_t max_columns) {
         switch (direction) {
         case Direction::Left:
@@ -1403,7 +1385,6 @@ void QtSoftwareKeyboardDialog::MoveButtonDirection(Direction direction) {
         }
     };
 
-    // Store the initial row and column.
     const auto initial_row = row;
     const auto initial_column = column;
 
@@ -1417,7 +1398,6 @@ void QtSoftwareKeyboardDialog::MoveButtonDirection(Direction direction) {
         auto* curr_button = keyboard_buttons[index][row][column];
 
         while (!curr_button || !curr_button->isEnabled() || curr_button == prev_button) {
-            // If we returned back to where we started from, break the loop.
             if (row == initial_row && column == initial_column) {
                 break;
             }
@@ -1426,7 +1406,6 @@ void QtSoftwareKeyboardDialog::MoveButtonDirection(Direction direction) {
             curr_button = keyboard_buttons[index][row][column];
         }
 
-        // This is a workaround for setFocus() randomly not showing focus in the UI
         QCursor::setPos(curr_button->mapToGlobal(curr_button->rect().center()));
         break;
     }
@@ -1436,7 +1415,6 @@ void QtSoftwareKeyboardDialog::MoveButtonDirection(Direction direction) {
         auto* curr_button = numberpad_buttons[row][column];
 
         while (!curr_button || !curr_button->isEnabled() || curr_button == prev_button) {
-            // If we returned back to where we started from, break the loop.
             if (row == initial_row && column == initial_column) {
                 break;
             }
@@ -1445,7 +1423,6 @@ void QtSoftwareKeyboardDialog::MoveButtonDirection(Direction direction) {
             curr_button = numberpad_buttons[row][column];
         }
 
-        // This is a workaround for setFocus() randomly not showing focus in the UI
         QCursor::setPos(curr_button->mapToGlobal(curr_button->rect().center()));
         break;
     }

@@ -43,7 +43,7 @@ const std::vector<u64>& List() {
     return list;
 }
 
-} // namespace
+}
 
 bool Listed(u64 present) {
     const std::vector<u64>& list = List();
@@ -63,4 +63,4 @@ bool Periodic() {
     return periodic;
 }
 
-} // namespace Common::FrameCapture
+}

@@ -19,4 +19,4 @@ std::string ReadableBytesSize(u64 size);
 
 u64 DataDirSize(DataDir dir);
 
-}; // namespace FrontendCommon::DataManager
+};

@@ -28,7 +28,7 @@ namespace Tegra {
 namespace Control {
 struct ChannelState;
 }
-} // namespace Tegra
+}
 
 namespace Service::Nvidia {
 
@@ -36,10 +36,10 @@ namespace NvCore {
 class Container;
 class NvMap;
 class SyncpointManager;
-} // namespace NvCore
+}
 
 class EventInterface;
-} // namespace Service::Nvidia
+}
 
 namespace Service::Nvidia::Devices {
 
@@ -62,6 +62,19 @@ public:
     void OnClose(DeviceFD fd) override;
 
     Kernel::KEvent* QueryEvent(u32 event_id) override;
+
+    std::optional<u32> GetChannelSyncpoint() const override {
+        return channel_syncpoint;
+    }
+    bool SetChannelSyncpoint(u32 id) override {
+        channel_syncpoint = id;
+        return true;
+    }
+
+    [[nodiscard]] Tegra::Control::ChannelState& GetChannelStateForSaveState() {
+        return *channel_state;
+    }
+    bool InitChannelForSaveState();
 
 private:
     friend class nvhost_as_gpu;
@@ -103,7 +116,7 @@ private:
 
     struct IoctlZCullBind {
         u64_le gpu_va{};
-        u32_le mode{}; // 0=global, 1=no_ctxsw, 2=separate_buffer, 3=part_of_regular_buf
+        u32_le mode{};
         INSERT_PADDING_WORDS(1);
     };
     static_assert(sizeof(IoctlZCullBind) == 16, "IoctlZCullBind is incorrect size");
@@ -111,7 +124,7 @@ private:
     struct IoctlSetErrorNotifier {
         u64_le offset{};
         u64_le size{};
-        u32_le mem{}; // nvmap object handle
+        u32_le mem{};
         INSERT_PADDING_WORDS(1);
     };
     static_assert(sizeof(IoctlSetErrorNotifier) == 24, "IoctlSetErrorNotifier is incorrect size");
@@ -128,7 +141,7 @@ private:
     static_assert(sizeof(IoctlSetTimeslice) == 4, "IoctlSetTimeslice is incorrect size");
 
     struct IoctlEventIdControl {
-        u32_le cmd{}; // 0=disable, 1=enable, 2=clear
+        u32_le cmd{};
         u32_le id{};
     };
     static_assert(sizeof(IoctlEventIdControl) == 8, "IoctlEventIdControl is incorrect size");
@@ -137,7 +150,7 @@ private:
         u64_le timestamp{};
         u32_le info32{};
         u16_le info16{};
-        u16_le status{}; // always 0xFFFF
+        u16_le status{};
     };
     static_assert(sizeof(IoctlGetErrorNotification) == 16,
                   "IoctlGetErrorNotification is incorrect size");
@@ -145,40 +158,39 @@ private:
     static_assert(sizeof(NvFence) == 8, "Fence is incorrect size");
 
     struct IoctlAllocGpfifoEx {
-        u32_le num_entries{}; // in
-        u32_le num_jobs{};    // in
-        u32_le flags{};       // in
-        NvFence fence_out{};  // out
-        std::array<u32_le, 3> reserved{};   // in and ingored (for now) according to switch brew
+        u32_le num_entries{};
+        u32_le num_jobs{};
+        u32_le flags{};
+        NvFence fence_out{};
+        std::array<u32_le, 3> reserved{};
     };
     static_assert(sizeof(IoctlAllocGpfifoEx) == 32, "IoctlAllocGpfifoEx2 is incorrect size");
 
     struct IoctlAllocObjCtx {
-        u32_le class_num{}; // 0x902D=2d, 0xB197=3d, 0xB1C0=compute, 0xA140=kepler, 0xB0B5=DMA,
-                            // 0xB06F=channel_gpfifo
+        u32_le class_num{};
         u32_le flags{};
-        u64_le obj_id{}; // (ignored) used for FREE_OBJ_CTX ioctl, which is not supported
+        u64_le obj_id{};
     };
     static_assert(sizeof(IoctlAllocObjCtx) == 16, "IoctlAllocObjCtx is incorrect size");
 
     struct IoctlSubmitGpfifo {
-        u64_le address{};     // pointer to gpfifo entry structs
-        u32_le num_entries{}; // number of fence objects being submitted
+        u64_le address{};
+        u32_le num_entries{};
         union {
             u32_le raw;
-            BitField<0, 1, u32_le> fence_wait;      // append a wait sync_point to the list
-            BitField<1, 1, u32_le> fence_increment; // append an increment to the list
-            BitField<2, 1, u32_le> new_hw_format;   // mostly ignored
-            BitField<4, 1, u32_le> suppress_wfi;    // suppress wait for interrupt
-            BitField<8, 1, u32_le> increment_value; // increment the returned fence
+            BitField<0, 1, u32_le> fence_wait;
+            BitField<1, 1, u32_le> fence_increment;
+            BitField<2, 1, u32_le> new_hw_format;
+            BitField<4, 1, u32_le> suppress_wfi;
+            BitField<8, 1, u32_le> increment_value;
         } flags;
-        NvFence fence{}; // returned new fence object for others to wait on
+        NvFence fence{};
     };
     static_assert(sizeof(IoctlSubmitGpfifo) == 16 + sizeof(NvFence),
                   "IoctlSubmitGpfifo is incorrect size");
 
     struct IoctlGetWaitbase {
-        u32 unknown{}; // seems to be ignored? Nintendo added this
+        u32 unknown{};
         u32 value{};
     };
     static_assert(sizeof(IoctlGetWaitbase) == 8, "IoctlGetWaitbase is incorrect size");
@@ -225,11 +237,10 @@ private:
     u32 channel_syncpoint;
     std::mutex channel_mutex;
 
-    // Events
     Kernel::KEvent* sm_exception_breakpoint_int_report_event;
     Kernel::KEvent* sm_exception_breakpoint_pause_report_event;
     Kernel::KEvent* error_notifier_event;
     std::map<u32, Kernel::KEvent*> nx2_events;
 };
 
-} // namespace Service::Nvidia::Devices
+}

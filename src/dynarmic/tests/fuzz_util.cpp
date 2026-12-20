@@ -43,7 +43,6 @@ InstructionGenerator::InstructionGenerator(const char* format) {
     ASSERT(format_len == 16 || format_len == 32);
 
     if (format_len == 16) {
-        // Begin with 16 zeros
         mask |= 0xFFFF0000;
     }
 
@@ -58,7 +57,6 @@ InstructionGenerator::InstructionGenerator(const char* format) {
             mask |= bit;
             break;
         default:
-            // Do nothing
             break;
         }
     }

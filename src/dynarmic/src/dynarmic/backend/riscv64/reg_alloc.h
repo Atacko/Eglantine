@@ -188,4 +188,4 @@ void RAReg<T>::Realize() {
     reg = T{write ? reg_alloc.RealizeWriteImpl<kind>(value.GetInst()) : reg_alloc.RealizeReadImpl<kind>(value)};
 }
 
-}  // namespace Dynarmic::Backend::RV64
+}

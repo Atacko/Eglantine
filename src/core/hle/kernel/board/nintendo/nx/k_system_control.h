@@ -15,26 +15,19 @@
 namespace Kernel {
 class KernelCore;
 class KResourceLimit;
-} // namespace Kernel
+}
 
 namespace Kernel::Board::Nintendo::Nx {
 
 class KSystemControl {
 public:
-    // This can be overridden as needed.
-    static constexpr size_t SecureAppletMemorySize = 4 * 1024 * 1024; // 4_MB
+    static constexpr size_t SecureAppletMemorySize = 4 * 1024 * 1024;
 
-    // Extra DRAM on the 12 GB layout for memory the Switch 2 graphics server keeps itself (nx2:gpu
-    // 214 GPU-only regions). It sits in the non-secure system pool, outside the application pool.
-    // GPU-only regions get memory only where guest memory is written and sparse regions take
-    // their tiles from the game's own memory (216), so much less of it is used (title 1: ~1.1 GiB,
-    // all of it at boot); all of it counts against the host's commit limit from boot.
-    static constexpr size_t Nx2GraphicsServerMemorySize = 2ULL * 1024 * 1024 * 1024; // 2_GiB
+    static constexpr size_t Nx2GraphicsServerMemorySize = 2ULL * 1024 * 1024 * 1024;
 
 public:
     class Init {
     public:
-        // Initialization.
         static std::size_t GetRealMemorySize();
         static std::size_t GetIntendedMemorySize();
         static KPhysicalAddress GetKernelPhysicalBaseAddress(KPhysicalAddress base_address);
@@ -44,19 +37,16 @@ public:
         static std::size_t GetMinimumNonSecureSystemPoolSize();
     };
 
-    // Randomness.
     static u64 GenerateRandomRange(u64 min, u64 max);
 
-    // Secure Memory.
     static size_t CalculateRequiredSecureMemorySize(size_t size, u32 pool);
     static Result AllocateSecureMemory(KernelCore& kernel, KVirtualAddress* out, size_t size,
                                        u32 pool);
     static void FreeSecureMemory(KernelCore& kernel, KVirtualAddress address, size_t size,
                                  u32 pool);
 
-    // Insecure Memory.
     static KResourceLimit* GetInsecureMemoryResourceLimit(KernelCore& kernel);
     static u32 GetInsecureMemoryPool();
 };
 
-} // namespace Kernel::Board::Nintendo::Nx
+}

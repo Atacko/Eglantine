@@ -30,7 +30,6 @@ public:
     ~KLightServerSession();
 
     void Initialize(KLightSession* parent) {
-        // Set member variables. */
         m_parent = parent;
     }
 
@@ -49,4 +48,4 @@ private:
     void CleanupRequests(KernelCore& kernel);
 };
 
-} // namespace Kernel
+}

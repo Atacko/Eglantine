@@ -225,7 +225,6 @@ bool ScalarFPConvertWithRound(TranslatorVisitor& v, Imm<4> immh, Imm<3> immb, Ve
         return v.ReservedValue();
     }
 
-    // TODO: We currently don't handle FP16, so bail like the ARM reference manual allows.
     if ((immh_value & 0b1110) == 0b0010) {
         return v.ReservedValue();
     }
@@ -266,7 +265,7 @@ bool ScalarFPConvertWithRound(TranslatorVisitor& v, Imm<4> immh, Imm<3> immb, Ve
     v.V_scalar(esize, Vd, result);
     return true;
 }
-}  // Anonymous namespace
+}
 
 bool TranslatorVisitor::FCVTZS_fix_1(Imm<4> immh, Imm<3> immb, Vec Vn, Vec Vd) {
     return ScalarFPConvertWithRound(*this, immh, immb, Vn, Vd, SignednessSSSBI::Signed, FloatConversionDirection::FloatToFixed, FP::RoundingMode::TowardsZero);
@@ -375,4 +374,4 @@ bool TranslatorVisitor::USRA_1(Imm<4> immh, Imm<3> immb, Vec Vn, Vec Vd) {
     return ShiftRight(*this, immh, immb, Vn, Vd, ShiftExtraBehavior::Accumulate, SignednessSSSBI::Unsigned);
 }
 
-}  // namespace Dynarmic::A64
+}

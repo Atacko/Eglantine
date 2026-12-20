@@ -1,0 +1,42 @@
+name: comment-lint
+
+on:
+  pull_request:
+  push:
+    branches:
+      - nx2
+      - nx2-experimental
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: comment-lint-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  comment-lint:
+    name: Comment ratchet
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Test comment lint
+        run: python3 -I tools/test_comment_lint.py
+
+      - name: Check comments
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ -n "$BASE_SHA" ]; then
+            git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags origin "$BASE_SHA"
+            python3 -I tools/comment-lint.py --check --baseline-ref "$BASE_SHA"
+          else
+            python3 -I tools/comment-lint.py --check
+          fi

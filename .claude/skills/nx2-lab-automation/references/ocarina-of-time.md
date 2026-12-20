@@ -1,9 +1,10 @@
 # The Legend of Zelda: Ocarina of Time (Switch 2, NUP)
 
-- Game: `/run/media/kraibse/SOINC/emulation/Switch 2/games/The Legend of Zelda Ocarina of TIme [04004860224DEC000].nup`
-  (a standalone update NUP; boots the update program directly). Shader cache key `0400486024dec000`.
-- Firmware: `/run/media/kraibse/SOINC/emulation/Switch 2/firmware/firmware` (user-provided).
-- Shader dumps: `~/Documents/hermes/eglantine/oot-shader-dump` (all 1937 lowered as of 6b934346d7).
+- Game: set `EGLANTINE_OOT_NUP` to a standalone update NUP for title `0400486024DEC000`; it boots
+  the update program directly. Shader cache key `0400486024dec000`.
+- Firmware: user-provided; configure your firmware directory in Eglantine. It is not repository data.
+- Shader dumps: set `EGLANTINE_SHADER_DUMP_DIR` to a writable directory (all 1937 lowered as of
+  6b934346d7).
 
 ## Reaching a scene
 

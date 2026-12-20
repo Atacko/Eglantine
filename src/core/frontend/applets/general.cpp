@@ -59,4 +59,4 @@ void DefaultPhotoViewerApplet::ShowAllPhotos(std::function<void()> finished) con
     finished();
 }
 
-} // namespace Core::Frontend
+}

@@ -4,16 +4,23 @@ Use this when you need to review logs to investigate an issue or provide them to
 
 **[See here](https://evilperson1337.notion.site/How-to-Access-Logs-2b057c2edaf68105a281fe1688a332d4) for an illustrated guide.**
 
+Repeated unmapped memory writes are sampled by access type. The log includes the first
+1,000 occurrences and then one every 100,000. The number in parentheses starts at zero.
+For NVN titles the log reports the detected SDK buffer pool field offset. A nonzero offset
+means the emulator also writes the pool pointer into the guest buffer for direct reads.
+Missing texture messages include the shader, slot and pool information for the first
+few zero and nonzero texture IDs in each boot.
+
 ## Log locations
 
-The main log file is `eden_log.txt` in the application's `log` directory. Its parent data directory depends on the platform and whether a portable `user` directory is present:
+The main log file is `eglantine_log.txt` in the application's `log` directory. Its parent data directory depends on the platform and whether a portable `user` directory is present:
 
-| Platform | Default data directory | Main log file |
-| --- | --- | --- |
-| Windows | `%APPDATA%\eglantine` | `%APPDATA%\eglantine\log\eden_log.txt` |
-| Linux / Steam Deck | `$XDG_DATA_HOME/eglantine` (by default `~/.local/share/eglantine`) | `<data directory>/log/eden_log.txt` |
-| Android | App-specific data directory | `log/eden_log.txt` within the app data directory |
-| Portable install | `user` beside the application (Windows) or in the current working directory (Linux) | `<user directory>/log/eden_log.txt` |
+| Platform           | Default data directory                                                              | Main log file                                         |
+| ------------------ | ----------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Windows            | `%APPDATA%\eglantine`                                                               | `%APPDATA%\eglantine\log\eglantine_log.txt`           |
+| Linux / Steam Deck | `$XDG_DATA_HOME/eglantine` (by default `~/.local/share/eglantine`)                  | `<data directory>/log/eglantine_log.txt`              |
+| Android            | App-specific data directory                                                         | `log/eglantine_log.txt` within the app data directory |
+| Portable install   | `user` beside the application (Windows) or in the current working directory (Linux) | `<user directory>/log/eglantine_log.txt`              |
 
 On Windows and Linux, a `user` directory takes priority over the default location. On Android, the app's current data directory is used. The Qt application also offers **File > Open Eglantine Folders > Log Folder**; in Debug settings, **Open Log Location** opens the same directory.
 
@@ -23,14 +30,16 @@ Android users can use **Settings > Share Debug Logs** to save or share logs with
 
 In the Qt app, open **Emulation > Configure... > Debug** to access the logging controls. The Debug tab also has **Censor username in logs**, which replaces the local username in file logs when enabled.
 
-| Control | Effect |
-| --- | --- |
-| Global Log Filter | Filters messages written by the logger. The default filter is `*:Info`. |
+| Control             | Effect                                                                     |
+| ------------------- | -------------------------------------------------------------------------- |
+| Global Log Filter   | Filters messages written by the logger. The default filter is `*:Info`.    |
 | Show Log in Console | Enables console output; it does not change which messages pass the filter. |
-| GPU Logging/Level | Controls separate GPU logs: Off, Errors, Standard, Verbose, or All. |
+| GPU Logging/Level   | Controls separate GPU logs: Off, Errors, Standard, Verbose, or All.        |
 
-The main log is rotated on startup to `eden_log.txt.old.txt`. The GPU log, when enabled, is `eden_gpu.log` in the same directory.
+The main log is rotated on startup to `eglantine_log.txt.old.txt`. The GPU log, when enabled, is `eden_gpu.log` in the same directory.
 
 :::warning[Before sharing logs]
 Review logs before posting them publicly. Logs may contain keys, personal data, or other sensitive information; remove those details before sharing.
 :::
+
+On Windows, Eglantine sends a copy of each message to the debugger only while a debugger is attached. The log file remains available without one.

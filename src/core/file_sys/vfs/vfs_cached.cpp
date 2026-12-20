@@ -60,4 +60,4 @@ VirtualDir CachedVfsDirectory::GetParentDirectory() const {
     return parent;
 }
 
-} // namespace FileSys
+}

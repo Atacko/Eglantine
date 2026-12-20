@@ -26,8 +26,37 @@ add_library(core STATIC
     core_timing.h
     cpu_manager.cpp
     cpu_manager.h
+    det_mode.cpp
+    det_mode.h
     launch_params.cpp
     launch_params.h
+    savestate/core_timing_state.cpp
+    savestate/core_timing_state.h
+    savestate/cpu_state.cpp
+    savestate/cpu_state.h
+    savestate/driver_globals.cpp
+    savestate/gpu_state.cpp
+    savestate/gpu_state.h
+    savestate/driver_globals.h
+    savestate/enabled.cpp
+    savestate/enabled.h
+    savestate/kernel_state.cpp
+    savestate/kernel_state.h
+    savestate/nvn_state.cpp
+    savestate/nvn_state.h
+    savestate/page_table_state.cpp
+    savestate/page_table_state.h
+    savestate/exception_boundary.cpp
+    savestate/exception_boundary.h
+    savestate/process_memory.cpp
+    savestate/process_memory.h
+    savestate/savestate.cpp
+    savestate/savestate.h
+    savestate/service_inventory.cpp
+    savestate/service_inventory.h
+    savestate/service_state.cpp
+    savestate/service_state.h
+    savestate/service_state_blobs.h
     crypto/aes_util.cpp
     crypto/aes_util.h
     crypto/ctr_encryption_layer.cpp
@@ -45,6 +74,8 @@ add_library(core STATIC
     debugger/debugger.cpp
     debugger/debugger.h
     debugger/debugger_interface.h
+    debugger/det_log.cpp
+    debugger/det_log.h
     debugger/gdbstub.cpp
     debugger/gdbstub.h
     debugger/gdbstub_arch.cpp
@@ -704,6 +735,7 @@ add_library(core STATIC
     hle/service/filesystem/fsp/fs_i_save_data_info_reader.h
     hle/service/filesystem/fsp/fs_i_storage.cpp
     hle/service/filesystem/fsp/fs_i_storage.h
+    hle/service/filesystem/fsp/fs_read_timing.h
     hle/service/filesystem/fsp/fsp_ldr.cpp
     hle/service/filesystem/fsp/fsp_ldr.h
     hle/service/filesystem/fsp/fsp_pr.cpp
@@ -932,6 +964,9 @@ add_library(core STATIC
     hle/service/nvdrv/devices/nvmap.cpp
     hle/service/nvdrv/devices/nvmap.h
     hle/service/nvdrv/devices/nx2_stub_device.h
+    hle/service/nvdrv/ioctl_journal.cpp
+    hle/service/nvdrv/ioctl_journal.h
+    hle/service/nvdrv/ioctl_journal_boundary.cpp
     hle/service/nvdrv/nvdata.h
     hle/service/nvdrv/nvdrv.cpp
     hle/service/nvdrv/nvdrv.h
@@ -1104,9 +1139,14 @@ add_library(core STATIC
     hle/service/nx2_streamplay.h
     hle/service/nx2_stub_interface.h
     hle/service/nx2_gsv.h
+    hle/service/nx2_present.h
+    hle/service/nx2_movie_pacing.h
+    hle/service/nx2_video_input_queue.h
+    hle/service/nx2_video_ready.h
     hle/service/nx2_native_image_directory.h
     hle/service/nx2_native_pool.h
     hle/service/nx2_frame_interval.h
+    hle/service/nx2_frame_interval_driver.h
     hle/service/nx2_oot_time.h
     hle/service/services.cpp
     hle/service/services.h
@@ -1242,6 +1282,7 @@ add_library(core STATIC
     memory/page_tracker.h
     memory/page_tracker_state.cpp
     memory/page_tracker_state.h
+    memory/rasterizer_read_traps.h
     memory/read_traps.h
     perf_stats.cpp
     perf_stats.h
@@ -1273,11 +1314,11 @@ endif()
 
 if (MSVC)
     target_compile_options(core PRIVATE
-        /we4242 # 'identifier': conversion from 'type1' to 'type2', possible loss of data
-        /we4244 # 'conversion': conversion from 'type1' to 'type2', possible loss of data
-        /we4245 # 'conversion': conversion from 'type1' to 'type2', signed/unsigned mismatch
-        /we4254 # 'operator': conversion from 'type1:field_bits' to 'type2:field_bits', possible loss of data
-        /we4800 # Implicit conversion from 'type' to bool. Possible information loss
+        /we4242
+        /we4244
+        /we4245
+        /we4254
+        /we4800
     )
 else()
     target_compile_options(core PRIVATE
@@ -1285,16 +1326,12 @@ else()
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-sign-conversion>
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-cast-function-type>
         $<$<CXX_COMPILER_ID:Clang>:-fsized-deallocation>)
-    # pre-clang19 will spam with "OH DID YOU MEAN THIS?" otherwise...
     if (CXX_CLANG AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 20)
         target_compile_options(core PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-cast-function-type-mismatch>)
     endif()
 
     if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
         target_compile_options(core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
-        # Core gameplay and service sources use statuses. Keep exceptions at the adapters
-        # for host libraries, the debugger RPC handlers and the resumable NUP writer.
-        # Only the precompiled NX integration is deferred.
         set_property(SOURCE
             debugger/debugger.cpp
             debugger/nx2_debug_server.cpp
@@ -1302,9 +1339,11 @@ else()
             file_sys/extraction_boundary.cpp
             file_sys/nup_writer.cpp
             hle/service/bcat/news/builtin_news_boundary.cpp
+            hle/service/nvdrv/ioctl_journal_boundary.cpp
             launch_timestamp_cache_json.cpp
             loader/nx.cpp
             reporter_json.cpp
+            savestate/exception_boundary.cpp
             APPEND PROPERTY COMPILE_OPTIONS -fexceptions
         )
     endif()
@@ -1355,9 +1394,6 @@ if (HAS_NCE)
     target_link_libraries(core PRIVATE merry::oaknut)
 
     if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
-        # Oaknut allocates executable memory and throws std::bad_alloc when the allocation
-        # fails. The patcher header is included by these TUs, so keep exceptions on for them
-        # rather than for the whole target.
         set_property(SOURCE
             arm/nce/arm_nce.cpp
             arm/nce/patcher.cpp
@@ -1367,6 +1403,23 @@ if (HAS_NCE)
             loader/nso.cpp
             APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
     endif()
+endif()
+
+if (ENABLE_SCARLETNX)
+    target_sources(core PRIVATE
+        arm/scarletnx/arm_scarletnx_64.cpp
+        arm/scarletnx/arm_scarletnx_64.h
+        arm/scarletnx/scarletnx_api.h
+        arm/scarletnx/scarletnx_dispatch_cache.h
+        arm/scarletnx/scarletnx_fault.h
+        arm/scarletnx/scarletnx_jit_budget.h
+        arm/scarletnx/scarletnx_process.cpp
+        arm/scarletnx/scarletnx_process.h)
+    set_property(SOURCE hle/kernel/k_process.cpp APPEND PROPERTY COMPILE_DEFINITIONS HAS_SCARLETNX=1)
+    set_property(SOURCE hle/kernel/k_process.cpp arm/scarletnx/arm_scarletnx_64.cpp
+                 arm/scarletnx/scarletnx_process.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
+                 ${SCARLETNX_INCLUDE_DIRS})
+    target_link_libraries(core PRIVATE ScarletNX::recompiler)
 endif()
 
 if (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64 OR ARCHITECTURE_riscv64 OR ARCHITECTURE_loongarch64)
@@ -1380,6 +1433,7 @@ if (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64 OR ARCHITECTURE_riscv64 OR ARCHITE
         arm/dynarmic/dynarmic_cp15.h
         arm/dynarmic/dynarmic_exclusive_monitor.cpp
         arm/dynarmic/dynarmic_exclusive_monitor.h
+        arm/dynarmic/nvn_scalar_svc.h
         hle/service/jit/jit_code_memory.cpp
         hle/service/jit/jit_code_memory.h
         hle/service/jit/jit_context.cpp
@@ -1397,7 +1451,6 @@ else()
 endif()
 
 if (ENABLE_LTO AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
-    # Fibers can migrate between host threads; keep kernel TLS lookups outside LTO callers.
     set_source_files_properties(hle/kernel/kernel.cpp PROPERTIES COMPILE_OPTIONS -fno-lto)
 endif()
 

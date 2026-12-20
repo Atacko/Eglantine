@@ -3,24 +3,162 @@
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 
 #include <algorithm>
+#include <array>
 
 #include "common/boot_counter.h"
 #include "common/logging.h"
 #include "core/hle/nvn/hle_call.h"
 #include "video_core/nvn/state_layouts.h"
 
-// State-object family: NVNblendState, NVNcolorState, NVNchannelMaskState, NVNmultisampleState,
-// NVNpolygonState, NVNdepthStencilState, NVNvertexAttribState and NVNvertexStreamState. The
-// objects live entirely in the game's memory in nxnative's packed layouts (`blend_st` ... `vs_st`,
-// spelled out in video_core/nvn/state_layouts.h), which the recorder copies verbatim when the
-// game binds them. Every body is one load and one store of the object's word (or one byte store
-// for the multisample state). Ported from nxnative hle_nvn.c (state section and "Getters and the
-// rest of the multisample state"); values too wide for their bit-field are truncated like the C
-// bit-field assignment does.
 namespace Core::NvnHle::Hle {
 namespace {
 
 using namespace VideoCommon::Nvn;
+
+constexpr u32 Return = 0xD65F03C0;
+constexpr u32 Load32 = 0xB9400009;
+constexpr u32 Store32 = 0xB9000009;
+constexpr u32 Load64 = 0xF9400009;
+constexpr u32 Store64 = 0xF9000009;
+
+constexpr u32 InsertField(u32 source, u32 shift, u32 width) {
+    return 0xB3400009u | ((-shift & 63u) << 16) | ((width - 1) << 10) | (source << 5);
+}
+
+constexpr std::array<u32, 4> SetField32(u32 shift, u32 width) {
+    return {Load32, InsertField(1, shift, width), Store32, Return};
+}
+
+constexpr std::array<u32, 8> SetEnable64(u32 shift) {
+    return {
+        Load64,
+        0x72001C3F,
+        0x1A9F07EA,
+        InsertField(10, shift, 1),
+        Store64,
+        Return,
+        Thunk::Brk0,
+        Thunk::Brk0,
+    };
+}
+
+template <typename State>
+constexpr auto DefaultState() {
+    constexpr u64 value = State::Defaults();
+    std::array<u32, State::SIZE == 4 ? 4 : 8> code{};
+    code.fill(Thunk::Brk0);
+    size_t n = 0;
+    for (u32 i = 0; i < State::SIZE / 2; ++i) {
+        const u32 part = static_cast<u32>((value >> (16 * i)) & 0xFFFFu);
+        if (i == 0 || part) {
+            code[n++] = (i == 0 ? 0xD2800009u : 0xF2800009u) | (i << 21) | (part << 5);
+        }
+    }
+    code[n++] = State::SIZE == 4 ? Store32 : Store64;
+    code[n] = Return;
+    return code;
+}
+
+constexpr auto BlendDefaultsCode = DefaultState<BlendState>();
+constexpr auto ColorDefaultsCode = DefaultState<ColorState>();
+constexpr auto LogicOpCode = SetField32(ColorState::LogicOp_SHIFT, ColorState::LogicOp_WIDTH);
+
+constexpr std::array<u32, 4> BlendTargetCode{
+    Load64, InsertField(1, BlendState::TargetIndex_SHIFT, BlendState::TargetIndex_WIDTH),
+    Store64, Return,
+};
+
+constexpr std::array<u32, 8> BlendFuncCode{
+    Load64,
+    InsertField(1, BlendState::SrcRgbFunc_SHIFT, BlendState::SrcRgbFunc_WIDTH),
+    InsertField(2, BlendState::DstRgbFunc_SHIFT, BlendState::DstRgbFunc_WIDTH),
+    InsertField(3, BlendState::SrcAlphaFunc_SHIFT, BlendState::SrcAlphaFunc_WIDTH),
+    InsertField(4, BlendState::DstAlphaFunc_SHIFT, BlendState::DstAlphaFunc_WIDTH),
+    Store64, Return, Thunk::Brk0,
+};
+
+constexpr std::array<u32, 8> BlendEquationCode{
+    Load64,
+    InsertField(1, BlendState::RgbEquation_SHIFT, BlendState::RgbEquation_WIDTH),
+    InsertField(2, BlendState::AlphaEquation_SHIFT, BlendState::AlphaEquation_WIDTH),
+    Store64, Return, Thunk::Brk0, Thunk::Brk0, Thunk::Brk0,
+};
+
+constexpr auto CullFaceCode =
+    SetField32(PolygonState::CullFace_SHIFT, PolygonState::CullFace_WIDTH);
+constexpr auto FrontFaceCode =
+    SetField32(PolygonState::FrontFace_SHIFT, PolygonState::FrontFace_WIDTH);
+constexpr auto PolygonModeCode =
+    SetField32(PolygonState::PolygonMode_SHIFT, PolygonState::PolygonMode_WIDTH);
+constexpr auto OffsetEnablesCode =
+    SetField32(PolygonState::OffsetEnables_SHIFT, PolygonState::OffsetEnables_WIDTH);
+
+using Depth = DepthStencilState;
+constexpr auto DepthTestCode = SetEnable64(Depth::DepthTestEnable_SHIFT);
+constexpr auto DepthWriteCode = SetEnable64(Depth::DepthWriteEnable_SHIFT);
+constexpr auto StencilTestCode = SetEnable64(Depth::StencilTestEnable_SHIFT);
+constexpr std::array<u32, 4> DepthFuncCode{
+    Load64, InsertField(1, Depth::DepthFunc_SHIFT, Depth::DepthFunc_WIDTH), Store64, Return,
+};
+
+constexpr std::array<u32, 8> StencilFuncCode{
+    Load64,
+    0x36000041,
+    InsertField(2, Depth::FrontStencilFunc_SHIFT, Depth::FrontStencilFunc_WIDTH),
+    0x36080041,
+    InsertField(2, Depth::BackStencilFunc_SHIFT, Depth::BackStencilFunc_WIDTH),
+    Store64, Return, Thunk::Brk0,
+};
+constexpr std::array<u32, 12> StencilOpCode{
+    Load64,
+    0x36000081,
+    InsertField(2, Depth::FrontFailOp_SHIFT, Depth::FrontFailOp_WIDTH),
+    InsertField(3, Depth::FrontDepthFailOp_SHIFT, Depth::FrontDepthFailOp_WIDTH),
+    InsertField(4, Depth::FrontDepthPassOp_SHIFT, Depth::FrontDepthPassOp_WIDTH),
+    0x36080081,
+    InsertField(2, Depth::BackFailOp_SHIFT, Depth::BackFailOp_WIDTH),
+    InsertField(3, Depth::BackDepthFailOp_SHIFT, Depth::BackDepthFailOp_WIDTH),
+    InsertField(4, Depth::BackDepthPassOp_SHIFT, Depth::BackDepthPassOp_WIDTH),
+    Store64, Return, Thunk::Brk0,
+};
+
+constexpr std::array<u32, 12> BlendEnableCode{
+    0x7100203F,
+    0x54000122,
+    0xB9400009,
+    0x5280002A,
+    0x1AC1214A,
+    0x72001C5F,
+    0x2A0A012B,
+    0x0A2A0129,
+    0x1A891169,
+    0xB9000009,
+    0xD65F03C0,
+    Thunk::Brk0,
+};
+
+constexpr std::array<u32, 20> ChannelMaskCode{
+    0xB9400009,
+    0x531E742A,
+    0x72001CBF,
+    0x1A9F07EB,
+    0x72001C9F,
+    0x1A9F07EC,
+    0x2A0B058B,
+    0x72001C7F,
+    0x1A9F07EC,
+    0x2A0B058B,
+    0x72001C5F,
+    0x1A9F07EC,
+    0x2A0B058B,
+    0x1ACA2D29,
+    0x33000D69,
+    0x4B0A03EA,
+    0x1ACA2D29,
+    0xB9000009,
+    0xD65F03C0,
+    Thunk::Brk0,
+};
 
 void LogOnce(Common::BootCounter& logged, const char* what) {
     if (logged.First()) {
@@ -28,15 +166,11 @@ void LogOnce(Common::BootCounter& logged, const char* what) {
     }
 }
 
-/// Read-modify-write of the guest word at `va`.
 template <typename Word, typename Fn>
 void Modify(Call& c, u64 va, Fn&& fn) {
     c.Store<Word>(va, fn(c.Load<Word>(va)));
 }
 
-// ---------------------------------------------------------------------------------------------
-// NVNblendState
-// ---------------------------------------------------------------------------------------------
 
 void nvnBlendStateSetDefaults(Call& c) {
     c.Store<u64>(c.args.NextPointer(), BlendState::Defaults());
@@ -71,9 +205,6 @@ void nvnBlendStateSetBlendEquation(Call& c) {
     });
 }
 
-// Advanced blend modes (NV_blend_equation_advanced): kept in the state; while one is set the
-// hardware ignores the blend functions. Mode 0 (none) is the default; modes above
-// HSL_LUMINOSITY are stored as 0.
 void nvnBlendStateSetAdvancedMode(Call& c) {
     const u64 state = c.args.NextPointer();
     const u32 mode = BlendState::SanitizeAdvancedMode(c.args.NextU32());
@@ -94,9 +225,6 @@ void nvnBlendStateSetAdvancedOverlap(Call& c) {
     Modify<u64>(c, state, [&](u64 w) { return BlendState::WithAdvancedOverlap(w, overlap); });
 }
 
-// NVN2 (nxnative lacks it): stored inverted in bit 46, so the all-zero default reads "normalized",
-// as the SDK default does (3.2.0 sdk+0x5eabd0 sets both advanced premultiplied-src and
-// normalized-dst bits, 0x000c0000 of the first word).
 void nvnBlendStateSetAdvancedNormalizedDst(Call& c) {
     const u64 state = c.args.NextPointer();
     const bool normalized = c.args.NextBool();
@@ -159,17 +287,11 @@ void nvnBlendStateGetAdvancedNormalizedDst(Call& c) {
     c.ret.SetBool(BlendState::AdvancedNotNormalizedDst(c.Load<u64>(c.args.NextPointer())) == 0);
 }
 
-// ---------------------------------------------------------------------------------------------
-// NVNcolorState
-// ---------------------------------------------------------------------------------------------
 
 void nvnColorStateSetDefaults(Call& c) {
     c.Store<u32>(c.args.NextPointer(), ColorState::Defaults());
 }
 
-/// SDK (3.2.0 sdk+0x5eae50, 1.0.0 sdk+0x5c6c20): sets/clears bit `target & 31` of the 8-bit enable
-/// byte; a target of 8..23 would OR the enable into its logic-op / alpha-test bits (a layout this
-/// host word does not share), so out-of-range targets (API misuse) change nothing here.
 void nvnColorStateSetBlendEnable(Call& c) {
     const u64 state = c.args.NextPointer();
     const s32 target = c.args.NextS32();
@@ -206,16 +328,11 @@ void nvnColorStateGetAlphaTest(Call& c) {
     c.ret.SetU32(ColorState::AlphaFunc(c.Load<u32>(c.args.NextPointer())));
 }
 
-// ---------------------------------------------------------------------------------------------
-// NVNchannelMaskState
-// ---------------------------------------------------------------------------------------------
 
 void nvnChannelMaskStateSetDefaults(Call& c) {
     c.Store<u32>(c.args.NextPointer(), ChannelMaskState::Defaults());
 }
 
-/// SDK (3.2.0 sdk+0x5eadc0, 1.0.0 sdk+0x5c6b90): the nibble shift is `(target * 4) & 31`, so the
-/// target index is taken modulo 8 (no range check).
 void nvnChannelMaskStateSetChannelMask(Call& c) {
     const u64 state = c.args.NextPointer();
     const s32 target =
@@ -251,9 +368,6 @@ void nvnChannelMaskStateGetChannelMask(Call& c) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// NVNmultisampleState (10 u8 fields; byte 10 holds the NVN2 coverage truncation flag)
-// ---------------------------------------------------------------------------------------------
 
 void StoreMultisampleByte(Call& c, u64 state, u32 offset, u8 value) {
     c.Store<u8>(state + offset, value);
@@ -263,9 +377,6 @@ u8 LoadMultisampleByte(Call& c, u64 state, u32 offset) {
     return c.Load<u8>(state + offset);
 }
 
-/// SDK (3.2.0 and 1.0.0): state word 5 = multisample enable | alpha-to-coverage dither, everything
-/// else off; programmable sample locations all (0.5, 0.5), which the host does not keep (see
-/// nvnMultisampleStateSetSampleLocations).
 void nvnMultisampleStateSetDefaults(Call& c) {
     const u64 state = c.args.NextPointer();
     u8 bytes[MultisampleState::DEFAULTS_SIZE]{};
@@ -332,16 +443,12 @@ void nvnMultisampleStateSetSampleLocationsGridEnable(Call& c) {
                          c.args.NextBool());
 }
 
-// NVN2 (nxnative lacks it). Prototype not in nvn_signatures.inc: (state, NVNboolean) by analogy
-// with its siblings. [UNVERIFIED]
 void nvnMultisampleStateSetCoverageTruncationEnable(Call& c) {
     const u64 state = c.args.NextPointer();
     StoreMultisampleByte(c, state, MultisampleState::OFFSET_COVERAGE_TRUNCATION_ENABLE,
                          c.args.NextBool());
 }
 
-// nxnative drops the programmable sample positions (the replay does not use them): a documented
-// no-op, arguments (state, int start, int count, const float* values).
 void nvnMultisampleStateSetSampleLocations(Call& c) {
     static Common::BootCounter logged;
     static_cast<void>(c.args.NextPointer());
@@ -415,7 +522,6 @@ void nvnMultisampleStateGetSampleLocationsGrid(Call& c) {
     const u64 height = c.args.NextPointer();
     const u8 samples = std::max(LoadMultisampleByte(c, state, MultisampleState::OFFSET_SAMPLES),
                                 LoadMultisampleByte(c, state, MultisampleState::OFFSET_RASTER_SAMPLES));
-    // The sample locations table holds up to sixteen positions, split between the pixels.
     if (width != 0) {
         c.Store<s32>(width, samples <= 1 ? 4 : samples <= 4 ? 2 : 1);
     }
@@ -424,17 +530,12 @@ void nvnMultisampleStateGetSampleLocationsGrid(Call& c) {
     }
 }
 
-// NVN2, no prototype anywhere: the argument list is unknown, so nothing is written (a guess could
-// scribble over the caller's memory). The host keeps no sample locations.
 void nvnMultisampleStateGetSampleLocations(Call& c) {
     static Common::BootCounter logged;
     LogOnce(logged, "nvnMultisampleStateGetSampleLocations: no prototype, nothing returned");
     static_cast<void>(c);
 }
 
-// ---------------------------------------------------------------------------------------------
-// NVNpolygonState
-// ---------------------------------------------------------------------------------------------
 
 void nvnPolygonStateSetDefaults(Call& c) {
     c.Store<u32>(c.args.NextPointer(), PolygonState::Defaults());
@@ -480,9 +581,6 @@ void nvnPolygonStateGetPolygonOffsetEnables(Call& c) {
     c.ret.SetU32(PolygonState::OffsetEnables(c.Load<u32>(c.args.NextPointer())));
 }
 
-// ---------------------------------------------------------------------------------------------
-// NVNdepthStencilState
-// ---------------------------------------------------------------------------------------------
 
 void nvnDepthStencilStateSetDefaults(Call& c) {
     c.Store<u64>(c.args.NextPointer(), DepthStencilState::Defaults());
@@ -575,18 +673,11 @@ void nvnDepthStencilStateGetStencilOp(Call& c) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// NVNvertexAttribState / NVNvertexStreamState
-// ---------------------------------------------------------------------------------------------
 
 void nvnVertexAttribStateSetDefaults(Call& c) {
     c.Store<u32>(c.args.NextPointer(), VertexAttribState::Defaults());
 }
 
-/// SDK (3.2.0 sdk+0x5eaf10, 1.0.0 sdk+0x5c6ce0): format in 10 bits, relative offset in 14 bits
-/// (larger offsets spill into the format bits), plus an "attribute set" bit. This word keeps 8
-/// format bits (every vertex format fits) and 19 offset bits, so every offset the SDK keeps is
-/// kept unchanged; the replay treats format 0 (NONE) as disabled.
 void nvnVertexAttribStateSetFormat(Call& c) {
     const u64 state = c.args.NextPointer();
     const u32 format = c.args.NextU32();
@@ -638,7 +729,6 @@ void nvnVertexStreamStateSetDivisor(Call& c) {
     c.Store<u32>(state + VERTEX_STREAM_STATE_DIVISOR_OFFSET, c.args.NextU32());
 }
 
-// Monster Hunter Rise reads its stream states back while it builds a draw (nxnative comment).
 void nvnVertexStreamStateGetStride(Call& c) {
     const u64 state = c.args.NextPointer();
     c.ret.SetU64(c.Load<u32>(state + VERTEX_STREAM_STATE_STRIDE_OFFSET));
@@ -649,13 +739,17 @@ void nvnVertexStreamStateGetDivisor(Call& c) {
     c.ret.SetU32(c.Load<u32>(state + VERTEX_STREAM_STATE_DIVISOR_OFFSET));
 }
 
-} // namespace
+}
 
 void RegisterStateFunctions(Registry& registry) {
-    NVN_HLE(registry, nvnBlendStateSetDefaults);
-    NVN_HLE(registry, nvnBlendStateSetBlendTarget);
-    NVN_HLE(registry, nvnBlendStateSetBlendFunc);
-    NVN_HLE(registry, nvnBlendStateSetBlendEquation);
+    registry.AddGuest<&nvnBlendStateSetDefaults, BlendDefaultsCode>(
+        "nvnBlendStateSetDefaults");
+    registry.AddGuest<&nvnBlendStateSetBlendTarget, BlendTargetCode>(
+        "nvnBlendStateSetBlendTarget");
+    registry.AddGuest<&nvnBlendStateSetBlendFunc, BlendFuncCode>(
+        "nvnBlendStateSetBlendFunc");
+    registry.AddGuest<&nvnBlendStateSetBlendEquation, BlendEquationCode>(
+        "nvnBlendStateSetBlendEquation");
     NVN_HLE(registry, nvnBlendStateSetAdvancedMode);
     NVN_HLE(registry, nvnBlendStateSetAdvancedOverlap);
     NVN_HLE(registry, nvnBlendStateSetAdvancedPremultipliedSrc);
@@ -668,16 +762,20 @@ void RegisterStateFunctions(Registry& registry) {
     NVN_HLE(registry, nvnBlendStateGetAdvancedPremultipliedSrc);
     NVN_HLE(registry, nvnBlendStateGetAdvancedNormalizedDst);
 
-    NVN_HLE(registry, nvnColorStateSetDefaults);
-    NVN_HLE(registry, nvnColorStateSetBlendEnable);
-    NVN_HLE(registry, nvnColorStateSetLogicOp);
+    registry.AddGuest<&nvnColorStateSetDefaults, ColorDefaultsCode>(
+        "nvnColorStateSetDefaults");
+    registry.AddGuest<&nvnColorStateSetBlendEnable, BlendEnableCode>(
+        "nvnColorStateSetBlendEnable");
+    registry.AddGuest<&nvnColorStateSetLogicOp, LogicOpCode>(
+        "nvnColorStateSetLogicOp");
     NVN_HLE(registry, nvnColorStateSetAlphaTest);
     NVN_HLE(registry, nvnColorStateGetBlendEnable);
     NVN_HLE(registry, nvnColorStateGetLogicOp);
     NVN_HLE(registry, nvnColorStateGetAlphaTest);
 
     NVN_HLE(registry, nvnChannelMaskStateSetDefaults);
-    NVN_HLE(registry, nvnChannelMaskStateSetChannelMask);
+    registry.AddGuest<&nvnChannelMaskStateSetChannelMask, ChannelMaskCode>(
+        "nvnChannelMaskStateSetChannelMask");
     NVN_HLE(registry, nvnChannelMaskStateGetChannelMask);
 
     NVN_HLE(registry, nvnMultisampleStateSetDefaults);
@@ -708,22 +806,32 @@ void RegisterStateFunctions(Registry& registry) {
     NVN_HLE(registry, nvnMultisampleStateGetCoverageTruncationEnable);
 
     NVN_HLE(registry, nvnPolygonStateSetDefaults);
-    NVN_HLE(registry, nvnPolygonStateSetCullFace);
-    NVN_HLE(registry, nvnPolygonStateSetFrontFace);
-    NVN_HLE(registry, nvnPolygonStateSetPolygonMode);
-    NVN_HLE(registry, nvnPolygonStateSetPolygonOffsetEnables);
+    registry.AddGuest<&nvnPolygonStateSetCullFace, CullFaceCode>(
+        "nvnPolygonStateSetCullFace");
+    registry.AddGuest<&nvnPolygonStateSetFrontFace, FrontFaceCode>(
+        "nvnPolygonStateSetFrontFace");
+    registry.AddGuest<&nvnPolygonStateSetPolygonMode, PolygonModeCode>(
+        "nvnPolygonStateSetPolygonMode");
+    registry.AddGuest<&nvnPolygonStateSetPolygonOffsetEnables, OffsetEnablesCode>(
+        "nvnPolygonStateSetPolygonOffsetEnables");
     NVN_HLE(registry, nvnPolygonStateGetCullFace);
     NVN_HLE(registry, nvnPolygonStateGetFrontFace);
     NVN_HLE(registry, nvnPolygonStateGetPolygonMode);
     NVN_HLE(registry, nvnPolygonStateGetPolygonOffsetEnables);
 
     NVN_HLE(registry, nvnDepthStencilStateSetDefaults);
-    NVN_HLE(registry, nvnDepthStencilStateSetDepthTestEnable);
-    NVN_HLE(registry, nvnDepthStencilStateSetDepthWriteEnable);
-    NVN_HLE(registry, nvnDepthStencilStateSetDepthFunc);
-    NVN_HLE(registry, nvnDepthStencilStateSetStencilTestEnable);
-    NVN_HLE(registry, nvnDepthStencilStateSetStencilFunc);
-    NVN_HLE(registry, nvnDepthStencilStateSetStencilOp);
+    registry.AddGuest<&nvnDepthStencilStateSetDepthTestEnable, DepthTestCode>(
+        "nvnDepthStencilStateSetDepthTestEnable");
+    registry.AddGuest<&nvnDepthStencilStateSetDepthWriteEnable, DepthWriteCode>(
+        "nvnDepthStencilStateSetDepthWriteEnable");
+    registry.AddGuest<&nvnDepthStencilStateSetDepthFunc, DepthFuncCode>(
+        "nvnDepthStencilStateSetDepthFunc");
+    registry.AddGuest<&nvnDepthStencilStateSetStencilTestEnable, StencilTestCode>(
+        "nvnDepthStencilStateSetStencilTestEnable");
+    registry.AddGuest<&nvnDepthStencilStateSetStencilFunc, StencilFuncCode>(
+        "nvnDepthStencilStateSetStencilFunc");
+    registry.AddGuest<&nvnDepthStencilStateSetStencilOp, StencilOpCode>(
+        "nvnDepthStencilStateSetStencilOp");
     NVN_HLE(registry, nvnDepthStencilStateGetDepthTestEnable);
     NVN_HLE(registry, nvnDepthStencilStateGetDepthWriteEnable);
     NVN_HLE(registry, nvnDepthStencilStateGetDepthFunc);
@@ -744,4 +852,4 @@ void RegisterStateFunctions(Registry& registry) {
     NVN_HLE(registry, nvnVertexStreamStateGetDivisor);
 }
 
-} // namespace Core::NvnHle::Hle
+}

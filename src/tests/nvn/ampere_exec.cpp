@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// GPU execution tests of Ampere instruction forms: the instruction words are what ptxas (CUDA 13.3,
-// -arch=sm_87) emits for the PTX instruction named in each test, the expected values are a CPU
-// implementation of the PTX/SASS semantics. The words run through the native Ampere
-// front end, the SPIR-V backend and a real Vulkan device (skipped without one); see ampere_exec.h.
 
 #include <algorithm>
 #include <bit>
@@ -25,7 +21,6 @@ namespace {
 
 using namespace AmpereExec;
 
-// Operand-patched instruction templates ------------------------------------------------------------
 
 constexpr Inst WithRegisters(Inst inst, u32 rd, u32 ra, u32 rb, u32 rc) {
     inst.w[0] = (inst.w[0] & ~0xff00ffffU) | 0 | (rd << 16) | (ra << 24) | (inst.w[0] & 0xffff);
@@ -34,7 +29,6 @@ constexpr Inst WithRegisters(Inst inst, u32 rd, u32 ra, u32 rb, u32 rc) {
     return inst;
 }
 
-/// IMAD.MOV.U32 rd, RZ, RZ, rc
 constexpr Inst Mov(u32 rd, u32 rc) {
     return {{0xff007224U | (rd << 16), 0xff, 0x078e0000U | rc, Sched}};
 }
@@ -53,18 +47,18 @@ std::vector<u32> FloatSamples() {
         bits.push_back(AsBits(-value));
     };
     for (const float value :
-         {0.0f, 1e-45f, 1e-40f, 1.1754942e-38f /* largest denormal */, 1.17549435e-38f /* smallest normal */,
+         {0.0f, 1e-45f, 1e-40f, 1.1754942e-38f , 1.17549435e-38f ,
           0.25f, 0.49999997f, 0.5f, 0.50000006f, 0.75f, 0.99999994f, 1.0f, 1.00000012f, 1.5f, 2.5f, 3.5f,
           2.4999998f, 2.5000002f, 100.5f, 8388607.5f, 8388608.0f, 16777216.0f, 33554432.0f,
           2147483520.0f, 2147483648.0f, 2147483904.0f, 4294967040.0f, 4294967296.0f, 1e10f, 3e38f,
           std::numeric_limits<float>::max(), std::numeric_limits<float>::infinity()}) {
         add(value);
     }
-    bits.push_back(0x7fc00000); // quiet NaN
+    bits.push_back(0x7fc00000);
     bits.push_back(0xffc00000);
-    bits.push_back(0x7f800001); // signalling NaN
+    bits.push_back(0x7f800001);
     bits.push_back(0x7fffffff);
-    for (u32 bit = 0; bit < 23; ++bit) { // every denormal power of two and the runs below it
+    for (u32 bit = 0; bit < 23; ++bit) {
         for (const u32 magnitude : {1U << bit, (1U << (bit + 1)) - 1}) {
             bits.push_back(magnitude);
             bits.push_back(magnitude | 0x80000000U);
@@ -74,7 +68,7 @@ std::vector<u32> FloatSamples() {
     for (int i = 0; i < 6000; ++i) {
         bits.push_back(random());
     }
-    for (int i = 0; i < 2000; ++i) { // values in the integer range, with fractions
+    for (int i = 0; i < 2000; ++i) {
         const float fraction = static_cast<float>(random() & 0xffffff) / 16777216.0f;
         const int exponent = static_cast<int>(random() % 40);
         const float value = std::ldexp(fraction, exponent);
@@ -89,7 +83,7 @@ std::vector<u32> IntegerSamples() {
                             0x7fffff, 0x800000, 0x800001, 0xffffff, 0x1000000, 0x1000001, 0x1000002,
                             0x1000003, 0x7ffffffe, 0x7fffffff, 0x80000000, 0x80000001, 0xfffffffe,
                             0xffffffff, 0xfffffffd, 0xff000001, 0xfeffffff, 0xff7fffff, 0xdeadbeef};
-    for (u32 bit = 1; bit < 32; ++bit) { // every power of two with its neighbours, both signs
+    for (u32 bit = 1; bit < 32; ++bit) {
         for (const s64 delta : {-1, 0, 1}) {
             values.push_back(static_cast<u32>((s64{1} << bit) + delta));
             values.push_back(static_cast<u32>(-((s64{1} << bit) + delta)));
@@ -104,8 +98,6 @@ std::vector<u32> IntegerSamples() {
     return values;
 }
 
-/// 64-bit sources: the 32-bit edges widened, powers of two with neighbours around 2^24, 2^31, 2^32 and
-/// 2^63, and values with a long run of ones below the 24-bit mantissa (the carry-out cases).
 std::vector<u64> WideIntegerSamples() {
     std::vector<u64> values{0, 1, 0xffffffffULL, 0x100000000ULL, 0x7fffffffffffffffULL, 0x8000000000000000ULL,
                             0x8000000000000001ULL, 0xffffffffffffffffULL, 0xfffffffffffffffeULL,
@@ -130,11 +122,9 @@ std::vector<u64> WideIntegerSamples() {
     return values;
 }
 
-// Reference semantics -------------------------------------------------------------------------------
 
 enum class Round { Nearest = 0, Floor = 1, Ceil = 2, Trunc = 3 };
 
-/// F2I: FTZ flushes a denormal input first; NaN gives 0; out-of-range values saturate.
 u32 RefF2I(u32 bits, bool is_signed, Round round, bool ftz, u32 width_bits = 32) {
     float x = AsFloat(bits);
     if (std::isnan(x)) {
@@ -145,7 +135,7 @@ u32 RefF2I(u32 bits, bool is_signed, Round round, bool ftz, u32 width_bits = 32)
     }
     double r = x;
     switch (round) {
-    case Round::Nearest: r = std::nearbyint(r); break; // default environment: ties to even
+    case Round::Nearest: r = std::nearbyint(r); break;
     case Round::Floor: r = std::floor(r); break;
     case Round::Ceil: r = std::ceil(r); break;
     case Round::Trunc: r = std::trunc(r); break;
@@ -161,7 +151,6 @@ u32 RefF2I(u32 bits, bool is_signed, Round round, bool ftz, u32 width_bits = 32)
     return static_cast<u32>(static_cast<u64>(r));
 }
 
-/// Integer to float with an exact rounding mode (value as a signed or unsigned 64-bit integer).
 u32 RefI2F64(u64 value, bool is_signed, Round round) {
     const bool negative = is_signed && static_cast<s64>(value) < 0;
     const u64 magnitude = negative ? u64{0} - value : value;
@@ -193,7 +182,6 @@ u32 RefI2F64(u64 value, bool is_signed, Round round) {
     return AsBits(negative ? -magnitude_float : magnitude_float);
 }
 
-/// Integer to float from a 32-bit register.
 u32 RefI2F(u32 value, bool is_signed, Round round) {
     return RefI2F64(is_signed ? static_cast<u64>(static_cast<s64>(static_cast<s32>(value))) : u64{value},
                     is_signed, round);
@@ -217,7 +205,6 @@ struct Mismatches {
     }
 };
 
-/// Runs `body` over `values` (input word 0) and compares output word 0 with `reference`.
 template <typename Reference>
 Mismatches Compare(Rig& rig, std::span<const Inst> body, const std::vector<u32>& values,
                    Reference reference, std::string& error) {
@@ -242,7 +229,7 @@ Mismatches Compare(Rig& rig, std::span<const Inst> body, const std::vector<u32>&
     return mismatches;
 }
 
-} // namespace
+}
 
 namespace {
 using namespace AmpereExec;
@@ -259,8 +246,8 @@ constexpr u32 TextureMarker(u32 x, u32 y) {
 AmpereExec::Rig::SampledTexture MakePositionTexture() {
     constexpr u32 size = 8;
     AmpereExec::Rig::SampledTexture result{};
-    result.texture.target = 1; // 2D
-    result.texture.format = 0x25; // RGBA8
+    result.texture.target = 1;
+    result.texture.format = 0x25;
     result.texture.width = size;
     result.texture.height = size;
     result.texture.depth = 1;
@@ -268,13 +255,13 @@ AmpereExec::Rig::SampledTexture MakePositionTexture() {
     result.texture.serial = 200;
     result.texture.pool_serial = 1;
     result.texture.pool_offset = 0x20000;
-    result.sampler.min_filter = 0; // nearest
+    result.sampler.min_filter = 0;
     result.sampler.mag_filter = 0;
-    result.sampler.wrap_s = 7; // clamp-to-edge
+    result.sampler.wrap_s = 7;
     result.sampler.wrap_t = 7;
     result.sampler.wrap_r = 7;
     result.sampler.serial = 201;
-    result.uniform_slot = 14 - 3; // Bound texture cbuffer 14 is uniform-buffer slot 11.
+    result.uniform_slot = 14 - 3;
     result.uniform_offset = 0x4000;
     for (u32 y = 0; y < size; ++y) {
         for (u32 x = 0; x < size; ++x) {
@@ -291,7 +278,7 @@ AmpereExec::Rig::SampledTexture MakePositionTexture() {
     return result;
 }
 
-} // namespace
+}
 
 TEST_CASE("Ampere GPU execution harness copies inputs to outputs", "[nvn][ampere_exec]") {
     auto rig = Rig::Create();
@@ -337,7 +324,6 @@ TEST_CASE("Ampere TLD4 per-tap offsets gather the four offset texels", "[nvn][am
     const auto result = rig->Run(body, inputs, &texture);
     REQUIRE(result.error.empty());
 
-    // At (3.5, 3.5) texels, component .w is the lower-left tap; offsets clamp at the edge.
     constexpr std::array<u32, 4> expected_markers{
         TextureMarker(0, 0), TextureMarker(2, 4), TextureMarker(3, 2), TextureMarker(4, 3),
     };
@@ -357,7 +343,7 @@ TEST_CASE("Ampere I2F from 32 bits rounds exactly in every mode", "[nvn][ampere_
     struct Edge {
         u32 value;
         bool is_signed;
-        std::array<u32, 4> expected; // RN, RM, RP, RZ
+        std::array<u32, 4> expected;
     };
     constexpr std::array edges{
         Edge{0x00000000, true, {0x00000000, 0x00000000, 0x00000000, 0x00000000}},
@@ -377,8 +363,6 @@ TEST_CASE("Ampere I2F from 32 bits rounds exactly in every mode", "[nvn][ampere_
     const auto samples = IntegerSamples();
     for (const bool is_signed : {true, false}) {
         for (const Round round : {Round::Nearest, Round::Floor, Round::Ceil, Round::Trunc}) {
-            // Rounding in bits 78-79 (0 RN, 1 RM, 2 RP, 3 RZ). nvdisasm sm_86 (isa_oracle): I2FP.F32.{S32|U32}
-            // [.RZ] R16, R8 (0x245) has only RN and RZ; the directed .RM/.RP are I2F[.U32].RM/.RP (0x306).
             const u32 field = round == Round::Nearest ? 0U : round == Round::Floor ? 1U
                               : round == Round::Ceil ? 2U : 3U;
             const u32 opcode = field == 1U || field == 2U ? 0x306U : 0x245U;
@@ -462,9 +446,6 @@ TEST_CASE("Ampere F2I to 32 bits rounds, saturates and flushes as the hardware d
     for (const bool is_signed : {true, false}) {
         for (const Round round : {Round::Nearest, Round::Floor, Round::Ceil, Round::Trunc}) {
             for (const bool ftz : {false, true}) {
-                // F2I.[FTZ.][U32.][FLOOR|CEIL|TRUNC.]NTZ R16, R8 as ptxas emits it:
-                // bit 72 signed, bits 75-76 = 2 (32 bits), bit 77 NTZ, 78-79 rounding, bit 80 FTZ,
-                // bits 84-86 = 2 (32-bit float source).
                 const u32 mode = 0x00203000U | (is_signed ? 0x100U : 0U) |
                                  (static_cast<u32>(round) << 14) | (ftz ? 0x10000U : 0U);
                 const std::array body{Inst{{0x00007305U | (16U << 16), 8, mode, Sched}}};
@@ -537,7 +518,7 @@ TEST_CASE("Ampere I2F from 64 bits rounds exactly in every mode", "[nvn][ampere_
     struct Edge {
         u64 value;
         bool is_signed;
-        std::array<u32, 4> expected; // RN, RM, RP, RZ
+        std::array<u32, 4> expected;
     };
     constexpr std::array edges{
         Edge{0x8000000000000001ULL, true, {0xdf000000, 0xdf000000, 0xdeffffff, 0xdeffffff}},
@@ -556,7 +537,6 @@ TEST_CASE("Ampere I2F from 64 bits rounds exactly in every mode", "[nvn][ampere_
     }
     for (const bool is_signed : {true, false}) {
         for (const Round round : {Round::Nearest, Round::Floor, Round::Ceil, Round::Trunc}) {
-            // I2F[.U64][.RM|.RP|.RZ] R16, R8 (0x312): bit 74 sign, bits 84-85 = 3 (64-bit source), rounding 78-79.
             const u32 field = static_cast<u32>(round);
             const u32 mode = 0x00301000U | (is_signed ? 0x400U : 0U) | (field << 14);
             const std::array body{Inst{{0x00007312U | (16U << 16), 8, mode, Sched}}};
@@ -602,7 +582,7 @@ TEST_CASE("Ampere F2I applies |Rs| and -Rs before rounding and flushing", "[nvn]
     for (const bool is_signed : {true, false}) {
         for (const Round round : {Round::Nearest, Round::Floor, Round::Ceil, Round::Trunc}) {
             for (const bool ftz : {false, true}) {
-                for (const u32 modifier : {1U << 30, 1U << 31, 3U << 30}) { // .ABS, .NEG, -|Rs|
+                for (const u32 modifier : {1U << 30, 1U << 31, 3U << 30}) {
                     const u32 mode = 0x00203000U | (is_signed ? 0x100U : 0U) |
                                      (static_cast<u32>(round) << 14) | (ftz ? 0x10000U : 0U);
                     const std::array body{Inst{{0x00007305U | (16U << 16), 8U | modifier, mode, Sched}}};
@@ -632,9 +612,6 @@ TEST_CASE("Ampere F2IP converts two floats to saturated bytes and packs them ove
     if (!rig) {
         SKIP("no Vulkan device");
     }
-    // F2IP.{U8,S8}.F32[.TRUNC][.RELU].NTZ R16, R8, R9, R10 (OoT: 28297243 00000027 000004ff =
-    // F2IP.U8.F32.NTZ R41,R40,R39,RZ, nvdisasm sm_86). Rd = Rc[15:0] << 16 | sat(Ra) << 8 | sat(Rb),
-    // the layout PTX documents for cvt.pack.sat.u8 (I2IP); NaN converts to 0.
     const auto reference = [](u32 bits, bool is_signed, bool relu, bool trunc) -> u32 {
         const float value = std::bit_cast<float>(bits);
         if (std::isnan(value)) return 0;
@@ -652,12 +629,11 @@ TEST_CASE("Ampere F2IP converts two floats to saturated bytes and packs them ove
             inputs.push_back({AsBits(a), AsBits(b), 0x1234abcd, 0, 0, 0, 0, 0});
         }
     }
-    inputs.push_back({0x7fc00000, 0xffc00001, 0xffffffff, 0, 0, 0, 0, 0}); // NaNs, full Rc
+    inputs.push_back({0x7fc00000, 0xffc00001, 0xffffffff, 0, 0, 0, 0, 0});
     for (const bool is_signed : {false, true}) {
         for (const bool relu : {false, true}) {
             for (const bool trunc : {false, true}) {
                 const u32 mode = (1U << 10) | (u32{relu} << 11) | (u32{is_signed} << 12) | (trunc ? 3U << 14 : 0U);
-                // Ra/Rb/Rc set, then RZ for Ra and Rc (the form ptxas emits for cvt.*.sat.u8.f32).
                 const std::array<Inst, 2> bodies{
                     Inst{{0x00007243U | (FirstOutputRegister << 16) | (FirstInputRegister << 24),
                           FirstInputRegister + 1, mode | (FirstInputRegister + 2), Sched}},

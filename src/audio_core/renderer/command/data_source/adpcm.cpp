@@ -87,4 +87,4 @@ bool AdpcmDataSourceVersion2Command::Verify(const AudioRenderer::CommandListProc
     return true;
 }
 
-} // namespace AudioCore::Renderer
+}

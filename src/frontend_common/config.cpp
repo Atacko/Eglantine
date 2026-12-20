@@ -169,7 +169,6 @@ void Config::ReadPlayerValues(const std::size_t player_index) {
     auto& player = Settings::values.players.GetValue()[player_index];
     if (IsCustomConfig()) {
         if (profile_name.empty()) {
-            // Use the global input config
             player = Settings::values.players.GetValue(true)[player_index];
             player.profile_name = "";
             return;
@@ -248,7 +247,6 @@ void Config::ReadControlValues() {
         ReadPlayerValues(p);
     }
 
-    // Disable docked mode if handheld is selected
     const auto controller_type = Settings::values.players.GetValue()[0].controller_type;
     if (controller_type == Settings::ControllerType::Handheld) {
         Settings::values.use_docked_mode.SetGlobal(!IsCustomConfig());
@@ -279,14 +277,14 @@ void Config::ReadMotionTouchValues() {
                 SetArrayIndex(j);
                 map.buttons[j] = ReadStringSetting(std::string("bind"));
             }
-            EndArray(); // entries
+            EndArray();
             Settings::values.touch_from_button_maps.emplace_back(std::move(map));
         }
     } else {
         Settings::values.touch_from_button_maps.emplace_back(Settings::TouchFromButtonMap{"default", {}});
         num_touch_from_button_maps = 1;
     }
-    EndArray(); // touch_from_button_maps
+    EndArray();
 
     Settings::values.touch_from_button_map_index = (std::min)(Settings::values.touch_from_button_map_index.GetValue(), u32(num_touch_from_button_maps - 1));
 }
@@ -330,7 +328,6 @@ void Config::ReadDebuggingValues() {
     BeginGroup(Settings::TranslateCategory(Settings::Category::Debugging));
 
     if (global) {
-        // Intentionally not using the QT default setting as this is intended to be changed in the ini
         Settings::values.record_frame_times =
             ReadBooleanSetting(std::string("record_frame_times"), std::make_optional(false));
 
@@ -353,7 +350,6 @@ void Config::ReadServiceValues() {
 }
 
 void Config::ReadDisabledAddOnValues() {
-    // Custom config section
     BeginGroup(std::string("DisabledAddOns"));
 
     const int size = BeginArray(std::string(""));
@@ -366,10 +362,10 @@ void Config::ReadDisabledAddOnValues() {
             SetArrayIndex(j);
             out.push_back(ReadStringSetting(std::string("d"), std::string("")));
         }
-        EndArray(); // d
+        EndArray();
         Settings::values.disabled_addons.insert_or_assign(title_id, out);
     }
-    EndArray(); // Base disabled addons array - Has no base key
+    EndArray();
 
     EndGroup();
 }
@@ -407,8 +403,6 @@ void Config::ReadRendererValues() {
 }
 
 void Config::MigrateMeshShaderSetting() {
-    // use_mesh_shaders (on/off) became mesh_shader_mode: on maps to Auto, off to the compute
-    // fallback. Only while the file has no mesh_shader_mode yet; the old keys are dropped after.
     const std::string old_key{"use_mesh_shaders"};
     const std::string new_key{"mesh_shader_mode"};
     const std::string section = GetSection();
@@ -507,7 +501,6 @@ void Config::SavePlayerValues(const std::size_t player_index) {
     const auto& player = Settings::values.players.GetValue()[player_index];
     if (IsCustomConfig()) {
         if (player.profile_name.empty()) {
-            // No custom profile selected
             return;
         }
         WriteStringSetting(std::string(player_prefix).append("profile_name"), player.profile_name,
@@ -569,9 +562,9 @@ void Config::SaveMotionTouchValues() {
             SetArrayIndex(int(q));
             WriteStringSetting(std::string("bind"), Settings::values.touch_from_button_maps[p].buttons[q]);
         }
-        EndArray(); // entries
+        EndArray();
     }
-    EndArray(); // touch_from_button_maps
+    EndArray();
 }
 
 void Config::SaveValues() {
@@ -668,7 +661,6 @@ void Config::SaveDebuggingValues() {
     BeginGroup(Settings::TranslateCategory(Settings::Category::Debugging));
 
     if (global) {
-        // Intentionally not using the QT default setting as this is intended to be changed in the ini
         WriteBooleanSetting(std::string("record_frame_times"), Settings::values.record_frame_times);
 
         WriteCategory(Settings::Category::Debugging);
@@ -690,7 +682,6 @@ void Config::SaveNetworkValues() {
 }
 
 void Config::SaveDisabledAddOnValues() {
-    // Custom config section
     BeginGroup(std::string("DisabledAddOns"));
 
     int i = 0;
@@ -703,10 +694,10 @@ void Config::SaveDisabledAddOnValues() {
             SetArrayIndex(int(j));
             WriteStringSetting(std::string("d"), elem.second[j], std::make_optional(std::string("")));
         }
-        EndArray(); // disabled
+        EndArray();
         ++i;
     }
-    EndArray(); // Base disabled addons array - Has no base key
+    EndArray();
 
     EndGroup();
 }
@@ -926,12 +917,10 @@ void Config::WriteString(const std::string& key, const std::string& value) {
 
 void Config::Reload() {
     ReadValues();
-    // To apply default value changes
     SaveValues();
 }
 
 void Config::ClearControlPlayerValues() const {
-    // Removes the entire [Controls] section
     const char* section = Settings::TranslateCategory(Settings::Category::Controls);
     config->Delete(section, nullptr, true);
 }
@@ -950,7 +939,6 @@ void Config::WriteCategory(const Settings::Category category) {
     std::ranges::for_each(settings, [&](const auto& setting) { WriteSettingGeneric(setting); });
 }
 
-/// Loads one setting from the config file, honoring its global and default flags.
 void Config::ReadSettingGeneric(Settings::BasicSetting* const setting) {
     if (!setting->Save() || (!setting->Switchable() && !global)) {
         return;
@@ -960,9 +948,6 @@ void Config::ReadSettingGeneric(Settings::BasicSetting* const setting) {
     const std::string default_value(setting->DefaultToString());
 
     if (setting->Id() == Settings::values.mcp_token.Id()) {
-        // Read as stored, ignoring the \default flag: a token in the file must never be dropped
-        // (the server would then run without authentication), and the path adjustments of the
-        // default read would change it.
         setting->LoadString(ReadStringSetting(key));
         return;
     }
@@ -978,13 +963,11 @@ void Config::ReadSettingGeneric(Settings::BasicSetting* const setting) {
         if (!is_default) {
             setting->LoadString(ReadStringSetting(key, default_value));
         } else {
-            // Empty string resets the Setting to default
             setting->LoadString("");
         }
     }
 }
 
-/// Writes one setting to the config file with its global and default flags.
 void Config::WriteSettingGeneric(const Settings::BasicSetting* const setting) {
     if (!setting->Save()) {
         return;
@@ -1005,7 +988,6 @@ void Config::WriteSettingGeneric(const Settings::BasicSetting* const setting) {
         WriteBooleanSetting(std::string(key).append("\\default"),
                             setting->ToString() == setting->DefaultToString());
         if (setting->Id() == Settings::values.mcp_token.Id()) {
-            // Stored as is: the path adjustments of WriteStringSetting would change a token.
             WritePreparedSetting(key, setting->ToString(), std::nullopt, std::nullopt);
         } else {
             WriteStringSetting(key, setting->ToString());
@@ -1014,17 +996,14 @@ void Config::WriteSettingGeneric(const Settings::BasicSetting* const setting) {
 }
 
 void Config::BeginGroup(const std::string& group) {
-    // You can't begin a group while reading/writing from a config array
     ASSERT(array_stack.empty());
 
     key_stack.push_back(AdjustKey(group));
 }
 
 void Config::EndGroup() {
-    // You can't end a group if you haven't started one yet
     ASSERT(!key_stack.empty());
 
-    // You can't end a group when reading/writing from a config array
     ASSERT(array_stack.empty());
 
     key_stack.pop_back();
@@ -1061,8 +1040,6 @@ std::string Config::AdjustOutputString(const std::string& string) {
     std::string adjusted_string(string);
     boost::replace_all(adjusted_string, "\\", "/");
 
-    // Windows requires that two forward slashes are used at the start of a path for unmapped
-    // network drives so we have to watch for that here
 #ifndef __ANDROID__
     if (string.substr(0, 2) == "//") {
         boost::replace_all(adjusted_string, "//", "/");
@@ -1072,7 +1049,6 @@ std::string Config::AdjustOutputString(const std::string& string) {
     }
 #endif
 
-    // Needed for backwards compatibility with QSettings deserialization
     for (const auto& special_character : special_characters) {
         if (adjusted_string.find(special_character) != std::string::npos) {
             adjusted_string.insert(0, "\"");
@@ -1110,18 +1086,14 @@ int Config::BeginArray(const std::string& array) {
 }
 
 void Config::EndArray() {
-    // You can't end a config array before starting one
     ASSERT(!array_stack.empty());
 
-    // Set the array size to 0 if the array is ended without changing the index
     int size = 0;
     if (array_stack.back().index != 0) {
         size = array_stack.back().size;
     }
 
-    // Write out the size to config
     if (key_stack.size() == 1 && array_stack.back().name.empty()) {
-        // Edge-case where the first array created doesn't have a name
         config->SetValue(GetSection().c_str(), std::string("size").c_str(), ToString(size).c_str());
     } else {
         auto const key = GetFullKey(std::string("size"), true);
@@ -1132,17 +1104,12 @@ void Config::EndArray() {
 }
 
 void Config::SetArrayIndex(const int index) {
-    // You can't set the array index if you haven't started one yet
     ASSERT(!array_stack.empty());
 
     const int array_index = index + 1;
 
-    // You can't exceed the known max size of the array by more than 1
     ASSERT(array_stack.front().size + 1 >= array_index);
 
-    // Change the config array size to the current index since you may want
-    // to reduce the number of elements that you read back from the config
-    // in the future.
     array_stack.back().size = array_index;
     array_stack.back().index = array_index;
 }

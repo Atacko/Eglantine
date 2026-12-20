@@ -27,4 +27,4 @@ private:
     void GetApplicationServerEnvironmentType(HLERequestContext& ctx);
 };
 
-} // namespace Service::Sockets
+}

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 
 #include "common/boot_counter.h"
@@ -10,17 +11,12 @@
 #include "core/hle/nvn/hle_call.h"
 #include "core/hle/nvn/hle_runtime.h"
 
-// Buffer family: NVNbufferBuilder (kept in place, nxnative `buf_builder_t`) and NVNbuffer. The guest
-// object holds the Recorder's tag at +0x00 and the game-writable offset (+0x18) and size (+0x20);
-// the Recorder reads them at every use, so every getter here goes through `Recorder::GetBuffer`.
 namespace Core::NvnHle::Hle {
 
-// Defined in functions_pool.cpp: guest VA and flags of a memory pool by serial.
 bool FindMemoryPoolBySerial(u64 serial, u64& pool_va, u32& flags);
 
 namespace {
 
-// NVNbufferBuilder in place (nxnative buf_builder_t, 0x20 of the builder's 0x40 bytes).
 constexpr u64 BbDevice = 0x00;
 constexpr u64 BbPool = 0x08;
 constexpr u64 BbOffset = 0x10;
@@ -31,10 +27,8 @@ constexpr u32 PoolCpuNoAccess = 0x1;
 constexpr u32 PoolPhysical = 0x100;
 constexpr u32 PoolVirtual = 0x200;
 
-/// NVNbuffer bytes the SDK clears at Initialize.
 constexpr u64 BufferObjectBytes = 0x30;
 
-/// Keeps the device (nxnative): SetDefaults does not reset it.
 void nvnBufferBuilderSetDefaults(Call& c) {
     const u64 builder = c.args.NextPointer();
     const u64 device = c.Load<u64>(builder + BbDevice);
@@ -57,8 +51,6 @@ void nvnBufferBuilderSetStorage(Call& c) {
     c.Store<u64>(builder + BbSize, size);
 }
 
-/// No prototype in nvn.h (the header declares the builder getters wrongly, by value): the pointer
-/// the builder keeps, as nxnative's NOPROTO bodies do.
 void nvnBufferBuilderGetDevice(Call& c) {
     c.ret.SetU64(c.Load<u64>(c.args.NextPointer() + BbDevice));
 }
@@ -75,11 +67,6 @@ void nvnBufferBuilderGetSize(Call& c) {
     c.ret.SetU64(c.Load<u64>(c.args.NextPointer() + BbSize));
 }
 
-/// The driver does not check a buffer's range against its pool, and the replay never goes by the
-/// buffer: commands carry an address and a length. A buffer that reaches past its pool (nxnative:
-/// Breath of the Wild's screen-readback buffer) is not an error here, only the access that leaves
-/// the pool is. SDK (3.2.0 and 1.0.0): the object is cleared first, and a buffer in a PHYSICAL pool
-/// (flags & 0x100, storage only reachable through a virtual pool) fails, leaving it cleared.
 void nvnBufferInitialize(Call& c) {
     const u64 buffer = c.args.NextPointer();
     const u64 builder = c.args.NextPointer();
@@ -93,7 +80,6 @@ void nvnBufferInitialize(Call& c) {
         return;
     }
     if (!pool_info) {
-        // Cleared first, as the SDK does before any check.
         c.Zero(buffer, BufferObjectBytes);
     }
     if (!pool_info || !c.rec.BufferInitialize(buffer, pool, offset, size)) {
@@ -107,6 +93,10 @@ void nvnBufferInitialize(Call& c) {
         c.ret.SetBool(false);
         return;
     }
+    const u32 pool_offset = c.runtime.device.buffer_pool_offset.load(std::memory_order_relaxed);
+    if (pool_offset != 0) {
+        c.Store<u64>(buffer + pool_offset, pool);
+    }
     c.ret.SetBool(true);
 }
 
@@ -118,33 +108,30 @@ void nvnBufferSetDebugLabel(Call& c) {
     static_cast<void>(c);
 }
 
-/// 1.2 million calls in a Donkey Kong Bananza run: two lock-free lookups and one 16-byte guest
-/// read in the Recorder (pool address + the offset the game may have rewritten).
+template <bool Map>
+bool TryBufferAddress(VideoCommon::Nvn::Recorder& rec, u64& x0, const std::array<u64, 4>&) {
+    const auto info = rec.TryGetBuffer(x0);
+    if (!info) {
+        return false;
+    }
+    x0 = Map && (info->pool_flags & (PoolCpuNoAccess | PoolVirtual)) != 0 ? 0 : info->address;
+    return true;
+}
+
 void nvnBufferGetAddress(Call& c) {
     const auto info = c.rec.GetBuffer(c.args.NextPointer());
     c.ret.SetU64(info ? info->address : 0);
 }
 
-/// NULL for a buffer in a pool without CPU access, as in NVN (see nvnMemoryPoolMap).
 void nvnBufferMap(Call& c) {
     const auto info = c.rec.GetBuffer(c.args.NextPointer());
-    if (!info) {
-        c.ret.SetU64(0);
-        return;
-    }
-    u64 pool_va = 0;
-    u32 flags = 0;
-    if (FindMemoryPoolBySerial(info->pool_serial, pool_va, flags) &&
-        (flags & (PoolCpuNoAccess | PoolVirtual)) != 0) {
+    if (!info || (info->pool_flags & (PoolCpuNoAccess | PoolVirtual)) != 0) {
         c.ret.SetU64(0);
         return;
     }
     c.ret.SetU64(info->address);
 }
 
-/// The CPU side is guest memory itself. A flush tells the replay which bytes the CPU wrote (it
-/// looks at the textures stored there at their next use); an invalidate is the pool's
-/// (InvalidateMappedRange: it waits for the GPU's writes with EDEN_NX2_TRY_INVALIDATE_WRITEBACK).
 void nvnBufferFlushMappedRange(Call& c) {
     const auto info = c.rec.GetBuffer(c.args.NextPointer());
     const s64 offset = c.args.NextS64();
@@ -190,7 +177,7 @@ void nvnBufferGetDebugID(Call& c) {
     c.ret.SetU64(0);
 }
 
-} // namespace
+}
 
 void RegisterBufferFunctions(Registry& registry) {
     NVN_HLE(registry, nvnBufferBuilderSetDefaults);
@@ -203,8 +190,8 @@ void RegisterBufferFunctions(Registry& registry) {
     NVN_HLE(registry, nvnBufferInitialize);
     NVN_HLE(registry, nvnBufferFinalize);
     NVN_HLE(registry, nvnBufferSetDebugLabel);
-    NVN_HLE(registry, nvnBufferGetAddress);
-    NVN_HLE(registry, nvnBufferMap);
+    registry.Add<&nvnBufferGetAddress>("nvnBufferGetAddress", &TryBufferAddress<false>);
+    registry.Add<&nvnBufferMap>("nvnBufferMap", &TryBufferAddress<true>);
     NVN_HLE(registry, nvnBufferGetMemoryPool);
     NVN_HLE(registry, nvnBufferGetMemoryOffset);
     NVN_HLE(registry, nvnBufferGetSize);
@@ -213,4 +200,4 @@ void RegisterBufferFunctions(Registry& registry) {
     NVN_HLE(registry, nvnBufferInvalidateMappedRange);
 }
 
-} // namespace Core::NvnHle::Hle
+}

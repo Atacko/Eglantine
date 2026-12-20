@@ -10,11 +10,6 @@
 #include "common/common_types.h"
 
 namespace Shader::Ampere {
-/// Lowered native programs: in [begin, end), registers low_group * 4 + 0..3 stand for
-/// high_group * 4 + 0..3, in register bank 1 for the components set in bank_mask (bank 0 for the
-/// others). Lowering uses it instead of copying those registers in and out of a free low quartet
-/// around each instruction that uses the high ones. begin and end are lowered instruction
-/// indices in LoweredProgram and code addresses once laid out (NativeRegisterRemaps).
 struct NativeRegisterRemap {
     u32 begin{}, end{};
     u32 low_group{}, high_group{}, bank_mask{};
@@ -23,13 +18,10 @@ struct NativeRegisterRemap {
 constexpr u64 NativeAddressMapMagic = 0x50414d4e4544454eULL;
 constexpr u64 NativeRegisterRemapMagic = 0x50414d5245474552ULL;
 
-/// The code address of lowered instruction `index`: after the 0x50 byte header, with a
-/// scheduling word before every third instruction.
 constexpr u32 LoweredInstructionAddress(u32 index) {
     return 0x50U + index * 8 + ((index + 1) / 3) * 8;
 }
 
-/// Appends the remap table, before the address map (which must stay last).
 inline void AppendNativeRegisterRemaps(std::vector<u64>& code,
                                        std::span<const NativeRegisterRemap> remaps) {
     if (remaps.empty()) return;
@@ -61,7 +53,6 @@ inline std::optional<u32> NativeProgramAddress(std::span<const u64> code, u32 ad
     if (target < 0x50 || target >= start * 8 || target % 8 || target % 32 == 0) return {};
     return static_cast<u32>(target);
 }
-/// The remap table of laid out lowered code, in code addresses and ordered by `begin`.
 inline std::vector<NativeRegisterRemap> NativeRegisterRemaps(std::span<const u64> code) {
     if (!HasNativeAddressMap(code)) return {};
     const u64 map_count = code[code.size() - 2];
@@ -84,4 +75,4 @@ inline std::vector<NativeRegisterRemap> NativeRegisterRemaps(std::span<const u64
     }
     return remaps;
 }
-} // namespace Shader::Ampere
+}

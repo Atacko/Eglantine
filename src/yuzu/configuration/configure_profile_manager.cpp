@@ -76,7 +76,7 @@ QPixmap GetIcon(const Common::UUID& uuid) {
     return icon.scaled(64, 64, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 }
 
-} // Anonymous namespace
+}
 
 ConfigureProfileManager::ConfigureProfileManager(Core::System& system_, QWidget* parent)
     : QWidget(parent), ui{std::make_unique<Ui::ConfigureProfileManager>()},
@@ -99,8 +99,6 @@ ConfigureProfileManager::ConfigureProfileManager(Core::System& system_, QWidget*
     tree_view->setIconSize({64, 64});
     tree_view->setContextMenuPolicy(Qt::CustomContextMenu);
 
-    // We must register all custom types with the Qt Automoc system so that we are able to use it
-    // with signals/slots. In this case, QList falls under the umbrells of custom types.
     qRegisterMetaType<QList<QStandardItem*>>("QList<QStandardItem*>");
 
     connect(tree_view, &QTreeView::customContextMenuRequested, this,
@@ -289,8 +287,6 @@ void ConfigureProfileManager::EditUser() {
 
     connect(dialog, &NewUserDialog::userAdded, this,
             [dialog, user_idx, uuid, this](User user) {
-                // TODO: MOVE UUID
-                // auto new_uuid = user.uuid;
                 auto new_username = user.username;
                 auto pixmap = user.pixmap;
 

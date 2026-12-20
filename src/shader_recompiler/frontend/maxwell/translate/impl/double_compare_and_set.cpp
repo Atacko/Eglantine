@@ -54,7 +54,7 @@ void DSET(TranslatorVisitor& v, u64 insn, const IR::F64& src_b) {
         v.ResetOFlag();
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::DSET_reg(u64 insn) {
     DSET(*this, insn, GetDoubleReg20(insn));
@@ -68,4 +68,4 @@ void TranslatorVisitor::DSET_imm(u64 insn) {
     DSET(*this, insn, GetDoubleImm20(insn));
 }
 
-} // namespace Shader::Maxwell
+}

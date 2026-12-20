@@ -27,6 +27,9 @@
 #include "core/arm/debug.h"
 #include "core/core_timing.h"
 #include "core/cpu_manager.h"
+#include "core/det_mode.h"
+#include "core/savestate/enabled.h"
+#include "core/savestate/savestate.h"
 #include "core/debugger/debugger.h"
 #include "core/debugger/nx2_debug_tools.h"
 #include "core/device_memory.h"
@@ -49,6 +52,7 @@
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_scheduler.h"
 #include "core/hle/kernel/k_thread.h"
+#include "core/hle/kernel/k_worker_task_manager.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/physical_core.h"
 #include "core/hle/nvn/bridge.h"
@@ -91,7 +95,6 @@ std::atomic<u64> g_nx2_present_count{};
 
 FileSys::VirtualFile GetGameFileFromPath(const FileSys::VirtualFilesystem& vfs,
                                          const std::string& path) {
-    // To account for split 00+01+etc files.
     std::string dir_name;
     std::string filename;
     Common::SplitPath(path, &dir_name, &filename, nullptr);
@@ -130,8 +133,6 @@ FileSys::VirtualFile GetGameFileFromPath(const FileSys::VirtualFilesystem& vfs,
 
 namespace {
 
-/// Frame spike recorder source: every application thread's CPU ticks, counting the running
-/// thread of each core up to now (the kernel only adds a thread's time when it switches out).
 bool ReadGuestThreadTicks(void* user, std::vector<VideoCommon::Nx2Spikes::GuestThreadTicks>& out,
                           u64& clock) {
     auto& system = *static_cast<System*>(user);
@@ -174,7 +175,7 @@ std::string GuestThreadName(void* user, u64 id) {
     return {};
 }
 
-} // namespace
+}
 
 struct System::Impl {
     explicit Impl(System& system)
@@ -192,7 +193,6 @@ struct System::Impl {
         core_timing.SetMulticore(is_multicore);
         core_timing.Initialize([&system]() { system.RegisterHostThread(); });
 
-        // Create a default fs if one doesn't already exist.
         if (virtual_filesystem == nullptr) {
             virtual_filesystem = std::make_shared<FileSys::RealVfsFilesystem>();
         }
@@ -200,7 +200,6 @@ struct System::Impl {
             content_provider = std::make_unique<FileSys::ContentProviderUnion>();
         }
 
-        // Create default implementations of applets if one is not provided.
         frontend_applets.SetDefaultAppletsIfMissing();
 
         auto const is_async_gpu = Settings::values.use_asynchronous_gpu_emulation.GetValue();
@@ -270,7 +269,8 @@ struct System::Impl {
         const auto posix_time = std::chrono::system_clock::now().time_since_epoch();
         const s64 current_time =
             std::chrono::duration_cast<std::chrono::seconds>(posix_time).count();
-        const s64 target_time = current_time + time_offset;
+        const auto det_time = Core::Det::WallSeconds(system);
+        const s64 target_time = det_time ? *det_time : current_time + time_offset;
         const u64 new_time = static_cast<u64>((std::max<s64>)(0, target_time));
 
         Service::PSC::Time::SystemClockContext context{};
@@ -333,13 +333,10 @@ struct System::Impl {
     void InitializeKernel(System& system) {
         LOG_DEBUG(Core, "initialized OK");
 
-        // ShutdownMainProcess releases it after a Switch 2 game; create it before the check below
-        // so an empty slot alone does not rerun the full Initialize.
         if (!device_memory.has_value()) {
             device_memory.emplace();
         }
 
-        // Setting changes may require a full system reinitialization (e.g., disabling multicore).
         ReinitializeIfNecessary(system);
         kernel.Initialize();
     }
@@ -355,6 +352,7 @@ struct System::Impl {
         service_manager = std::make_shared<Service::SM::ServiceManager>(kernel);
         services.emplace(service_manager, system, stop_event.get_token());
 
+        is_stop_requested.store(false, std::memory_order_release);
         is_powered_on = true;
         exit_locked = false;
         exit_requested = false;
@@ -380,8 +378,6 @@ struct System::Impl {
         Settings::SetCurrentProgramIsSwitch2(switch2_program);
         Settings::SetAstcRecompressionOverride(std::nullopt);
 
-        // Switch 2 titles size their heap from the total memory and need the 12 GiB layout. Set it
-        // as a per-game value, so RestoreGlobalState brings back the configured layout afterwards.
         if (switch2_program &&
             Settings::values.memory_layout_mode.GetValue() != Settings::MemoryLayout::Memory_12Gb) {
             LOG_INFO(Core, "Switch 2 program: using the 12 GiB memory layout");
@@ -389,10 +385,6 @@ struct System::Impl {
             Settings::values.memory_layout_mode.SetValue(Settings::MemoryLayout::Memory_12Gb);
         }
 
-        // The Switch 2 counter runs at 31.25 MHz and its SDK converts ticks with that constant
-        // (nn::os::GetSystemTickFrequency, TickManager::ConvertToTimeSpan/ConvertToTick). At 19.2 MHz
-        // every tick-based time in the game was off by 1.63x: elapsed times read short and a frame
-        // deadline in ticks waited ~27 ms. EDEN_NX2_CNTFRQ=<Hz> overrides it (A/B tests).
         static const u64 forced_cntfrq = [] {
             const char* value = std::getenv("EDEN_NX2_CNTFRQ");
             return value != nullptr ? std::strtoull(value, nullptr, 10) : 0ULL;
@@ -403,6 +395,8 @@ struct System::Impl {
         Common::g_wall_clock.SetGuestCNTFRQ(cntfrq);
         LOG_INFO(Core, "Guest counter frequency: {} Hz", cntfrq);
 
+        Core::SaveState::LatchEnabled();
+
         InitializeKernel(system);
 
         if (params.applet_type == Service::AM::AppletType::Application) {
@@ -411,7 +405,6 @@ struct System::Impl {
 
         const auto file = GetGameFileFromPath(virtual_filesystem, filepath);
 
-        // Create the application process
         Loader::ResultStatus load_result{};
         std::vector<u8> control;
         auto process = Service::AM::CreateApplicationProcess(control, app_loader, load_result, system, file, params.program_id, params.program_index);
@@ -438,33 +431,25 @@ struct System::Impl {
 
         LOG_INFO(Core, "Loading {} ({:016X}) ...", name, params.program_id);
 
-        // Expose program id to dump sites and other global readers.
         Settings::SetCurrentProgramID(params.program_id);
 
-        // Track launch time for frontend launches
         LaunchTimestampCache::SaveLaunchTimestamp(params.program_id);
 
-        // Make the process created be the application
         kernel.SetApplicationProcess(process->GetHandle());
 
-        // Set up the rest of the system.
         SystemResultStatus init_result{SetupForApplicationProcess(system, emu_window)};
         if (init_result != SystemResultStatus::Success) {
             LOG_CRITICAL(Core, "Failed to initialize system (Error {})!", int(init_result));
             ShutdownMainProcess();
             return init_result;
         }
-        // Waiting for GPU before initializing CPU
         cpu_manager.Initialize();
         VideoCommon::Nx2Spikes::SetGuestThreadSource({ReadGuestThreadTicks, GuestThreadName, &system});
 
-        // Initialize cheat engine
         if (cheat_engine) {
             cheat_engine->Initialize();
         }
 
-        // Register with applet manager
-        // All threads are started, begin main process execution, now that we're in the clear
         applet_manager.CreateAndInsertByFrontendAppletParameters(std::move(process), params);
 
         if (Settings::values.gamecard_inserted) {
@@ -477,7 +462,6 @@ struct System::Impl {
         }
 
         perf_stats.emplace(params.program_id);
-        // Reset counters and set time origin to current frame
         GetAndResetPerfStats();
         perf_stats->BeginSystemFrame();
 
@@ -507,12 +491,13 @@ struct System::Impl {
     void ShutdownMainProcess() {
         VideoCommon::Nx2Spikes::SetGuestThreadSource({});
         debug_service.reset();
+        fresh_process_hook = {};
+        fresh_boot_code_aslr.reset();
         SetShuttingDown(true);
         Core::NvnHle::Bridge::Shutdown();
         Core::NvnHle::Hle::Runtime::Instance().Shutdown();
         Common::ADPF::Shutdown();
 
-        // Reset per-game flags
         Settings::values.use_squashed_iterated_blend = false;
 
         is_powered_on = false;
@@ -542,8 +527,8 @@ struct System::Impl {
         host1x_core.reset();
         perf_stats.reset();
         cpu_manager.Shutdown();
-        // No guest thread can be inside an NVN call any more, and the renderer is gone: the
-        // Recorder (disconnected from the sink by Shutdown) and the guest memory can be freed.
+        kernel.WorkerTaskManager().ReleaseDeterministicTasks(kernel);
+        Core::Det::Shutdown();
         Core::NvnHle::Hle::Runtime::Instance().Release();
         debugger.reset();
         kernel.Shutdown();
@@ -555,12 +540,8 @@ struct System::Impl {
             room_member->SendGameInfo(game_info);
         }
 
-        // Reset all glue registrations
         arp_manager.ResetAll();
 
-        // The guest RAM section keeps every page the game touched until it is destroyed (up to
-        // 12 GiB), and the next Load reuses it. Switch 2 only: Switch 1 keeps its behaviour.
-        // InitializeKernel creates it again, sized for the next game.
         if (Settings::CurrentProgramIsSwitch2()) {
             device_memory.reset();
         }
@@ -576,6 +557,21 @@ struct System::Impl {
         is_shutting_down = shutting_down;
     }
 
+    bool IsStopRequested() const {
+        return is_stop_requested.load(std::memory_order_acquire);
+    }
+
+    void RequestStop() {
+        if (is_stop_requested.exchange(true, std::memory_order_acq_rel)) {
+            return;
+        }
+        stop_event.request_stop();
+        core_timing.RequestStop();
+        if (gpu_core) {
+            gpu_core->RequestStop();
+        }
+    }
+
     Loader::ResultStatus GetGameName(std::string& out) const {
         return app_loader ? app_loader->ReadTitle(out) : Loader::ResultStatus::ErrorNotInitialized;
     }
@@ -589,26 +585,27 @@ struct System::Impl {
 
     Timing::CoreTiming core_timing;
     Kernel::KernelCore kernel;
-    /// RealVfsFilesystem instance
     FileSys::VirtualFilesystem virtual_filesystem;
     Service::FileSystem::FileSystemController fs_controller;
     Core::HID::HIDCore hid_core;
     CpuManager cpu_manager;
     Reporter reporter;
-    /// Applets
     Service::AM::AppletManager applet_manager;
     Service::AM::Frontend::FrontendAppletHolder frontend_applets;
-    /// APM (Performance) services
     Service::APM::Controller apm_controller{core_timing};
-    /// Service State
     Service::Glue::ARPManager arp_manager;
     Service::Account::ProfileManager profile_manager;
-    /// Network instance
     Network::NetworkInstance network_instance;
     Core::SpeedLimiter speed_limiter;
     ExecuteProgramCallback execute_program_callback;
     ExitCallback exit_callback;
     ApplicationChangedCallback application_changed_callback;
+    FreshProcessHook fresh_process_hook;
+    struct FreshBootCodeAslr {
+        u64 program_id;
+        u64 offset;
+    };
+    std::optional<FreshBootCodeAslr> fresh_boot_code_aslr;
 
     std::optional<Service::Services> services;
     std::optional<Core::Debugger> debugger;
@@ -632,11 +629,8 @@ struct System::Impl {
 
     std::string current_application_filepath;
 
-    /// Service manager
     std::shared_ptr<Service::SM::ServiceManager> service_manager;
-    /// ContentProviderUnion instance
     std::unique_ptr<FileSys::ContentProviderUnion> content_provider;
-    /// AppLoader used to load the current executing application
     std::unique_ptr<Loader::AppLoader> app_loader;
     std::stop_source stop_event;
 
@@ -645,12 +639,12 @@ struct System::Impl {
     std::atomic_bool is_paused{};
     std::atomic_bool is_shutting_down{};
     std::atomic_bool is_powered_on{};
+    std::atomic_bool is_stop_requested{};
     bool is_multicore : 1 = false;
     bool extended_memory_layout : 1 = false;
     bool exit_locked : 1 = false;
     bool exit_requested : 1 = false;
     bool nvdec_active : 1 = false;
-    /// EDEN_NX2_DEBUG_SERVER; the last member, so it stops before anything it reads goes away.
     std::unique_ptr<Nx2Debug::Service> debug_service;
 
     void EnsureGeneralChannelInitialized(System& system) {
@@ -701,6 +695,14 @@ void System::SetShuttingDown(bool shutting_down) {
     impl->SetShuttingDown(shutting_down);
 }
 
+bool System::IsStopRequested() const {
+    return impl->IsStopRequested();
+}
+
+void System::RequestStop() {
+    impl->RequestStop();
+}
+
 void System::DetachDebugger() {
     if (impl->debugger) {
         impl->debugger->NotifyShutdown();
@@ -713,6 +715,14 @@ std::unique_lock<std::mutex> System::StallApplication() {
 
 void System::UnstallApplication() {
     impl->UnstallApplication();
+}
+
+SaveState::Result System::WriteSaveState(const std::filesystem::path& path) {
+    return SaveState::SaveToFile(*this, path);
+}
+
+SaveState::Result System::ReadSaveState(const std::filesystem::path& path) {
+    return SaveState::LoadFromFile(*this, path);
 }
 
 void System::SetNVDECActive(bool is_nvdec_active) {
@@ -767,12 +777,10 @@ const Kernel::PhysicalCore& System::CurrentPhysicalCore() const {
     return impl->kernel.CurrentPhysicalCore();
 }
 
-/// Gets the global scheduler
 Kernel::GlobalSchedulerContext& System::GlobalSchedulerContext() {
     return impl->kernel.GlobalSchedulerContext();
 }
 
-/// Gets the global scheduler
 const Kernel::GlobalSchedulerContext& System::GlobalSchedulerContext() const {
     return impl->kernel.GlobalSchedulerContext();
 }
@@ -1079,8 +1087,6 @@ const std::string& System::GetCurrentApplicationFilePath() const {
     return impl->current_application_filepath;
 }
 
-/// @brief Gets a reference to the user channel stack.
-/// It is used to transfer data between programs.
 std::vector<std::vector<u8>>& System::GetUserChannel() {
     return impl->user_channel;
 }
@@ -1135,11 +1141,45 @@ void System::RegisterApplicationChangedCallback(ApplicationChangedCallback&& cal
 }
 
 void System::NotifyApplicationChanged(u64 program_id) {
-    //LOG_DEBUG(Core, "Running application changed to {:016X}", program_id);
 
     if (impl->application_changed_callback) {
         impl->application_changed_callback(program_id);
     }
+}
+
+void System::RegisterFreshProcessHook(FreshProcessHook&& callback) {
+    impl->fresh_process_hook = std::move(callback);
+}
+
+void System::SetFreshBootCodeAslrOffset(std::optional<u64> offset, u64 program_id) {
+    if (offset.has_value()) {
+        impl->fresh_boot_code_aslr = Impl::FreshBootCodeAslr{
+            .program_id = program_id,
+            .offset = *offset,
+        };
+    } else {
+        impl->fresh_boot_code_aslr.reset();
+    }
+}
+
+std::optional<u64> System::TakeFreshBootCodeAslrOffset(u64 program_id) {
+    const auto entry = std::exchange(impl->fresh_boot_code_aslr, std::nullopt);
+    if (!entry || !SaveState::Enabled() || entry->program_id != program_id) {
+        return std::nullopt;
+    }
+    return entry->offset;
+}
+
+bool System::HasFreshProcessHook() const {
+    return static_cast<bool>(impl->fresh_process_hook);
+}
+
+System::FreshProcessHookResult System::RunFreshProcessHook() {
+    if (!impl->fresh_process_hook) {
+        return FreshProcessHookResult::NotApplied;
+    }
+    auto hook = std::exchange(impl->fresh_process_hook, {});
+    return hook(*this);
 }
 
 void System::ApplySettings() {
@@ -1148,9 +1188,8 @@ void System::ApplySettings() {
 
     if (IsPoweredOn()) {
         Renderer().RefreshBaseSettings();
-        // Frontends switch docked/handheld through the settings; let the running game know.
         GetAppletManager().OperationModeChanged();
     }
 }
 
-} // namespace Core
+}

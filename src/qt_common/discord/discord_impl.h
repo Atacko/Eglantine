@@ -40,4 +40,4 @@ private:
     Ipc::Client ipc;
 };
 
-} // namespace DiscordRPC
+}

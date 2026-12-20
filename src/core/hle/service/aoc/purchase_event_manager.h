@@ -30,4 +30,4 @@ private:
     Kernel::KEvent* purchased_event;
 };
 
-} // namespace Service::AOC
+}

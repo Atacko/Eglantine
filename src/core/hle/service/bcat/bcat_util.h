@@ -14,9 +14,6 @@
 
 namespace Service::BCAT {
 
-// For a name to be valid it must be non-empty, must have a null terminating character as the final
-// char, can only contain numbers, letters, underscores and a hyphen if directory and a period if
-// file.
 constexpr Result VerifyNameValidInternal(std::array<char, 0x20> name, char match_char) {
     const auto null_chars = std::count(name.begin(), name.end(), 0);
     const auto bad_chars = std::count_if(name.begin(), name.end(), [match_char](char c) {
@@ -38,4 +35,4 @@ constexpr Result VerifyNameValidFile(FileName name) {
     return VerifyNameValidInternal(name, '.');
 }
 
-} // namespace Service::BCAT
+}

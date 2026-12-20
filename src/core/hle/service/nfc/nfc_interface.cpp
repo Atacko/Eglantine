@@ -417,4 +417,4 @@ Result NfcInterface::TranslateResultToMifare(Result result) const {
     return result;
 }
 
-} // namespace Service::NFC
+}

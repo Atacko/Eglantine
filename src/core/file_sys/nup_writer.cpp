@@ -139,9 +139,6 @@ std::optional<u64> ParseDecimal(const std::string& name) {
 
 fs::path LaunchProgramDir(const fs::path& storage);
 
-// The exefs folder a dump boots from: the newest updates/<version>, else base, else the root
-// (in a multi-program storage, its launch program). Each must hold main, main.npdm and a romfs
-// folder next to it or under base.
 bool HasBootableExeFS(const fs::path& root) {
     const auto bootable = [](const fs::path& exefs) {
         return !exefs.empty() && IsFile(exefs / "main") && IsFile(exefs / "main.npdm");
@@ -220,7 +217,6 @@ std::vector<u8> ReadWholeFile(const fs::path& path) {
     return data;
 }
 
-// Same as pack.py: the program ID at ACI0 + 0x10, whatever the NPDM header revision.
 std::optional<u64> NpdmProgramId(std::span<const u8> npdm) {
     static constexpr std::array<u8, 4> aci0{'A', 'C', 'I', '0'};
     const auto it = std::search(npdm.begin(), npdm.end(), aci0.begin(), aci0.end());
@@ -235,8 +231,6 @@ std::optional<u64> NpdmProgramId(std::span<const u8> npdm) {
     return id;
 }
 
-// Multi-program dumps keep each program of base/ and updates/<version>/ in program/<index>/.
-// The folders by index; empty for the plain layout.
 std::vector<fs::path> ProgramDirs(const fs::path& storage) {
     std::vector<std::pair<u64, fs::path>> found;
     const auto programs = FindDirectory(storage, "program");
@@ -273,8 +267,6 @@ bool IsSwitch2TitleId(u64 title_id) {
     return (title_id >> 56) == 0x04;
 }
 
-// The folder a storage boots from: the storage itself, or in a multi-program storage the Switch
-// 2 program (a Switch 2 Edition is a later program of its application), else the first.
 fs::path LaunchProgramDir(const fs::path& storage) {
     const auto dirs = ProgramDirs(storage);
     if (dirs.empty()) {
@@ -337,9 +329,6 @@ private:
 
 class ZstdContext {
 public:
-    // Archives must be byte-identical across platforms, so compression is always
-    // single-threaded (zstd's multithreaded frames differ) and every frame parameter is set
-    // explicitly instead of relying on library defaults.
     explicit ZstdContext(int level) : cctx{ZSTD_createCCtx()} {
         if (!cctx || ZSTD_isError(ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, level)) ||
             ZSTD_isError(ZSTD_CCtx_setParameter(cctx, ZSTD_c_nbWorkers, 0)) ||
@@ -355,8 +344,6 @@ public:
     ZstdContext(const ZstdContext&) = delete;
     ZstdContext& operator=(const ZstdContext&) = delete;
 
-    // The pledged size makes zstd record the content size in the frame header, which the
-    // format requires.
     void Begin(u64 size) {
         if (ZSTD_isError(ZSTD_CCtx_reset(cctx, ZSTD_reset_session_only)) ||
             ZSTD_isError(ZSTD_CCtx_setPledgedSrcSize(cctx, size))) {
@@ -372,8 +359,6 @@ private:
     ZSTD_CCtx* cctx;
 };
 
-// One package and the metadata it is written with. The plan is everything that must survive a
-// low-storage run deleting its sources, so it is what the journal stores.
 struct PlanPackage {
     u8 kind{};
     u8 flags{};
@@ -384,8 +369,8 @@ struct PlanPackage {
 
 struct PlanEntry {
     u32 package{};
-    std::string path;   // inside the package tree, e.g. "romfs/Data/file.bin"
-    std::string source; // relative to the dump root
+    std::string path;
+    std::string source;
     bool directory{};
 };
 
@@ -419,7 +404,7 @@ struct Layout {
     };
     std::vector<Dir> dirs;
     std::vector<File> files;
-    std::vector<u64> children; // FileTag | file index, or dir index
+    std::vector<u64> children;
     std::vector<Package> packages;
     std::string pool;
     std::unordered_map<std::string, u32> pool_index;
@@ -437,7 +422,6 @@ struct Layout {
     }
 };
 
-// Children sorted by the bytes of their names: std::string compares as unsigned char.
 struct TreeDir {
     struct Child {
         std::unique_ptr<TreeDir> dir;
@@ -456,8 +440,6 @@ struct TreeDir {
     }
 };
 
-// Lays out nodes as pack.py does: directories in pre-order, each directory's child slots
-// contiguous, its files numbered in slot order before its subdirectories are visited.
 u32 AssignDir(TreeDir& dir, Layout& layout) {
     const auto id = static_cast<u32>(layout.dirs.size());
     layout.dirs.push_back({dir.name, static_cast<u32>(layout.children.size()),
@@ -588,8 +570,6 @@ std::vector<u8> StringBytes(const std::string& value) {
     return {value.begin(), value.end()};
 }
 
-// The dump's own loader supplies control data and the display version, the same way a loose
-// dump reports them when it boots (control.nacp beside it, else the RomFS's version tag).
 std::unique_ptr<Loader::AppLoader_DeconstructedRomDirectory> OpenLoader(
     RealVfsFilesystem& vfs, const fs::path& package_dir) {
     const auto exefs = FindDirectory(package_dir, "exefs");
@@ -622,9 +602,6 @@ public:
         }
 
         if (!dlc.empty()) {
-            // dlc/<add-on title ID>/<content>/ holds exefs/romfs directly, or base/ and
-            // updates/<version>/ (plain or with program/0/). Dumped add-on updates are complete
-            // trees, so only the newest is packed.
             struct Addon {
                 std::string name;
                 fs::path path;
@@ -683,7 +660,6 @@ public:
     }
 
 private:
-    // updates/<version>/ folders, oldest first.
     static std::vector<std::pair<u64, fs::path>> UpdateDirs(const fs::path& updates) {
         std::vector<std::pair<u64, fs::path>> versions;
         std::error_code ec;
@@ -700,7 +676,6 @@ private:
         return versions;
     }
 
-    // The packable folder of an add-on storage: itself, or its first program with content.
     static fs::path AddonContentDir(const fs::path& storage) {
         if (storage.empty()) {
             return {};
@@ -725,9 +700,6 @@ private:
         });
     }
 
-    // Multi-program dumps: base/ and updates/<version>/ hold program/<index>/ folders (a plain
-    // storage counts as one program). Packages are grouped by NPDM program ID; the Switch 2
-    // program starts, and a program without a base boots from its standalone updates.
     void AddProgramFolders(const fs::path& base, const fs::path& updates) {
         struct Program {
             fs::path base;
@@ -776,7 +748,6 @@ private:
         for (const auto& [id, program] : programs) {
             order.push_back(id);
         }
-        // The launch program goes first, so its control data names the application.
         const auto launch = std::ranges::find_if(order, IsSwitch2TitleId);
         if (launch != order.end()) {
             std::rotate(order.begin(), launch, launch + 1);
@@ -809,9 +780,6 @@ private:
         const u8 update_flags = base_title_id ? 0 : FlagStandaloneUpdate;
         AddUpdates(updates, update_flags, base_title_id.value_or(0));
 
-        // Further programs of a multi-program application (SPEC §3.1.3):
-        // programs/<program ID>/ holds that program's exefs/romfs and its updates/<version>/.
-        // base/ stays the program that starts.
         const auto programs = FindDirectory(dump_root, "programs");
         if (!programs.empty() && base_title_id) {
             std::vector<std::pair<u64, fs::path>> extra;
@@ -838,7 +806,6 @@ private:
         }
     }
 
-    // Adds updates/<version>/ folders as update packages, oldest first.
     void AddUpdates(const fs::path& updates, u8 flags, u64 title_id) {
         if (updates.empty()) {
             return;
@@ -877,7 +844,6 @@ private:
         return false;
     }
 
-    // Returns the package's title ID: the NPDM program ID, else the folder's or base's.
     u64 AddPackage(u8 kind, const fs::path& dir, u32 version,
                    const std::vector<std::string>& skip, u8 flags = 0, u64 fallback_id = 0) {
         const auto index = static_cast<u32>(plan.packages.size());
@@ -924,9 +890,6 @@ private:
                 std::ranges::find(skip, lower) != skip.end()) {
                 continue;
             }
-            // Keep the dump's own layout for anything that is not exefs/romfs, the
-            // same way the reference packer does: a root-level data/ folder stays
-            // data/, and other extras keep their name instead of moving under data/.
             if (entry.is_directory(ec)) {
                 CollectTree(index, entry.path(), name);
             } else {
@@ -936,10 +899,7 @@ private:
         return plan.packages.back().title_id;
     }
 
-    // Names, icon and control data belong to the base package, or the first one without a base.
-    // Our dumps rarely carry a control folder; when one does, the base's own wins, then updates.
     void AddApplicationMetadata() {
-        // With several programs, the one that starts names the application.
         auto app = std::ranges::find_if(plan.packages, [](const PlanPackage& package) {
             return package.kind != KindAddon && (package.flags & FlagLaunchProgram) != 0;
         });
@@ -986,7 +946,6 @@ private:
             SetTlv(tlvs, TlvIcon, overrides.icon);
         }
         if (!overrides.display_version.empty()) {
-            // The loader reports the newest update's version when there is one.
             SetTlv(tlvs, TlvDisplayVersion, StringBytes(overrides.display_version));
             std::optional<u32> newest;
             for (u32 i = 0; i < plan.packages.size(); ++i) {
@@ -1023,7 +982,6 @@ private:
             throw PackError(PackResult::InvalidSource,
                             "unsupported file type: " + ToUtf8(entry.path()));
         }
-        // Dump-tool listings are excluded by the spec.
         if (entry.path().filename() == ".listing" || IsExcluded(entry.path())) {
             return;
         }
@@ -1156,7 +1114,6 @@ public:
         if (ec) {
             throw PackError(PackResult::IoError, "cannot inspect archive: " + ec.message());
         }
-        // A journal without a complete plan line was cut short before anything was deleted.
         const bool resume =
             options.delete_sources && HasResumableJournal(archive) && LoadJournal();
         if (resume) {
@@ -1250,7 +1207,6 @@ private:
             try {
                 json = Json::parse(line);
             } catch (const Json::exception&) {
-                // Only the tail can be torn: the journal is synced before sources are deleted.
                 break;
             }
             if (!have_plan) {
@@ -1291,7 +1247,6 @@ private:
         }
         cursor = end;
 
-        // Journaled before an interruption, but the delete never happened.
         for (const auto& [index, extent] : journaled) {
             RemoveFile(SourceOf(index));
         }
@@ -1354,8 +1309,6 @@ private:
         }
     }
 
-    // Reads the whole source through `sink`, checking that it still has the expected size. A file
-    // read more than once (hashed for dedup, or compressed and then stored raw) counts once.
     template <typename Sink>
     void ReadSource(Common::FS::IOFile& in, u64 size, Sink&& sink) {
         if (!in.Seek(0)) {
@@ -1404,8 +1357,6 @@ private:
         return *compressor;
     }
 
-    // Streams one zstd frame into the archive. Gives up (returns false) as soon as the output is
-    // no smaller than the input.
     bool WriteCompressed(Common::FS::IOFile& in, u64 size, u64& stored) {
         auto& zstd = Compressor();
         zstd.Begin(size);
@@ -1460,8 +1411,6 @@ private:
         if (extent.size == 0) {
             known_hash = HashSource(in, 0);
         } else if (sizes_seen.contains(extent.size)) {
-            // Only a file whose size matches an earlier extent can be a duplicate; hash it before
-            // writing anything so the shared extent costs no output.
             known_hash = HashSource(in, extent.size);
             if (const auto it = by_hash.find(*known_hash);
                 it != by_hash.end() && it->second.size == extent.size) {
@@ -1533,7 +1482,6 @@ private:
         }
     }
 
-    // Archive data first, then the journal, then the deletes, so an interruption loses nothing.
     void Checkpoint() {
         if (chunk.empty()) {
             return;
@@ -1562,7 +1510,6 @@ private:
     }
 
     void Finish() {
-        // Meta blocks follow the last extent, as pack.py writes them.
         Seek(cursor);
         std::vector<std::pair<u64, u32>> meta;
         for (const auto& package : plan.packages) {
@@ -1581,7 +1528,6 @@ private:
         unsigned int hash_length{};
         EVP_Digest(toc.data(), toc.size(), toc_hash.data(), &hash_length, EVP_sha256(), nullptr);
 
-        // UUID: SHA-256 over title_id (u64), version (u32) and kind (u8) of each package.
         Sha256 uuid_hash;
         for (const auto& package : plan.packages) {
             std::vector<u8> identity(13);
@@ -1612,8 +1558,6 @@ private:
         }
     }
 
-    // Every field is written little-endian at its documented offset. The package record is
-    // 0x40 bytes with 20 reserved bytes at 0x2C, as NupContainer reads it.
     std::vector<u8> BuildToc(const std::vector<std::pair<u64, u32>>& meta) const {
         std::vector<u8> toc(layout.toc_size);
         const u64 dir_count = layout.dirs.size();
@@ -1650,7 +1594,6 @@ private:
             PutLE(toc, pos + 0x00, layout.pool_index.at(file.name), 4);
             PutLE(toc, pos + 0x04, file.name.size(), 4);
             PutLE(toc, pos + 0x08, extent.size, 8);
-            // Empty files have no extent: offset, size and codec are all zero.
             if (extent.size != 0) {
                 PutLE(toc, pos + 0x10, extent.offset, 8);
                 PutLE(toc, pos + 0x18, extent.stored_size, 8);
@@ -1729,7 +1672,7 @@ private:
     u64 file_counted = 0;
 };
 
-} // namespace
+}
 
 bool IsLooseDump(const fs::path& dir) try {
     return HasBootableExeFS(dir);
@@ -1739,14 +1682,12 @@ bool IsLooseDump(const fs::path& dir) try {
 }
 
 std::optional<fs::path> DumpRootFromMain(const fs::path& main) try {
-    // The Qt game list stores the exefs folder rather than exefs/main.
     std::error_code ec;
     const auto exefs = fs::is_directory(main, ec) ? main : main.parent_path();
     if (Lower(ToUtf8(exefs.filename())) != "exefs") {
         return std::nullopt;
     }
     auto root = exefs.parent_path();
-    // Multi-program dumps: <storage>/program/<index>/exefs.
     if (ParseDecimal(Lower(ToUtf8(root.filename()))) &&
         Lower(ToUtf8(root.parent_path().filename())) == "program") {
         root = root.parent_path().parent_path();
@@ -1771,7 +1712,6 @@ Metadata ProbeMetadata(const fs::path& dump_root) try {
     const auto base = FindDirectory(dump_root, "base");
     const auto updates = FindDirectory(dump_root, "updates");
 
-    // Newest update first, then the base (or a bare dump's root).
     std::vector<std::pair<u64, fs::path>> update_dirs;
     std::error_code ec;
     if (!updates.empty()) {
@@ -1824,7 +1764,6 @@ Metadata ProbeMetadata(const fs::path& dump_root) try {
     if (!base_dir.empty()) {
         probe(base_dir, "base", true);
     }
-    // Names and icons fall back to the updates when the base has none.
     for (const auto& [version, dir] : update_dirs) {
         if (!result.title_name.empty() && !result.icon.empty() && !result.publisher.empty()) {
             break;
@@ -1891,7 +1830,7 @@ u64 ReadLe(const std::vector<u8>& buf, size_t offset, size_t bytes) {
     return value;
 }
 
-} // namespace
+}
 
 namespace {
 
@@ -1926,7 +1865,6 @@ void SetOrRemoveTlv(std::vector<std::pair<u16, std::vector<u8>>>& tlvs, u16 type
     }
 }
 
-// Records of: u8 tag length, tag, u32 name length, name.
 std::vector<u8> SerializeLocalizedTitles(
     const std::vector<std::pair<std::string, std::string>>& titles) {
     std::vector<u8> out;
@@ -1944,7 +1882,6 @@ std::vector<u8> SerializeLocalizedTitles(
     return out;
 }
 
-// Highest-version Update package, if any. Pack and load treat this as the effective update.
 std::optional<size_t> NewestUpdateIndex(
     const std::vector<FileSys::NupContainer::PackageInfo>& packages) {
     std::optional<size_t> best;
@@ -1959,8 +1896,6 @@ std::optional<size_t> NewestUpdateIndex(
     return best;
 }
 
-// Base package, or the first package when the container has no base: the same target the
-// packer attaches application metadata to.
 size_t NupEditTargetIndex(const std::vector<FileSys::NupContainer::PackageInfo>& packages) {
     for (size_t i = 0; i < packages.size(); ++i) {
         if (packages[i].kind == FileSys::NupContainer::PackageKind::Base) {
@@ -1970,7 +1905,7 @@ size_t NupEditTargetIndex(const std::vector<FileSys::NupContainer::PackageInfo>&
     return 0;
 }
 
-} // namespace
+}
 
 Metadata ProbeNupMetadata(const fs::path& archive) try {
     Metadata out;
@@ -1991,7 +1926,6 @@ Metadata ProbeNupMetadata(const fs::path& archive) try {
     out.icon = package.icon;
     out.publisher = package.publisher;
     out.localized_titles = package.localized_titles;
-    // Prefill the version the loader actually displays: the newest update's when one exists.
     if (const auto update = NewestUpdateIndex(packages);
         update && !packages[*update].display_version.empty()) {
         out.display_version = packages[*update].display_version;
@@ -2022,10 +1956,7 @@ EditResult EditNupMetadata(const fs::path& archive, const MetadataEdit& edit,
     if (!fs::is_regular_file(archive, ec)) {
         return fail(EditResult::InvalidSource, "not a file: " + ToUtf8(archive));
     }
-    // The probe objects hold the archive open; release them before rewriting it so the
-    // replace below never runs against an open handle.
     size_t target = 0;
-    // The newest update when it is not the target itself; NoUpdate otherwise.
     constexpr size_t NoUpdate = std::numeric_limits<size_t>::max();
     size_t update = NoUpdate;
     size_t package_total = 0;
@@ -2262,7 +2193,6 @@ EditResult EditNupMetadata(const fs::path& archive, const MetadataEdit& edit,
     if (!write_all(new_super) || !write_all(new_toc)) {
         return fail(EditResult::IoError, write_error);
     }
-    // Extent offsets are absolute, so preserve the padding before the blob region.
     const u64 toc_end = SuperblockSize + new_toc.size();
     if (toc_end > blob_offset) {
         return fail(EditResult::InvalidSource, "rewritten TOC overlaps the blob region");
@@ -2337,4 +2267,4 @@ EditResult EditNupMetadata(const fs::path& archive, const MetadataEdit& edit,
     return EditResult::IoError;
 }
 
-} // namespace FileSys::Nup
+}

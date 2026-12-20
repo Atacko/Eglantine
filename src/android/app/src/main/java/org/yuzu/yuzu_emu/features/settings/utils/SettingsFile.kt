@@ -10,9 +10,6 @@ import org.yuzu.yuzu_emu.utils.DirectoryInitialization
 import org.yuzu.yuzu_emu.utils.FileUtil
 import org.yuzu.yuzu_emu.utils.NativeConfig
 
-/**
- * Contains static methods for interacting with .ini files in which settings are stored.
- */
 object SettingsFile {
     const val FILE_NAME_CONFIG = "config.ini"
 

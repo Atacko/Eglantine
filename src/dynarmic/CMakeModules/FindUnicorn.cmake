@@ -1,13 +1,3 @@
-# Exports:
-#
-# Variables:
-#  LIBUNICORN_FOUND
-#  LIBUNICORN_INCLUDE_DIR
-#  LIBUNICORN_LIBRARY
-#
-# Target:
-#  Unicorn::Unicorn
-#
 
 find_path(LIBUNICORN_INCLUDE_DIR
           unicorn/unicorn.h

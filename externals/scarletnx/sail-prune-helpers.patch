@@ -1,0 +1,251 @@
+diff --git a/src/common/cpu/recompiler/CMakeLists.txt b/src/common/cpu/recompiler/CMakeLists.txt
+index 1559d17..10128e1 100644
+--- a/src/common/cpu/recompiler/CMakeLists.txt
++++ b/src/common/cpu/recompiler/CMakeLists.txt
+@@ -66,6 +66,9 @@ endif()
+ # says so and the code stays Darwin's
+ set(snx_rtlib_object_flags "")
+ set(snx_rtlib_object_base ${snx_rtlib_flags})
++if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
++    list(APPEND snx_rtlib_object_base -ffunction-sections -fdata-sections)
++endif()
+ if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
+     if(IOS)
+         # the triple carries the version: Clang refuses -miphoneos-version-min (SNX_APPLE_FLAGS') beside an -elf one
+diff --git a/src/common/cpu/recompiler/library.c b/src/common/cpu/recompiler/library.c
+index 9e44a75..7cfdbb7 100644
+--- a/src/common/cpu/recompiler/library.c
++++ b/src/common/cpu/recompiler/library.c
+@@ -92,6 +92,7 @@ struct snx_recompiler {
+     snx_profile_fn profile;
+     void* profile_context;
+     int inprocess_delta_loader;
++    int prune_rtlib;
+     int file_backed_rx;
+     /* PowerPC64: the code arena every module of the recompiler is loaded into, with the runtime library once, so all
+        of them share one TOC (code_loader.h): a guest's jump from one module's code into another's keeps r2. Made by
+@@ -104,6 +105,10 @@ void snx_recompiler_set_inprocess_delta_loader(struct snx_recompiler* r, int ena
+     r->inprocess_delta_loader = enabled != 0;
+ }
+ 
++void snx_recompiler_set_prune_rtlib(struct snx_recompiler* r, int enabled) {
++    r->prune_rtlib = enabled != 0;
++}
++
+ void snx_recompiler_set_file_backed_rx(struct snx_recompiler* r, int enabled) {
+     r->file_backed_rx = enabled != 0;
+ }
+@@ -934,7 +939,7 @@ static void key_u64(CacheKey* k, uint64_t v) {
+ }
+ /* the module of codegen's name in the cache folder, for the native back end's code at version code (snx_native_code: a
+    module made before a change to that code is not loaded) */
+-static char* cache_path_of(struct snx_recompiler* r, SnxCodegen* codegen, const char* code) {
++static char* cache_path_of(struct snx_recompiler* r, SnxCodegen* codegen, const char* code, int prune_rtlib) {
+     char name[64];
+     CacheKey k = {0xcbf29ce484222325ull, 0x84222325cbf29ce4ull};
+     key_bytes(&k, "snx-module-cache-4", 18);
+@@ -943,6 +948,7 @@ static char* cache_path_of(struct snx_recompiler* r, SnxCodegen* codegen, const
+     key_u64(&k, snx_a64_decoder_hash()); /* what each word decodes to: the decoder and the guest's features */
+     key_u64(&k, r->features);
+     key_u64(&k, (uint64_t)codegen->hook_direct_calls);
++    key_u64(&k, (uint64_t)prune_rtlib);
+     {
+         /* the native back end that made the code, and the host's features it made it with */
+         const char* native = snx_native_name();
+@@ -978,8 +984,8 @@ static char* cache_path_of(struct snx_recompiler* r, SnxCodegen* codegen, const
+     );
+     return snx_path_join(r->cache, name);
+ }
+-static char* cache_path(struct snx_recompiler* r, SnxCodegen* codegen) {
+-    return cache_path_of(r, codegen, snx_native_code());
++static char* cache_path(struct snx_recompiler* r, SnxCodegen* codegen, int prune_rtlib) {
++    return cache_path_of(r, codegen, snx_native_code(), prune_rtlib);
+ }
+ #if !defined(__powerpc64__) /* (load_cached_objects there) */
+ /* the cached module at path, loaded; nonzero when there is none or it can't be loaded (then it is made again) */
+@@ -1082,6 +1088,7 @@ static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m,
+     }
+ #ifdef SNX_FRESH_IMAGE_SUPPORTED
+     const int fresh = incremental && r->inprocess_delta_loader;
++    const int prune_rtlib = fresh && r->x64 && r->prune_rtlib;
+     /* Cached images also map writable data, so check before trying the disk cache. */
+     if (fresh && !snx_fresh_image_policy_safe()) {
+         fail(r, "incremental image loading requires a verified W^X personality");
+@@ -1089,10 +1096,11 @@ static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m,
+     }
+ #else
+     (void)incremental;
++    const int prune_rtlib = 0;
+ #endif
+     if (r->cache) {
+         start = profile_now(r);
+-        cached = cache_path(r, codegen);
++        cached = cache_path(r, codegen, prune_rtlib);
+ #if defined(__powerpc64__)
+         int hit = !load_cached_objects(r, m, cached);
+ #else
+@@ -1212,7 +1220,13 @@ static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m,
+ #ifdef _WIN32
+     int failed = snx_link(inputs, n, exports, 1, "recompiled.dll", &linked, error, sizeof(error));
+ #else
+-    int failed = snx_link(inputs, n, exports, 1, "recompiled.so", &linked, error, sizeof(error));
++    int failed;
++#ifdef SNX_FRESH_IMAGE_SUPPORTED
++    if (prune_rtlib)
++        failed = snx_link_elf_pruned(inputs, n, DESCRIPTOR_SYMBOL, &linked, error, sizeof(error));
++    else
++#endif
++        failed = snx_link(inputs, n, exports, 1, "recompiled.so", &linked, error, sizeof(error));
+ #endif
+     profile_end(r, SNX_PROFILE_LINK, start, 0, !failed);
+     if (failed) {
+diff --git a/src/common/cpu/recompiler/object/link.h b/src/common/cpu/recompiler/object/link.h
+index 62a886f..3702b63 100644
+--- a/src/common/cpu/recompiler/object/link.h
++++ b/src/common/cpu/recompiler/object/link.h
+@@ -43,6 +43,11 @@ int snx_link(const SnxLinkInput* inputs, size_t count, const char* const* export
+ int snx_link_to_file(const SnxLinkInput* inputs, size_t count, const char* const* exports, size_t export_count,
+                      const char* soname, const char* path, const unsigned char* owned,
+                      void (*release)(void* arg, size_t index), void* arg, size_t* size, char* error, size_t error_size);
++#if defined(__linux__) && defined(__x86_64__)
++/* Fresh delta only: the first input is the section-split runtime helper object. */
++int snx_link_elf_pruned(const SnxLinkInput* inputs, size_t count, const char* descriptor,
++                        SnxLinkOutput* output, char* error, size_t error_size);
++#endif
+ /* An ELF code section named this prefix and a decimal rank (".text.snx_hot.0", ...) goes before all the other code,
+    in the order of the ranks: a profile's hot functions, each in its own section, packed together (the recompiler's
+    --layout). The ELF linker only, and only for a module without veneers: an AArch64 or PowerPC64 module large enough
+diff --git a/src/common/cpu/recompiler/object/link_elf.c b/src/common/cpu/recompiler/object/link_elf.c
+index c48c2a0..e12fd65 100644
+--- a/src/common/cpu/recompiler/object/link_elf.c
++++ b/src/common/cpu/recompiler/object/link_elf.c
+@@ -220,6 +220,63 @@ static void page_key(char* key, size_t object, size_t index, int64_t addend) {
+     sprintf(key, "%zu:%zu:%lld", object, index, (long long)addend);
+ }
+ 
++/* Section-split runtime helpers have no implicit entry points. Follow references from the generated code
++   and public exports, then references between helpers and their data, before assigning section addresses. */
++static int prune_rtlib(Link* l, const char* const* exports, size_t export_count) {
++    if (l->machine != EM_X86_64 || !l->nobjs)
++        return fail(l, "helper pruning requires an x86-64 ELF runtime object%s%s", "", "");
++    SnxElfObject* rtlib = &l->objs[0];
++    const size_t sections = rtlib->eh->e_shnum;
++    unsigned char* live = (unsigned char*)calloc(sections, 1);
++    if (!live) return fail(l, "out of memory%s%s", "", "");
++
++    /* The private loader does not register unwind tables. Their relocations would root every helper. */
++    for (size_t i = 0; i < sections; ++i)
++        if (!strcmp(snx_elf_section_name(rtlib, i), ".eh_frame")) rtlib->kind[i] = -1;
++    for (size_t i = 0; i < export_count; ++i) {
++        size_t found;
++        if (snx_link_find(&l->globals, exports[i], &found) && !(found >> 32)) {
++            size_t section = rtlib->syms[found].st_shndx;
++            if (section < sections) live[section] = 1;
++        }
++    }
++
++    int changed;
++    do {
++        changed = 0;
++        for (size_t i = 0; i < l->nobjs; ++i) {
++            const SnxElfObject* o = &l->objs[i];
++            for (size_t j = 0; j < o->eh->e_shnum; ++j) {
++                const Elf64_Shdr* s = &o->sh[j];
++                if (s->sh_type != SHT_RELA || s->sh_info >= o->eh->e_shnum || o->kind[s->sh_info] < 0 ||
++                    (!i && live[s->sh_info] != 1))
++                    continue;
++                const Elf64_Rela* r = (const Elf64_Rela*)(o->input->data + s->sh_offset);
++                size_t n = s->sh_size / sizeof(*r);
++                for (size_t k = 0; k < n; ++k) {
++                    size_t def_object, def_index;
++                    int weak;
++                    if (symbolless(l, &r[k])) continue;
++                    if (definition(l, i, snx_elf_symbol(l->machine, r[k].r_info), &def_object, &def_index, &weak)) {
++                        free(live);
++                        return -1;
++                    }
++                    if (weak || def_object != 0) continue;
++                    size_t section = rtlib->syms[def_index].st_shndx;
++                    if (section < sections && !live[section]) {
++                        live[section] = 1;
++                        changed = 1;
++                    }
++                }
++            }
++        }
++    } while (changed);
++    for (size_t i = 0; i < sections; ++i)
++        if (!live[i]) rtlib->kind[i] = -1;
++    free(live);
++    return 0;
++}
++
+ /* first pass over relocations: GOT slots, the R_*_RELATIVE count and the veneers each object may need: one per
+    AArch64 branch to another object's definition (PowerPC64: any call), once the code is large enough that it may be
+    out of reach. x86-64 modules need none, their rel32 calls reaching across the 2 GiB a module may span. MIPS64's GOT
+@@ -462,7 +519,7 @@ static void object_symbols(Link* l, size_t i, SnxLinkBuffer* symtab, SnxLinkBuff
+    the file and the input given back, so the module is never in memory beside its objects */
+ static int link_elf(const SnxLinkInput* inputs, size_t count, const char* const* exports, size_t export_count,
+                     const char* soname, uint64_t reach, SnxLinkOutput* output, const Sink* sink, char* error,
+-                    size_t error_size) {
++                    size_t error_size, int prune) {
+     Link l = {.reach = reach};
+     /* a file's parts that are made in memory: out its head, up to the read-only data; mid the GOT and .dynamic; trail
+        what follows the data. The objects' sections, between them, are never here */
+@@ -496,8 +553,8 @@ static int link_elf(const SnxLinkInput* inputs, size_t count, const char* const*
+         if (snx_elf_parse(&l.objs[i], &inputs[i], &l.machine, &l.abi, error, error_size)) goto done;
+     l.relative = snx_elf_relative_type(l.machine);
+     l.page = l.machine == EM_X86_64 ? 0x1000 : 0x10000;
+-    if (snx_elf_collect_globals(l.objs, count, NULL, &l.globals, error, error_size) || scan_relocations(&l) ||
+-        text_order(&l, &text))
++    if (snx_elf_collect_globals(l.objs, count, NULL, &l.globals, error, error_size) ||
++        (prune && prune_rtlib(&l, exports, export_count)) || scan_relocations(&l) || text_order(&l, &text))
+         goto done;
+     if (l.machine == EM_MIPS) l.got_first += SNX_MIPS_GOT_RESERVED; /* after the GOT_PAGE count scan_relocations made */
+     size_t got_slots = l.got_first + l.got_count;
+@@ -1094,7 +1151,7 @@ done:
+
+ int snx_link_elf(const SnxLinkInput* inputs, size_t count, const char* const* exports, size_t export_count,
+                  const char* soname, SnxLinkOutput* output, char* error, size_t error_size) {
+-    return link_elf(inputs, count, exports, export_count, soname, 0, output, NULL, error, error_size);
++    return link_elf(inputs, count, exports, export_count, soname, 0, output, NULL, error, error_size, 0);
+ }
+
+ static int to_file(const SnxLinkInput* inputs, size_t count, const char* const* exports, size_t export_count,
+@@ -1107,7 +1164,7 @@ static int to_file(const SnxLinkInput* inputs, size_t count, const char* const*
+         snprintf(error, error_size, "cannot create %s: %s", path, strerror(errno));
+         return -1;
+     }
+-    int rc = link_elf(inputs, count, exports, export_count, soname, reach, &written, &sink, error, error_size);
++    int rc = link_elf(inputs, count, exports, export_count, soname, reach, &written, &sink, error, error_size, 0);
+     if (close(sink.fd) && !rc) {
+         snprintf(error, error_size, "cannot close %s: %s", path, strerror(errno));
+         rc = -1;
+@@ -1130,6 +1187,13 @@ int snx_link_elf_reach(const SnxLinkInput* inputs, size_t count, const char* con
+     if (path)
+         return to_file(inputs, count, exports, export_count, soname, reach, path, NULL, NULL, NULL, &output->size,
+                        error, error_size);
+-    return link_elf(inputs, count, exports, export_count, soname, reach, output, NULL, error, error_size);
++    return link_elf(inputs, count, exports, export_count, soname, reach, output, NULL, error, error_size, 0);
+ }
++
++#ifdef SNX_FRESH_IMAGE_SUPPORTED
++int snx_link_elf_pruned(const SnxLinkInput* inputs, size_t count, const char* descriptor,
++                        SnxLinkOutput* output, char* error, size_t error_size) {
++    return link_elf(inputs, count, &descriptor, 1, "recompiled.so", 0, output, NULL, error, error_size, 1);
++}
++#endif
+ #endif
+diff --git a/src/common/cpu/recompiler/snx_recompiler.h b/src/common/cpu/recompiler/snx_recompiler.h
+index 3fe153f..0c62a8e 100644
+--- a/src/common/cpu/recompiler/snx_recompiler.h
++++ b/src/common/cpu/recompiler/snx_recompiler.h
+@@ -108,6 +108,8 @@ SNX_RECOMPILER_API void snx_recompiler_set_verbose(struct snx_recompiler* r, int
+    With it enabled, incremental compilation requires a verified W^X policy, including cache
+    hits. Cache hits still use the default loader; rejected fresh images fail compilation. */
+ SNX_RECOMPILER_API void snx_recompiler_set_inprocess_delta_loader(struct snx_recompiler* r, int enabled);
++/* Keep only referenced helpers in newly linked Linux x86-64 in-process deltas. */
++SNX_RECOMPILER_API void snx_recompiler_set_prune_rtlib(struct snx_recompiler* r, int enabled);
+ /* File-backed RX for the in-process loader only; requires a suitable directory from set_cache. */
+ SNX_RECOMPILER_API void snx_recompiler_set_file_backed_rx(struct snx_recompiler* r, int enabled);
+ /* Embedder timings: host wall nanoseconds and I/O bytes (zero for non-I/O stages,

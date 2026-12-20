@@ -14,16 +14,13 @@
 
 namespace Service::Audio {
 
-// Switch 2 "aud:u", nn::audio::IUserClientSession (nn::audio::CreateUserClientSessionByHipc).
-// The SDK reaches the Switch 1 audio interfaces through it: command 2 returns an object used like
-// IAudioRendererManager (vtable slot 1 = GetWorkBufferSize with a Switch 1 parameter block), so
-// it is backed by Eden's audren:u implementation. Command 1 is nn::audio::OpenAudioOut's
-// manager, called like IAudioOutManager (slot 1 = OpenAudioOut), backed by audout:u. The nx2: name
-// keeps unknown commands auto-stubbed and logged.
 class IUserClientSession final : public ServiceFramework<IUserClientSession> {
 public:
-    explicit IUserClientSession(Core::System& system_)
-        : ServiceFramework{system_, "nx2:aud:u"} {
+    explicit IUserClientSession(Core::System& system_,
+                                std::shared_ptr<IAudioOutManager> audio_out_manager_,
+                                std::shared_ptr<IAudioRendererManager> audio_renderer_manager_)
+        : ServiceFramework{system_, "nx2:aud:u"}, audio_out_manager{std::move(audio_out_manager_)},
+          audio_renderer_manager{std::move(audio_renderer_manager_)} {
         // clang-format off
         static const FunctionInfo functions[] = {
             {1, &IUserClientSession::GetAudioOutManager, "GetAudioOutManager (guessed)"},
@@ -41,7 +38,7 @@ private:
                     arg);
         IPC::ResponseBuilder rb{ctx, 2, 0, 1};
         rb.Push(ResultSuccess);
-        rb.PushIpcInterface<IAudioOutManager>(ctx, system);
+        rb.PushIpcInterface(ctx, audio_out_manager);
     }
 
     void GetAudioRendererManager(HLERequestContext& ctx) {
@@ -51,8 +48,11 @@ private:
                     arg);
         IPC::ResponseBuilder rb{ctx, 2, 0, 1};
         rb.Push(ResultSuccess);
-        rb.PushIpcInterface<IAudioRendererManager>(ctx, system);
+        rb.PushIpcInterface(ctx, audio_renderer_manager);
     }
+
+    std::shared_ptr<IAudioOutManager> audio_out_manager;
+    std::shared_ptr<IAudioRendererManager> audio_renderer_manager;
 };
 
-} // namespace Service::Audio
+}

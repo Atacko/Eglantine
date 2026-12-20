@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Lifecycle of the NVN HLE across boots in one process (a GUI that starts and stops games): the
-// Recorder is destroyed after the renderer (its sink) died, guest threads can still be inside an
-// NVN call when the renderer goes away, and the second boot starts from a clean state.
 
 #include <atomic>
 #include <chrono>
@@ -28,7 +25,6 @@ namespace VC = VideoCommon::Nvn;
 using namespace std::chrono_literals;
 using Core::NvnHle::Hle::Runtime;
 
-/// What happened to a sink after the "renderer" died. Outlives the sink.
 struct Life {
     std::atomic<bool> dead{false};
     std::atomic<u64> submits{0};
@@ -36,10 +32,6 @@ struct Life {
     std::atomic<u64> callbacks_after_death{0};
 };
 
-/// A sink shaped like the Vulkan context: its completion callback runs on a thread of its own and
-/// SetCompletionCallback({}) waits for a running one. `Kill` stands for the renderer's death:
-/// from then on any call into the sink (or any callback) is a use after free in production and is
-/// counted here.
 class LifeSink final : public VC::Sink {
 public:
     explicit LifeSink(std::shared_ptr<Life> life_) : life{std::move(life_)} {}
@@ -76,7 +68,7 @@ public:
     }
     void SetCompletionCallback(std::function<void(u64)> callback_) override {
         Touch();
-        std::scoped_lock lock{callback_mutex}; // waits for a running callback
+        std::scoped_lock lock{callback_mutex};
         callback = std::move(callback_);
     }
     void NotifyEventCpu(u64, VC::EventCpuChange, u32) override {
@@ -92,7 +84,6 @@ public:
         guest = memory_;
     }
 
-    /// The completion thread: reports `seq` and everything before it.
     void Complete(u64 seq) {
         std::scoped_lock lock{callback_mutex};
         if (!callback) {
@@ -139,7 +130,6 @@ private:
     u64 completed{0};
 };
 
-/// Guest memory that reports its destruction.
 class TrackedMemory final : public NvnHleTest::FakeMemory {
 public:
     explicit TrackedMemory(std::shared_ptr<std::atomic<bool>> destroyed_)
@@ -157,16 +147,13 @@ constexpr u64 POOL = NvnHleTest::Rig::Obj(0);
 constexpr u64 QUEUE = NvnHleTest::Rig::Obj(1);
 constexpr u64 SYNC = NvnHleTest::Rig::Obj(2);
 
-/// One boot: starts the runtime on a fresh sink, lets a "guest thread" call the Recorder and a
-/// "completion thread" report completions, kills the renderer after Runtime::Shutdown (as the
-/// system does) while the guest thread is still calling, then releases.
 struct Boot {
     std::shared_ptr<Life> life = std::make_shared<Life>();
     std::shared_ptr<std::atomic<bool>> memory_destroyed = std::make_shared<std::atomic<bool>>(false);
     std::unique_ptr<LifeSink> sink = std::make_unique<LifeSink>(life);
 };
 
-} // namespace
+}
 
 TEST_CASE("nvn lifecycle: BootCounter counts per boot", "[nvn][lifecycle]") {
     static Common::BootCounter counter;
@@ -203,7 +190,6 @@ TEST_CASE("nvn lifecycle: a detached gate stops reaching the sink", "[nvn][lifec
     REQUIRE(sink.Guest() == nullptr);
     sink.Kill();
 
-    // Everything the game does afterwards ends at the gate; the Recorder can even be destroyed.
     REQUIRE(recorder.QueueFenceSync(QUEUE, SYNC, 0, 0) == 2);
     recorder.FlushDestroys();
     CHECK(life->submits.load() == 1);
@@ -221,7 +207,6 @@ TEST_CASE("nvn lifecycle: Detach waits for a running completion callback", "[nvn
     REQUIRE(recorder.SyncInitialize(SYNC));
     REQUIRE(recorder.QueueFenceSync(QUEUE, SYNC, 0, 0) == 1);
 
-    // The completion thread sits inside the Recorder's callback (held by the observer).
     std::atomic<bool> inside{false};
     std::atomic<bool> release{false};
     recorder.SetCompletionObserver([&](u64) {
@@ -236,7 +221,6 @@ TEST_CASE("nvn lifecycle: Detach waits for a running completion callback", "[nvn
         std::this_thread::sleep_for(1ms);
     }
     if (!inside) {
-        // The observer never ran: let a late one return and stop the completion thread first.
         release = true;
         completion.join();
         recorder.SetCompletionObserver({});
@@ -248,7 +232,7 @@ TEST_CASE("nvn lifecycle: Detach waits for a running completion callback", "[nvn
         detached = true;
     }};
     std::this_thread::sleep_for(50ms);
-    CHECK_FALSE(detached.load()); // the callback is still running: the sink is not free to go
+    CHECK_FALSE(detached.load());
     release = true;
     completion.join();
     detacher.join();
@@ -271,8 +255,6 @@ TEST_CASE("nvn lifecycle: two boots in one process, the renderer dying under a g
 
         VC::Recorder* recorder = runtime.GetRecorder();
         REQUIRE(recorder != nullptr);
-        // A second boot starts from nothing: a fresh Recorder numbers its submissions from 1 and
-        // the debug domain ids start again.
         REQUIRE(recorder->Stats().submissions == 0);
         REQUIRE(runtime.next_debug_domain_id.fetch_add(1) == 1);
         REQUIRE(recorder->MemoryPoolInitialize(POOL, NvnHleTest::Rig::STORAGE, 0x1000, 0));
@@ -289,7 +271,6 @@ TEST_CASE("nvn lifecycle: two boots in one process, the renderer dying under a g
 
         std::atomic<bool> finish{false};
         std::atomic<u64> guest_calls{0};
-        // The guest thread keeps calling the Recorder past the renderer's death.
         std::thread guest{[&] {
             while (!finish) {
                 recorder->QueueFenceSync(QUEUE, SYNC, 0, 0);
@@ -297,7 +278,6 @@ TEST_CASE("nvn lifecycle: two boots in one process, the renderer dying under a g
                 std::this_thread::yield();
             }
         }};
-        // The completion thread reports whatever the guest submitted.
         std::thread completion{[&] {
             while (!finish) {
                 boot.sink->Complete(recorder->LastSeq());
@@ -306,13 +286,10 @@ TEST_CASE("nvn lifecycle: two boots in one process, the renderer dying under a g
         }};
         std::this_thread::sleep_for(30ms);
 
-        // System shutdown: the runtime stops first, the renderer dies, and only after the CPU
-        // threads are gone is the Recorder released.
         runtime.Shutdown();
         const bool stopped = runtime.IsStopped();
         CHECK_FALSE(boot.sink->HasCallback());
         boot.sink->Kill();
-        // Two more finished calls: at least one started after the sink died.
         const u64 calls_at_death = guest_calls.load();
         const auto deadline = std::chrono::steady_clock::now() + 5s;
         while (guest_calls.load() < calls_at_death + 2 &&
@@ -326,7 +303,7 @@ TEST_CASE("nvn lifecycle: two boots in one process, the renderer dying under a g
         CHECK(guest_calls.load() >= calls_at_death + 2);
         CHECK(boot.life->calls_after_death.load() == 0);
         CHECK(boot.life->callbacks_after_death.load() == 0);
-        CHECK_FALSE(boot.memory_destroyed->load()); // still alive for a thread inside a call
+        CHECK_FALSE(boot.memory_destroyed->load());
         CHECK(runtime.GetRecorder() != nullptr);
 
         runtime.Release();
@@ -343,7 +320,6 @@ TEST_CASE("nvn lifecycle: two boots in one process, the renderer dying under a g
             CHECK(runtime.windows.empty());
         }
     }
-    // The two boots used two different sinks, and neither saw a call after its death.
     REQUIRE(lives.size() == 2);
     CHECK(lives[0]->submits.load() > 0);
     CHECK(lives[1]->submits.load() > 0);

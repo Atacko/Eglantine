@@ -21,7 +21,6 @@ bool TranslatorVisitor::asimd_VMOV_imm(Imm<1> a, bool D, Imm<1> b, Imm<1> c, Imm
     const auto d_reg = ToVector(Q, Vd, D);
     const auto imm = AdvSIMDExpandImm(op, cmode, concatenate(a, b, c, d, e, f, g, h));
 
-    // VMOV
     const auto mov = [&] {
         const auto imm64 = ir.Imm64(imm);
         if (Q) {
@@ -32,8 +31,6 @@ bool TranslatorVisitor::asimd_VMOV_imm(Imm<1> a, bool D, Imm<1> b, Imm<1> c, Imm
         return true;
     };
 
-    // VMVN
-    // mvn is a predefined macro in arm64 MSVC
     const auto mvn_ = [&] {
         const auto imm64 = ir.Imm64(~imm);
         if (Q) {
@@ -44,7 +41,6 @@ bool TranslatorVisitor::asimd_VMOV_imm(Imm<1> a, bool D, Imm<1> b, Imm<1> c, Imm
         return true;
     };
 
-    // VORR
     const auto orr = [&] {
         const auto imm64 = ir.Imm64(imm);
         if (Q) {
@@ -57,7 +53,6 @@ bool TranslatorVisitor::asimd_VMOV_imm(Imm<1> a, bool D, Imm<1> b, Imm<1> c, Imm
         return true;
     };
 
-    // VBIC
     const auto bic = [&] {
         const auto imm64 = ir.Imm64(~imm);
         if (Q) {
@@ -113,4 +108,4 @@ bool TranslatorVisitor::asimd_VMOV_imm(Imm<1> a, bool D, Imm<1> b, Imm<1> c, Imm
     UNREACHABLE();
 }
 
-}  // namespace Dynarmic::A32
+}

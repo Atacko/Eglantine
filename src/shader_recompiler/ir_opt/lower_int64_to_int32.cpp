@@ -347,7 +347,7 @@ void Lower(IR::Block& block, IR::Inst& inst) {
         break;
     }
 }
-} // Anonymous namespace
+}
 
 void LowerInt64ToInt32(IR::Program& program) {
     const auto end{program.post_order_blocks.rend()};
@@ -359,4 +359,4 @@ void LowerInt64ToInt32(IR::Program& program) {
     }
 }
 
-} // namespace Shader::Optimization
+}

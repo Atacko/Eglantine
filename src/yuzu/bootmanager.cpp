@@ -135,9 +135,10 @@ GRenderWindow::GRenderWindow(MainWindow* parent,
                               QGuiApplication::platformName() == QStringLiteral("wayland-egl");
 
     connect(this, &GRenderWindow::FirstFrameDisplayed, parent, &MainWindow::OnLoadComplete);
-    connect(this, &GRenderWindow::ExecuteProgramSignal, parent, &MainWindow::OnExecuteProgram,
+    connect(this, &GRenderWindow::ExecuteProgramSignal, parent, &MainWindow::OnGuestExecuteProgram,
             Qt::QueuedConnection);
-    connect(this, &GRenderWindow::ExitSignal, parent, &MainWindow::OnExit, Qt::QueuedConnection);
+    connect(this, &GRenderWindow::ExitSignal, parent, &MainWindow::OnGuestExit,
+            Qt::QueuedConnection);
     connect(this, &GRenderWindow::TasPlaybackStateChanged, parent, &MainWindow::OnTasStateChanged);
 
     mouse_constrain_timer.setInterval(default_mouse_constrain_timeout);
@@ -149,11 +150,19 @@ GRenderWindow::GRenderWindow(MainWindow* parent,
 }
 
 void GRenderWindow::ExecuteProgram(std::size_t program_index) {
-    emit ExecuteProgramSignal(program_index);
+    emit ExecuteProgramSignal(program_index, GuestGeneration());
 }
 
 void GRenderWindow::Exit() {
-    emit ExitSignal();
+    emit ExitSignal(GuestGeneration());
+}
+
+void GRenderWindow::AdvanceGuestGeneration() {
+    guest_generation.fetch_add(1, std::memory_order_acq_rel);
+}
+
+u64 GRenderWindow::GuestGeneration() const {
+    return guest_generation.load(std::memory_order_acquire);
 }
 
 GRenderWindow::~GRenderWindow() {
@@ -181,14 +190,7 @@ bool GRenderWindow::IsShown() const {
     return !isMinimized();
 }
 
-// On Qt 5.0+, this correctly gets the size of the framebuffer (pixels).
-//
-// Older versions get the window size (density independent pixels),
-// and hence, do not support DPI scaling ("retina" displays).
-// The result will be a viewport that is smaller than the extent of the window.
 void GRenderWindow::OnFramebufferSizeChanged() {
-    // Screen changes potentially incur a change in screen DPI, hence we should update the
-    // framebuffer size
     const qreal pixel_ratio = windowPixelRatio();
     const u32 width = this->width() * pixel_ratio;
     const u32 height = this->height() * pixel_ratio;
@@ -200,19 +202,15 @@ void GRenderWindow::BackupGeometry() {
 }
 
 void GRenderWindow::RestoreGeometry() {
-    // We don't want to back up the geometry here (obviously)
     QWidget::restoreGeometry(geometry);
 }
 
 void GRenderWindow::restoreGeometry(const QByteArray& geometry_) {
-    // Make sure users of this class don't need to deal with backing up the geometry themselves
     QWidget::restoreGeometry(geometry_);
     BackupGeometry();
 }
 
 QByteArray GRenderWindow::saveGeometry() {
-    // If we are a top-level widget, store the current geometry
-    // otherwise, store the last backup
     if (parent() == nullptr) {
         return QWidget::saveGeometry();
     }
@@ -242,8 +240,6 @@ void GRenderWindow::leaveEvent(QEvent* event) {
 
         qint32 x = qBound(rect.left(), position.x(), rect.right());
         qint32 y = qBound(rect.top(), position.y(), rect.bottom());
-        // Only start the timer if the mouse has left the window bound.
-        // The leave event is also triggered when the window looses focus.
         if (x != position.x() || y != position.y()) {
             mouse_constrain_timer.start();
         }
@@ -338,7 +334,6 @@ int GRenderWindow::QtKeyToSwitchKey(Qt::Key qt_key) {
         {Qt::Key_Down, Settings::NativeKeyboard::Down},
         {Qt::Key_Up, Settings::NativeKeyboard::Up},
         {Qt::Key_NumLock, Settings::NativeKeyboard::NumLockKey},
-        // Numpad keys are missing here
         {Qt::Key_F13, Settings::NativeKeyboard::F13},
         {Qt::Key_F14, Settings::NativeKeyboard::F14},
         {Qt::Key_F15, Settings::NativeKeyboard::F15},
@@ -351,19 +346,15 @@ int GRenderWindow::QtKeyToSwitchKey(Qt::Key qt_key) {
         {Qt::Key_F22, Settings::NativeKeyboard::F22},
         {Qt::Key_F23, Settings::NativeKeyboard::F23},
         {Qt::Key_F24, Settings::NativeKeyboard::F24},
-        // {Qt::..., Settings::NativeKeyboard::KPComma},
-        // {Qt::..., Settings::NativeKeyboard::Ro},
         {Qt::Key_Hiragana_Katakana, Settings::NativeKeyboard::KatakanaHiragana},
         {Qt::Key_yen, Settings::NativeKeyboard::Yen},
         {Qt::Key_Henkan, Settings::NativeKeyboard::Henkan},
         {Qt::Key_Muhenkan, Settings::NativeKeyboard::Muhenkan},
-        // {Qt::..., Settings::NativeKeyboard::NumPadCommaPc98},
         {Qt::Key_Hangul, Settings::NativeKeyboard::HangulEnglish},
         {Qt::Key_Hangul_Hanja, Settings::NativeKeyboard::Hanja},
         {Qt::Key_Katakana, Settings::NativeKeyboard::KatakanaKey},
         {Qt::Key_Hiragana, Settings::NativeKeyboard::HiraganaKey},
         {Qt::Key_Zenkaku_Hankaku, Settings::NativeKeyboard::ZenkakuHankaku},
-        // Modifier keys are handled by the modifier property
     };
 
     for (const auto& [qkey, nkey] : key_map) {
@@ -391,72 +382,26 @@ int GRenderWindow::QtModifierToSwitchModifier(Qt::KeyboardModifiers qt_modifiers
         modifier |= 1 << Settings::NativeKeyboard::LeftMeta;
     }
 
-    // TODO: These keys can't be obtained with Qt::KeyboardModifier
 
-    // if ((qt_modifiers & 0x10) != 0) {
-    //    modifier |= 1 << Settings::NativeKeyboard::RightShift;
-    // }
-    // if ((qt_modifiers & 0x20) != 0) {
-    //    modifier |= 1 << Settings::NativeKeyboard::RightControl;
-    // }
-    // if ((qt_modifiers & 0x40) != 0) {
-    //    modifier |= 1 << Settings::NativeKeyboard::RightAlt;
-    // }
-    // if ((qt_modifiers & 0x80) != 0) {
-    //    modifier |= 1 << Settings::NativeKeyboard::RightMeta;
-    // }
-    // if ((qt_modifiers & 0x100) != 0) {
-    //    modifier |= 1 << Settings::NativeKeyboard::CapsLock;
-    // }
-    // if ((qt_modifiers & 0x200) != 0) {
-    //    modifier |= 1 << Settings::NativeKeyboard::NumLock;
-    // }
-    // if ((qt_modifiers & ???) != 0) {
-    //    modifier |= 1 << Settings::NativeKeyboard::ScrollLock;
-    // }
-    // if ((qt_modifiers & ???) != 0) {
-    //    modifier |= 1 << Settings::NativeKeyboard::Katakana;
-    // }
-    // if ((qt_modifiers & ???) != 0) {
-    //    modifier |= 1 << Settings::NativeKeyboard::Hiragana;
-    // }
     return modifier;
 }
 
 void GRenderWindow::keyPressEvent(QKeyEvent* event) {
-    /**
-     * This feature can be enhanced with the following functions, but they do not provide
-     * cross-platform behavior.
-     *
-     * event->nativeVirtualKey() can distinguish between keys on the numpad.
-     * event->nativeModifiers() can distinguish between left and right keys and numlock,
-     * capslock, scroll lock.
-     */
     if (!event->isAutoRepeat()) {
         const auto modifier = QtModifierToSwitchModifier(event->modifiers());
         const auto key = QtKeyToSwitchKey(Qt::Key(event->key()));
         input_subsystem->GetKeyboard()->SetKeyboardModifiers(modifier);
         input_subsystem->GetKeyboard()->PressKeyboardKey(key);
-        // This is used for gamepads that can have any key mapped
         input_subsystem->GetKeyboard()->PressKey(event->key());
     }
 }
 
 void GRenderWindow::keyReleaseEvent(QKeyEvent* event) {
-    /**
-     * This feature can be enhanced with the following functions, but they do not provide
-     * cross-platform behavior.
-     *
-     * event->nativeVirtualKey() can distinguish between keys on the numpad.
-     * event->nativeModifiers() can distinguish between left and right buttons and numlock,
-     * capslock, scroll lock.
-     */
     if (!event->isAutoRepeat()) {
         const auto modifier = QtModifierToSwitchModifier(event->modifiers());
         const auto key = QtKeyToSwitchKey(Qt::Key(event->key()));
         input_subsystem->GetKeyboard()->SetKeyboardModifiers(modifier);
         input_subsystem->GetKeyboard()->ReleaseKeyboardKey(key);
-        // This is used for gamepads that can have any key mapped
         input_subsystem->GetKeyboard()->ReleaseKey(event->key());
     }
 }
@@ -481,12 +426,9 @@ InputCommon::MouseButton GRenderWindow::QtButtonToMouseButton(Qt::MouseButton bu
 }
 
 void GRenderWindow::mousePressEvent(QMouseEvent* event) {
-    // Touch input is handled in TouchBeginEvent
     if (event->source() == Qt::MouseEventSynthesizedBySystem) {
         return;
     }
-    // Qt sometimes returns the parent coordinates. To avoid this we read the global mouse
-    // coordinates and map them to the current render area
     const auto pos = mapFromGlobal(QCursor::pos());
     const auto [x, y] = ScaleTouch(pos);
     const auto [touch_x, touch_y] = MapToTouchScreen(x, y);
@@ -500,12 +442,9 @@ void GRenderWindow::mousePressEvent(QMouseEvent* event) {
 }
 
 void GRenderWindow::mouseMoveEvent(QMouseEvent* event) {
-    // Touch input is handled in TouchUpdateEvent
     if (event->source() == Qt::MouseEventSynthesizedBySystem) {
         return;
     }
-    // Qt sometimes returns the parent coordinates. To avoid this we read the global mouse
-    // coordinates and map them to the current render area
     const auto pos = mapFromGlobal(QCursor::pos());
     const auto [x, y] = ScaleTouch(pos);
     const auto [touch_x, touch_y] = MapToTouchScreen(x, y);
@@ -516,12 +455,10 @@ void GRenderWindow::mouseMoveEvent(QMouseEvent* event) {
     input_subsystem->GetMouse()->TouchMove(touch_x, touch_y);
     input_subsystem->GetMouse()->Move(pos.x(), pos.y(), center_x, center_y);
 
-    // Center mouse for mouse panning
     if (Settings::values.mouse_panning && !Settings::values.mouse_enabled) {
         QCursor::setPos(mapToGlobal(QPoint{center_x, center_y}));
     }
 
-    // Constrain mouse for mouse emulation with mouse panning
     if (Settings::values.mouse_panning && Settings::values.mouse_enabled) {
         const auto [clamped_mouse_x, clamped_mouse_y] = ClipToTouchScreen(x, y);
         QCursor::setPos(mapToGlobal(QPoint{int(clamped_mouse_x), int(clamped_mouse_y)}));
@@ -532,7 +469,6 @@ void GRenderWindow::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void GRenderWindow::mouseReleaseEvent(QMouseEvent* event) {
-    // Touch input is handled in TouchEndEvent
     if (event->source() == Qt::MouseEventSynthesizedBySystem) {
         return;
     }
@@ -560,7 +496,7 @@ void GRenderWindow::ConstrainMouse() {
 }
 
 void GRenderWindow::UpdateMouse() {
-    input_subsystem->GetMouse()->NotifyChanged(); // required to reset mouse once it's no longer moved
+    input_subsystem->GetMouse()->NotifyChanged();
 }
 
 void GRenderWindow::wheelEvent(QWheelEvent* event) {
@@ -595,7 +531,7 @@ void GRenderWindow::TouchEndEvent() {
 
 void GRenderWindow::InitializeCamera() {
 #if YUZU_USE_QT_MULTIMEDIA
-    constexpr auto camera_update_ms = std::chrono::milliseconds{50}; // (50ms, 20Hz)
+    constexpr auto camera_update_ms = std::chrono::milliseconds{50};
     if (!Settings::values.enable_ir_sensor) {
         return;
     }
@@ -639,7 +575,6 @@ void GRenderWindow::InitializeCamera() {
 
     camera_timer = std::make_unique<QTimer>();
     connect(camera_timer.get(), &QTimer::timeout, [this] { RequestCameraCapture(); });
-    // This timer should be dependent of camera resolution 5ms for every 100 pixels
     camera_timer->start(camera_update_ms);
 #endif
 }
@@ -661,11 +596,9 @@ void GRenderWindow::RequestCameraCapture() {
         return;
     }
 
-    // If the camera doesn't capture, test for virtual cameras
     if (pending_camera_snapshots > 5) {
         is_virtual_camera = true;
     }
-    // Virtual cameras like obs need to reset the camera every capture
     if (is_virtual_camera) {
         camera->stop();
         camera->start();
@@ -678,7 +611,6 @@ void GRenderWindow::RequestCameraCapture() {
 
 void GRenderWindow::OnCameraCapture(int requestId, const QImage& img) {
 #if YUZU_USE_QT_MULTIMEDIA
-    // TODO: Capture directly in the format and resolution needed
     const auto camera_width = input_subsystem->GetCamera()->getImageWidth();
     const auto camera_height = input_subsystem->GetCamera()->getImageHeight();
     const auto converted =
@@ -728,8 +660,6 @@ std::unique_ptr<Core::Frontend::GraphicsContext> GRenderWindow::CreateSharedCont
         Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_GLASM ||
         Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_SPIRV) {
         auto c = static_cast<OpenGLSharedContext*>(main_context.get());
-        // Bind the shared contexts to the main surface in case the backend wants to take over
-        // presentation
         return std::make_unique<OpenGLSharedContext>(c->GetShareContext(),
                                                      child_widget->windowHandle());
     }
@@ -741,8 +671,6 @@ bool GRenderWindow::InitRenderTarget() {
     ReleaseRenderTarget();
 
     {
-        // Create a dummy render widget so that Qt
-        // places the render window at the correct position.
         const RenderWidget dummy_widget{this};
     }
 
@@ -764,7 +692,6 @@ bool GRenderWindow::InitRenderTarget() {
         break;
     }
 
-    // Update the Window System information with the new render target
     window_info = QtCommon::GetWindowSystemInfo(child_widget->windowHandle());
 
     const auto target_width = Settings::IsDockedMode() ? Layout::ScreenDocked::Width : Layout::ScreenUndocked::Width;
@@ -772,11 +699,8 @@ bool GRenderWindow::InitRenderTarget() {
 
     child_widget->resize(target_width, target_height);
     layout()->addWidget(child_widget);
-    // Reset minimum required size to avoid resizing issues on the main window after restarting.
     setMinimumSize(1, 1);
 
-    // Wayland drops a window out of a compositor-managed fullscreen/maximized state when the
-    // client resizes it. Keep the state instead of forcing the game resolution on it.
     if (!isFullScreen() && !isMaximized()) {
         resize(target_width, target_height);
     }
@@ -857,8 +781,6 @@ bool GRenderWindow::InitializeOpenGL() {
         return false;
     }
 
-    // TODO: One of these flags might be interesting: WA_OpaquePaintEvent, WA_NoBackground,
-    // WA_DontShowOnScreen, WA_DeleteOnClose
     auto child = new OpenGLRenderWidget(this);
     child_widget = child;
     child_widget->windowHandle()->create();
@@ -898,8 +820,6 @@ bool GRenderWindow::LoadOpenGL() {
             tr("Your GPU may not support OpenGL, or you do not have the latest graphics driver."));
         return false;
     }
-    // Display various warnings (but not fatal errors) for missing OpenGL extensions or lack of
-    // OpenGL 4.6 support
     const QString renderer =
         QString::fromUtf8(reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
     if (!GLAD_GL_VERSION_4_6) {
@@ -917,7 +837,6 @@ bool GRenderWindow::LoadOpenGL() {
                "have the latest graphics driver.<br><br>GL Renderer:<br>%1<br><br>Unsupported "
                "extensions:<br>%2")
                 .arg(renderer, missing_ext.join(QStringLiteral("<br>"))));
-        // Non fatal
     }
     return true;
 #else
@@ -931,7 +850,6 @@ bool GRenderWindow::LoadOpenGL() {
 QStringList GRenderWindow::GetUnsupportedGLExtensions() const {
     QStringList missing_ext{};
 #ifdef HAS_OPENGL
-    // Extensions required to support some texture formats.
     if (!GLAD_GL_EXT_texture_compression_s3tc)
         missing_ext.append(QStringLiteral("EXT_texture_compression_s3tc"));
     if (!GLAD_GL_ARB_texture_compression_rgtc)
@@ -947,7 +865,6 @@ QStringList GRenderWindow::GetUnsupportedGLExtensions() const {
 void GRenderWindow::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
 
-    // windowHandle() is not initialized until the Window is shown, so we connect it here.
     connect(windowHandle(), &QWindow::screenChanged, this, &GRenderWindow::OnFramebufferSizeChanged,
             Qt::UniqueConnection);
 }

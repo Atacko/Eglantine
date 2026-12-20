@@ -75,7 +75,7 @@ class DriverFetcherFragment : Fragment() {
 
     private val driverMap = listOf(
         IntRange(Integer.MIN_VALUE, 9) to "Unsupported",
-        IntRange(10, 99) to "KIMCHI Latest", // Special case for Adreno Axx
+        IntRange(10, 99) to "KIMCHI Latest",
         IntRange(100, 599) to "Unsupported",
         IntRange(600, 639) to "Mr. Purple EOL-24.3.4",
         IntRange(640, 699) to "Mr. Purple T19",
@@ -96,7 +96,6 @@ class DriverFetcherFragment : Fragment() {
 
         val modelList = gpuModel!!.split(" ")
 
-        // format: Adreno (TM) <ModelNumber>
         if (modelList.size < 3 || modelList[0] != "Adreno") {
             return 0
         }
@@ -104,15 +103,12 @@ class DriverFetcherFragment : Fragment() {
         val model = modelList[2]
 
         try {
-            // special case for Axx GPUs (e.g. AYANEO Pocket S2)
-            // driverMap has specific ranges for this
             if (model.startsWith("A")) {
                 return model.substring(1).toInt()
             }
 
             return model.toInt()
         } catch (e: Exception) {
-            // Model parse error, just say unsupported
             e.printStackTrace()
             return 0
         }
@@ -335,7 +331,6 @@ class DriverFetcherFragment : Fragment() {
                         localTime
                     )
                 } catch (e: Exception) {
-                    // TODO: handle malformed input.
                     e.printStackTrace()
                 }
 

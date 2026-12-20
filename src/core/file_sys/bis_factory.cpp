@@ -12,9 +12,9 @@
 
 namespace FileSys {
 
-constexpr u64 NAND_USER_SIZE = 0x680000000;  // 26624 MiB
-constexpr u64 NAND_SYSTEM_SIZE = 0xA0000000; // 2560 MiB
-constexpr u64 NAND_TOTAL_SIZE = 0x747C00000; // 29820 MiB
+constexpr u64 NAND_USER_SIZE = 0x680000000;
+constexpr u64 NAND_SYSTEM_SIZE = 0xA0000000;
+constexpr u64 NAND_TOTAL_SIZE = 0x747C00000;
 
 BISFactory::BISFactory(VirtualDir nand_root_, VirtualDir load_root_, VirtualDir dump_root_)
     : nand_root(std::move(nand_root_)), load_root(std::move(load_root_)),
@@ -55,7 +55,6 @@ PlaceholderCache* BISFactory::GetUserNANDPlaceholder() const {
 }
 
 VirtualDir BISFactory::GetModificationLoadRoot(u64 title_id) const {
-    // LayeredFS doesn't work on updates and title id-less homebrew
     if (title_id == 0 || (title_id & 0xFFF) == 0x800)
         return nullptr;
     if (load_root == nullptr)
@@ -128,8 +127,6 @@ u64 BISFactory::GetSystemNANDTotalSpace() const {
 }
 
 u64 BISFactory::GetUserNANDFreeSpace() const {
-    // For some reason games such as BioShock 1 checks whether this is exactly 0x680000000 bytes.
-    // Set the free space to be 1 MiB less than the total as a workaround to this issue.
     return GetUserNANDTotalSpace() - 0x100000;
 }
 
@@ -146,4 +143,4 @@ VirtualDir BISFactory::GetBCATDirectory(u64 title_id) const {
                                         fmt::format("/system/save/bcat/{:016X}", title_id));
 }
 
-} // namespace FileSys
+}

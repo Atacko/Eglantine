@@ -26,7 +26,7 @@ struct Noisy {
 
     std::string state;
 };
-} // Anonymous namespace
+}
 
 TEST_CASE("UniqueFunction", "[common]") {
     SECTION("Capture reference") {

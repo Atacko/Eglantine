@@ -13,24 +13,17 @@
 #include <string_view>
 #include <vector>
 
-// Eden's Xbyak configuration (its hash maps): every translation unit must see the same one.
 #include "common/x64/xbyak.h"
 
 #include "video_core/macro_turing.h"
 
 namespace Tegra {
 
-// x86-64 code for the TU104/GA10x MME: every instruction of the uploaded macro memory compiled
-// once (each a block that falls through to the next one, branches and loops through a jump
-// table), with the semantics of TuringMacroInterpreter::Execute. Title 1 calls macros ~1.3
-// million times a second; the interpreter and the macro memo's lookups were ~10% of its GPU
-// thread. Emits (method writes) and register reads call back into C++.
 class TuringMacroJit {
 public:
     using Word = std::uint32_t;
     using Result = TuringMacroInterpreter::Result;
 
-    /// Emits a batching program buffers before calling `emit` for them in order.
     static constexpr Word EmitBatch = 32;
 
     struct State {
@@ -60,18 +53,13 @@ public:
         Word (*read)(State*, Word address);
         const std::vector<Word>* fifo;
         Word emit_count;
-        Word emit_capacity; ///< Emits buffered before `emit` runs; 0 calls it for each
-        std::uint8_t borrowed; ///< `params` is not `fifo`'s until the FIFO holds words
-        std::array<Word, 2 * EmitBatch> emit_buffer; ///< (method, value) pairs
+        Word emit_capacity;
+        std::uint8_t borrowed;
+        std::array<Word, 2 * EmitBatch> emit_buffer;
     };
 
     struct Options {
-        /// Buffer emits of methods below 0xe00 other than MME_DMA_READ(_FIFOED) (0x157/0x158)
-        /// and call `emit` for them in order before a register read, before any other emit, when
-        /// the buffer fills and at the end. `emit` must accept every method buffered. Needs a
-        /// program prepared with batch_emits.
         bool batch_emits{};
-        /// Reuse one State across calls instead of initializing every field.
         bool keep_state{};
     };
 
@@ -110,9 +98,6 @@ public:
         return error < texts.size() ? texts[error] : "unknown";
     }
 
-    /// Compiles `code` (3 words per instruction) when it differs from what was compiled.
-    /// The plain and the batching program are kept apart: callers that share one engine's JIT
-    /// (3D macros and compute's front) may want different ones on alternate calls.
     void Prepare(std::span<const Word> code, std::uint64_t generation, bool batch_emits = false) {
         const std::size_t slot = batch_emits ? 1 : 0;
         if (!programs[slot] || generation != compiled_generations[slot]) {
@@ -129,8 +114,6 @@ public:
         return Execute(start, parameters, {}, data_ram, read, emit, Options{});
     }
 
-    /// `borrowed`: the parameters when they are not in `fifo` (which is empty then). An emit that
-    /// appends to `fifo` copies them there first; the program reads from `fifo` from then on.
     template <typename Read, typename Emit>
     Result Execute(Word start, std::vector<Word>& fifo, std::span<const Word> borrowed,
                    std::span<Word> data_ram, Read read, Emit emit, Options options) {
@@ -146,10 +129,6 @@ public:
         state.consumed = 0;
         state.end_next = state.stopped = 0;
         if (!keep) {
-            // A kept State holds these from its last call: none is read before the call writes
-            // it. cancel_end and next_pc are set first by every flow instruction, scratch_x/y
-            // right before their use, loop_start/loop_end are read only while loop_count is
-            // not 0 (only a LOOP sets it, writing both), and nothing writes fail_pc.
             state.loop_start = state.loop_end = 0;
             state.fail_pc = 0;
             state.cancel_end = 0;
@@ -191,7 +170,6 @@ private:
             Thunks& self = *static_cast<Thunks*>(state->user);
             const Word count = state->emit_count;
             state->emit_count = 0;
-            // An emitter with Batch takes the buffered (method, value) pairs at once, in order.
             if constexpr (requires { self.emit.Batch(state->emit_buffer.data(), count); }) {
                 self.emit.Batch(state->emit_buffer.data(), count);
             } else {
@@ -205,7 +183,6 @@ private:
                 Flush(state);
             }
             const bool ok = static_cast<Thunks*>(state->user)->emit(method, value);
-            // MME_DMA_READ_FIFOED appends to the FIFO from inside the emit.
             if (!state->borrowed || !state->fifo->empty()) {
                 state->params = state->fifo->data();
                 state->params_size = static_cast<Word>(state->fifo->size());
@@ -237,7 +214,6 @@ private:
 #else
         const Xbyak::Reg64 arg0 = rdi, arg1 = rsi, arg2 = rdx;
 #endif
-        // rbx: State*; r12d/r13d: the instruction's FIFO loads; r14d/r15d: its ALU results.
         const Xbyak::Reg64 st = rbx;
 
         static constexpr std::size_t RegOffset(Word reg) {
@@ -267,8 +243,6 @@ private:
                 Instruction(pc, count, decoded[pc]);
             }
 
-            // Dispatch on eax (the next pc). Every backward edge comes through here, so the
-            // instruction limit is counted here.
             L(dispatch);
             sub(dword[st + offsetof(State, steps)], 1);
             jz(fail_steps, T_NEAR);
@@ -308,7 +282,6 @@ private:
             }
         }
 
-        // Loads MME register `reg` (as an operand of `lane`) into `dst`.
         void Get(const Xbyak::Reg32& dst, const Decoded& d, Word reg, Word lane) {
             if (reg < 24) {
                 mov(dst, dword[st + RegOffset(reg)]);
@@ -329,8 +302,6 @@ private:
             return op >= 23 && op <= 29;
         }
 
-        // Where a loop can end (its back edge is checked only there) and which instructions can
-        // run right after an END (only those check for the end of the macro).
         void Analyze(const std::vector<Decoded>& decoded) {
             const Word count = static_cast<Word>(decoded.size());
             loop_end.assign(count, false);
@@ -363,7 +334,6 @@ private:
                     }
                 }
             }
-            // An END at a loop's last instruction can be followed by the loop's second one.
             for (Word pc = 0; pc < count; ++pc) {
                 for (Word lane = 0; lane < 2; ++lane) {
                     const Decoded& d = decoded[pc];
@@ -376,53 +346,51 @@ private:
         }
 
         void Instruction(Word pc, Word count, const Decoded& d) {
-            // FIFO loads, in lane order.
             for (Word i = 0; i < 2; ++i) {
-                const Xbyak::Reg32 load = i == 0 ? r12d : r13d;
                 if (!d.load[i]) {
-                    xor_(load, load);
                     continue;
                 }
-                mov(eax, dword[st + offsetof(State, consumed)]);
+                const bool first = i == 0 || !d.load[0];
+                if (first) {
+                    mov(eax, dword[st + offsetof(State, consumed)]);
+                }
                 cmp(eax, dword[st + offsetof(State, params_size)]);
                 jae(fail_underflow, T_NEAR);
-                mov(rcx, qword[st + offsetof(State, params)]);
-                mov(load, dword[rcx + rax * 4]);
+                if (first) {
+                    mov(rcx, qword[st + offsetof(State, params)]);
+                }
+                mov(i == 0 ? r12d : r13d, dword[rcx + rax * 4]);
                 inc(eax);
                 mov(dword[st + offsetof(State, consumed)], eax);
             }
             if (!d.pred_mode) {
-                Body(pc, count, d, 15);
+                Body(pc, count, d, 15, true);
                 return;
             }
             Xbyak::Label when_false;
             Get(eax, d, d.pred_reg, 0);
             test(eax, eax);
             jz(when_false, T_NEAR);
-            Body(pc, count, d, d.mask_true);
+            Body(pc, count, d, d.mask_true, false);
             L(when_false);
-            Body(pc, count, d, d.mask_false);
+            Body(pc, count, d, d.mask_false, true);
         }
 
-        void Body(Word pc, Word count, const Decoded& d, Word mask) {
-            // An inactive lane's result reads as 0 when an output selects it.
-            for (Word lane = 0; lane < 2; ++lane) {
-                if (mask & (1U << lane)) continue;
-                bool selected = false;
+        void Body(Word pc, Word count, const Decoded& d, Word mask, bool fallthrough) {
+            const auto used = [&](Word lane) {
                 for (Word out = 0; out < 2; ++out) {
-                    if (!(mask & (4U << out))) continue;
-                    selected |= d.out_method[out] == lane + 1 || d.out_emit[out] == lane + 1;
+                    if ((mask & (4U << out)) &&
+                        (d.out_method[out] == lane + 1 || d.out_emit[out] == lane + 1)) {
+                        return true;
+                    }
                 }
-                if (selected) {
-                    xor_(lane == 0 ? r14d : r15d, lane == 0 ? r14d : r15d);
-                }
-            }
+                return false;
+            };
             const bool flow = ((mask & 1) && IsFlow(d.op[0])) || ((mask & 2) && IsFlow(d.op[1]));
             if (flow) {
                 mov(dword[st + offsetof(State, next_pc)], pc + 1);
                 mov(byte[st + offsetof(State, cancel_end)], 0);
             }
-            // Lane 1's operands are read before lane 0 commits its destination (or calls out).
             const bool lane0_active = (mask & 1) != 0;
             const bool early_operands =
                 (mask & 2) && lane0_active &&
@@ -434,19 +402,28 @@ private:
                 mov(dword[st + offsetof(State, scratch_y)], eax);
             }
             for (Word lane = 0; lane < 2; ++lane) {
+                const auto& result = lane == 0 ? r14d : r15d;
                 if (!(mask & (1U << lane))) {
+                    if (used(lane)) {
+                        xor_(result, result);
+                    }
                     continue;
                 }
                 if (lane == 1 && early_operands) {
                     mov(ecx, dword[st + offsetof(State, scratch_x)]);
                     mov(edx, dword[st + offsetof(State, scratch_y)]);
+                    Lane(pc, d, lane);
+                } else if (d.op[lane] == 0 && (d.src_a[lane] == 24 || d.src_b[lane] == 24)) {
+                    Get(eax, d, d.src_a[lane] == 24 ? d.src_b[lane] : d.src_a[lane], lane);
+                    mov(dword[st + offsetof(State, carry)], 0);
                 } else {
                     Get(ecx, d, d.src_a[lane], lane);
                     Get(edx, d, d.src_b[lane], lane);
+                    Lane(pc, d, lane);
                 }
-                Lane(pc, d, lane);
-                // eax holds the lane's value.
-                mov(lane == 0 ? r14d : r15d, eax);
+                if (used(lane)) {
+                    mov(result, eax);
+                }
                 if (d.dst[lane] < 24) {
                     mov(dword[st + RegOffset(d.dst[lane])], eax);
                 } else if (d.dst[lane] != 24) {
@@ -457,7 +434,11 @@ private:
                 if (!(mask & (4U << lane))) {
                     continue;
                 }
-                if (d.out_method[lane]) {
+                if (d.out_method[lane] == 5 || d.out_method[lane] == 6) {
+                    const Word method = d.imm[d.out_method[lane] - 5];
+                    mov(dword[st + offsetof(State, method)], method & 0xfff);
+                    mov(dword[st + offsetof(State, increment)], (method >> 12) & 15);
+                } else if (d.out_method[lane]) {
                     Output(eax, d, d.out_method[lane]);
                     mov(ecx, eax);
                     and_(ecx, 0xfff);
@@ -470,8 +451,6 @@ private:
                     Output(eax, d, d.out_emit[lane]);
                     Xbyak::Label call_emit, emitted;
                     if (batch_emits) {
-                        // Into the buffer unless it is full or the method is one the macro
-                        // sees the effect of (DMA reads) or one `emit` may refuse.
                         mov(ecx, dword[st + offsetof(State, method)]);
                         mov(edx, dword[st + offsetof(State, emit_count)]);
                         cmp(edx, dword[st + offsetof(State, emit_capacity)]);
@@ -502,7 +481,6 @@ private:
                     add(dword[st + offsetof(State, method)], eax);
                 }
             }
-            // An END in the previous instruction ends the macro after this one.
             if (after_end[pc]) {
                 cmp(byte[st + offsetof(State, end_next)], 0);
                 jne(success, T_NEAR);
@@ -535,17 +513,17 @@ private:
             }
             if (flow) {
                 mov(eax, dword[st + offsetof(State, next_pc)]);
-                if (pc + 1 < count) {
-                    cmp(eax, pc + 1);
-                    jne(dispatch, T_NEAR);
-                    jmp(labels[pc + 1], T_NEAR);
-                } else {
+                if (pc + 1 == count) {
                     jmp(dispatch, T_NEAR);
+                    return;
                 }
-            } else if (pc + 1 < count) {
-                jmp(labels[pc + 1], T_NEAR);
-            } else {
+                cmp(eax, pc + 1);
+                jne(dispatch, T_NEAR);
+            }
+            if (pc + 1 == count) {
                 jmp(fail_outside, T_NEAR);
+            } else if (!fallthrough) {
+                jmp(labels[pc + 1], T_NEAR);
             }
         }
 
@@ -564,7 +542,6 @@ private:
             }
         }
 
-        // ecx = x, edx = y; leaves the value in eax.
         void Compare(Word op) {
             cmp(ecx, edx);
             switch (op) {
@@ -757,12 +734,12 @@ private:
             fail_loop, fail_dread, fail_dwrite, fail_output, fail_emit, fail_outside, fail_steps;
     };
 
-    std::array<std::unique_ptr<Program>, 2> programs; ///< Plain, batching
+    std::array<std::unique_ptr<Program>, 2> programs;
     std::array<std::uint64_t, 2> compiled_generations{~std::uint64_t{0}, ~std::uint64_t{0}};
-    Program* program{}; ///< The one the last Prepare chose
+    Program* program{};
     bool compiled_batch{};
-    std::unique_ptr<State> kept; ///< Options::keep_state
+    std::unique_ptr<State> kept;
     bool kept_busy{};
 };
 
-} // namespace Tegra
+}

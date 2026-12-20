@@ -27,7 +27,6 @@ using VideoCore::Surface::DefaultBlockHeight;
 using VideoCore::Surface::DefaultBlockWidth;
 
 namespace {
-/// Returns the base layer and mip level offset
 [[nodiscard]] std::pair<u64, u64> LayerMipOffset(u64 diff, u32 layer_stride) {
     if (layer_stride == 0) {
         return {0, diff};
@@ -62,7 +61,7 @@ namespace {
     }
     return true;
 }
-} // Anonymous namespace
+}
 
 ImageBase::ImageBase(const ImageInfo& info_, GPUVAddr gpu_addr_, VAddr cpu_addr_)
     : info{info_}, guest_size_bytes{CalculateGuestSizeInBytes(info)},
@@ -83,12 +82,10 @@ ImageMapView::ImageMapView(GPUVAddr gpu_addr_, VAddr cpu_addr_, size_t size_, Im
 
 std::optional<SubresourceBase> ImageBase::TryFindBase(GPUVAddr other_addr) const noexcept {
     if (other_addr < gpu_addr) {
-        // Subresource address can't be lower than the base
         return std::nullopt;
     }
     const u64 diff64 = other_addr - gpu_addr;
     if (diff64 >= guest_size_bytes) {
-        // This can happen when two CPU addresses are used for different GPU addresses
         return std::nullopt;
     }
     const u64 diff = diff64;
@@ -104,7 +101,6 @@ std::optional<SubresourceBase> ImageBase::TryFindBase(GPUVAddr other_addr) const
             .layer = static_cast<s32>(layer),
         };
     } else {
-        // TODO: Consider using binary_search after a threshold
         const auto it = std::ranges::find(slice_offsets, diff);
         if (it == slice_offsets.cend()) {
             return std::nullopt;
@@ -129,12 +125,9 @@ void ImageBase::InsertView(const ImageViewInfo& view_info, ImageViewId image_vie
 }
 
 bool ImageBase::IsSafeGpuCopy() const noexcept {
-    // Skip images that were not modified from the GPU
     if (False(flags & ImageFlagBits::GpuModified)) {
         return false;
     }
-    // Skip images that .are. modified from the CPU
-    // We don't want to write sensitive data from the guest
     if (True(flags & ImageFlagBits::CpuModified)) {
         return false;
     }
@@ -168,7 +161,6 @@ bool AddImageAlias(ImageBase& lhs, ImageBase& rhs, ImageId lhs_id, ImageId rhs_i
     if (lhs.info.type == ImageType::Linear) {
         base = SubresourceBase{.level = 0, .layer = 0};
     } else {
-        // We are passing relaxed formats as an option, having broken views/bgr or not won't matter
         static constexpr bool broken_views = false;
         static constexpr bool native_bgr = true;
         base = FindSubresource(rhs.info, lhs, rhs.gpu_addr, OPTIONS, broken_views, native_bgr);
@@ -264,6 +256,8 @@ bool AddImageAlias(ImageBase& lhs, ImageBase& rhs, ImageId lhs_id, ImageId rhs_i
     }
     lhs.aliased_images.push_back(std::move(lhs_alias));
     rhs.aliased_images.push_back(std::move(rhs_alias));
+    lhs.newest_alias_tick = (std::max)(lhs.newest_alias_tick, rhs.modification_tick);
+    rhs.newest_alias_tick = (std::max)(rhs.newest_alias_tick, lhs.modification_tick);
     lhs.flags |= ImageFlagBits::Alias;
     rhs.flags |= ImageFlagBits::Alias;
     lhs.flags &= ~ImageFlagBits::IsRescalable;
@@ -271,4 +265,4 @@ bool AddImageAlias(ImageBase& lhs, ImageBase& rhs, ImageId lhs_id, ImageId rhs_i
     return true;
 }
 
-} // namespace VideoCommon
+}

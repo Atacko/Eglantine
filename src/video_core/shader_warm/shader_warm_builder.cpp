@@ -46,10 +46,7 @@ constexpr std::string_view StageReading = "Reading game files";
 constexpr std::string_view StageExtracting = "Extracting shaders";
 constexpr std::string_view StageConverting = "Converting";
 constexpr std::string_view StageWriting = "Writing";
-/// Conversions in flight (each holds a copy of its program).
 constexpr size_t MaxPendingJobs = 2048;
-/// Share of the progress bar for reading and extracting the archives; conversions run alongside
-/// and only their tail after the last archive shows in the rest.
 constexpr double ExtractionShare = 0.95;
 
 fs::path TitleDir(u64 title_id) {
@@ -58,11 +55,10 @@ fs::path TitleDir(u64 title_id) {
 }
 
 struct ArchiveFile {
-    std::string path; ///< Inside the RomFS, '/' separated (the archive identity)
+    std::string path;
     FileSys::VirtualFile file;
 };
 
-/// Appends every file under `dir` to `out`, recursively, with its '/' separated path.
 void ListFiles(const FileSys::VirtualDir& dir, const std::string& prefix,
                std::vector<ArchiveFile>& out) {
     for (const auto& file : dir->GetFiles()) {
@@ -73,17 +69,12 @@ void ListFiles(const FileSys::VirtualDir& dir, const std::string& prefix,
     }
 }
 
-/// The game's RomFS trees in the order the offline pipeline read them: a .nup gives its base
-/// and newest update package (both are read, like the exported packages 0 and 1); other
-/// formats give the loader's RomFS.
 struct GameFiles {
     std::unique_ptr<FileSys::NupContainer> nup;
     std::unique_ptr<Loader::AppLoader> loader;
     std::vector<FileSys::VirtualDir> romfs;
 };
 
-/// Opens the game file and collects its RomFS trees into `game`. Returns the error text when the
-/// file cannot be opened or has no RomFS.
 std::optional<std::string> OpenGame(Core::System& system, const fs::path& game_path,
                                     GameFiles& game, std::stop_token stop) {
     FileSys::VirtualFilesystem filesystem = system.GetFilesystem();
@@ -96,7 +87,6 @@ std::optional<std::string> OpenGame(Core::System& system, const fs::path& game_p
         return "Cannot open the game file";
     }
     if (FileSys::NupContainer::IsNupFile(file)) {
-        // Small memory cache: every member is read once.
         game.nup = std::make_unique<FileSys::NupContainer>(file, 128 * 1024 * 1024);
         if (game.nup->GetStatus() != Loader::ResultStatus::Success) {
             return "The game file is not a valid package";
@@ -162,20 +152,18 @@ struct Job {
 
 struct JobResult {
     bool ok{};
-    std::vector<u8> bytes; ///< The full compute entry
+    std::vector<u8> bytes;
     ComputeKey compute_key{};
 };
 
 class Converter {
 public:
-    /// Starts `threads` workers that convert pushed jobs until `stop` is requested.
     Converter(size_t threads, std::stop_token stop_) : stop{std::move(stop_)} {
         for (size_t i = 0; i < threads; ++i) {
             workers.emplace_back([this] { Work(); });
         }
     }
 
-    /// Lets the workers finish the queued jobs, then joins them.
     ~Converter() {
         {
             std::scoped_lock lock{mutex};
@@ -196,7 +184,6 @@ public:
         jobs_cv.notify_one();
     }
 
-    /// Next result in submission order; waits when `wait` is set, else empty when not ready.
     std::optional<JobResult> Next(bool wait) {
         std::unique_lock lock{mutex};
         for (;;) {
@@ -220,8 +207,6 @@ public:
     }
 
 private:
-    /// Worker loop: takes jobs in order, converts each one (skipped once stopping) and files the
-    /// result under its sequence number. Returns once closing with no job left.
     void Work() {
         Common::SetCurrentThreadName("ShaderWarmBuild");
         Common::SetCurrentThreadPriority(Common::ThreadPriority::Low);
@@ -248,8 +233,6 @@ private:
         }
     }
 
-    /// Lowers one program and makes its compute entry. The result is not ok when lowering or
-    /// conversion failed.
     static JobResult Convert(const Job& job) {
         JobResult result;
         try {
@@ -288,7 +271,6 @@ void WriteHeader(std::ofstream& out) {
     Write(out, WarmCacheVersion);
 }
 
-/// Records `entries` for the finished precache file at `warm_file` (see WarmCountPath).
 void WriteWarmCount(const fs::path& warm_file, u64 entries) {
     std::error_code ec;
     const auto size = fs::file_size(warm_file, ec);
@@ -299,7 +281,7 @@ void WriteWarmCount(const fs::path& warm_file, u64 entries) {
     out << entries << ' ' << size << ' ' << WarmBuilderVersion << '\n';
 }
 
-} // Anonymous namespace
+}
 
 fs::path ComputeWarmPath(u64 title_id) {
     return TitleDir(title_id) / "warm-compute.bin";
@@ -426,7 +408,6 @@ bool RefreshWarmFiles(Core::System& system, u64 title_id, std::stop_token stop) 
         return false;
     }
     fs::path game_path = Common::FS::ToU8String(file_path);
-    // Loose dumps run from their exefs folder; the loader opens its main.
     if (std::error_code ec; fs::is_directory(game_path, ec)) {
         game_path /= "main";
     }
@@ -506,8 +487,6 @@ Result BuildWarmFilesWith(Core::System& system, const fs::path& game_path, u64 t
         return fail("Stopped");
     }
 
-    // Archive list, in the offline pipeline's order: every shader archive of each package, then
-    // each package's effects, sorted by path inside a package (see ClassifyGameFile).
     std::vector<ArchiveFile> archives;
     std::vector<ArchiveFile> effects;
     ZstdDictionaries dictionaries;
@@ -527,7 +506,7 @@ Result BuildWarmFilesWith(Core::System& system, const fs::path& game_path, u64 t
                 package_effects.push_back(file);
                 break;
             case GameFileKind::ZstdDictionaries:
-                dictionary_pack = file.file; // the newest package wins
+                dictionary_pack = file.file;
                 break;
             case GameFileKind::Other:
                 break;
@@ -549,8 +528,6 @@ Result BuildWarmFilesWith(Core::System& system, const fs::path& game_path, u64 t
             LOG_WARNING(Render_Vulkan, "Shader precache: zstd dictionary pack: {}", e.what());
         }
     }
-    // Without archives the file is written empty: the precache then has only the pipeline cache
-    // of earlier sessions to build.
     result.archives = archives.size();
     LOG_INFO(Render_Vulkan, "Shader precache build: {} archives, {} zstd dictionaries",
              archives.size(), dictionaries.Count());
@@ -572,7 +549,6 @@ Result BuildWarmFilesWith(Core::System& system, const fs::path& game_path, u64 t
             : std::clamp<size_t>(std::thread::hardware_concurrency() / 4, 2, 6);
     auto converter = std::make_unique<Converter>(threads, stop);
 
-    // Consumes finished conversions in submission order (first program wins on equal keys).
     const auto consume = [&](JobResult&& r) {
         ++consumed;
         if (!r.ok) {
@@ -601,7 +577,6 @@ Result BuildWarmFilesWith(Core::System& system, const fs::path& game_path, u64 t
         report(StageExtracting, archive_index, archives.size());
         const auto& archive = archives[archive_index];
         const auto data = archive.file->ReadAllBytes();
-        // Half of an archive's share when read, the rest when walked.
         const u64 archive_bytes = archive.file->GetSize();
         bytes_done += archive_bytes / 2;
         report(StageExtracting, archive_index, archives.size());
@@ -665,7 +640,6 @@ Result BuildWarmFilesWith(Core::System& system, const fs::path& game_path, u64 t
     if (!compute_out) {
         return fail("Writing the precache file failed");
     }
-    // A new file: the marker and count of the old one no longer apply.
     std::error_code ignored;
     fs::remove(WarmMarkerPath(compute_path), ignored);
     fs::remove(WarmCountPath(compute_path), ignored);
@@ -684,4 +658,4 @@ Result BuildWarmFilesWith(Core::System& system, const fs::path& game_path, u64 t
     return result;
 }
 
-} // namespace VideoCommon::ShaderWarm
+}

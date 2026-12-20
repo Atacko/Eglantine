@@ -27,7 +27,6 @@ using namespace oaknut::util;
 
 oaknut::Label EmitA32Cond(oaknut::CodeGenerator& code, EmitContext&, IR::Cond cond) {
     oaknut::Label pass;
-    // TODO: Flags in host flags
     code.LDR(Wscratch0, Xstate, offsetof(A32JitState, cpsr_nzcv));
     code.MSR(oaknut::SystemReg::NZCV, Xscratch0);
     code.B(static_cast<oaknut::Cond>(cond), pass);
@@ -121,7 +120,6 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Po
 void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::FastDispatchHint, IR::LocationDescriptor, bool) {
     EmitRelocation(code, ctx, LinkTarget::ReturnToDispatcher);
 
-    // TODO: Implement FastDispatchHint optimization
 }
 
 void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::If terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
@@ -226,7 +224,6 @@ void EmitIR<IR::Opcode::A32GetRegister>(oaknut::CodeGenerator& code, EmitContext
     auto Wresult = ctx.reg_alloc.WriteW(inst);
     RegAlloc::Realize(Wresult);
 
-    // TODO: Detect if Gpr vs Fpr is more appropriate
 
     code.LDR(Wresult, Xstate, offsetof(A32JitState, regs) + sizeof(u32) * static_cast<size_t>(reg));
 }
@@ -240,7 +237,6 @@ void EmitIR<IR::Opcode::A32GetExtendedRegister32>(oaknut::CodeGenerator& code, E
     auto Sresult = ctx.reg_alloc.WriteS(inst);
     RegAlloc::Realize(Sresult);
 
-    // TODO: Detect if Gpr vs Fpr is more appropriate
 
     code.LDR(Sresult, Xstate, offsetof(A32JitState, ext_regs) + sizeof(u32) * index);
 }
@@ -272,7 +268,6 @@ void EmitIR<IR::Opcode::A32GetExtendedRegister64>(oaknut::CodeGenerator& code, E
     auto Dresult = ctx.reg_alloc.WriteD(inst);
     RegAlloc::Realize(Dresult);
 
-    // TODO: Detect if Gpr vs Fpr is more appropriate
 
     code.LDR(Dresult, Xstate, offsetof(A32JitState, ext_regs) + 2 * sizeof(u32) * index);
 }
@@ -286,7 +281,6 @@ void EmitIR<IR::Opcode::A32SetRegister>(oaknut::CodeGenerator& code, EmitContext
     auto Wvalue = ctx.reg_alloc.ReadW(args[1]);
     RegAlloc::Realize(Wvalue);
 
-    // TODO: Detect if Gpr vs Fpr is more appropriate
 
     code.STR(Wvalue, Xstate, offsetof(A32JitState, regs) + sizeof(u32) * static_cast<size_t>(reg));
 }
@@ -301,7 +295,6 @@ void EmitIR<IR::Opcode::A32SetExtendedRegister32>(oaknut::CodeGenerator& code, E
     auto Svalue = ctx.reg_alloc.ReadS(args[1]);
     RegAlloc::Realize(Svalue);
 
-    // TODO: Detect if Gpr vs Fpr is more appropriate
 
     code.STR(Svalue, Xstate, offsetof(A32JitState, ext_regs) + sizeof(u32) * index);
 }
@@ -316,7 +309,6 @@ void EmitIR<IR::Opcode::A32SetExtendedRegister64>(oaknut::CodeGenerator& code, E
     auto Dvalue = ctx.reg_alloc.ReadD(args[1]);
     RegAlloc::Realize(Dvalue);
 
-    // TODO: Detect if Gpr vs Fpr is more appropriate
 
     code.STR(Dvalue, Xstate, offsetof(A32JitState, ext_regs) + 2 * sizeof(u32) * index);
 }
@@ -361,8 +353,6 @@ void EmitIR<IR::Opcode::A32GetCpsr>(oaknut::CodeGenerator& code, EmitContext& ct
 
     code.LDR(Wscratch0, Xstate, offsetof(A32JitState, upper_location_descriptor));
     code.AND(Wscratch0, Wscratch0, 0b11);
-    // 9 8 7 6 5
-    //       E T
     code.ORR(Wscratch0, Wscratch0, Wscratch0, LSL, 3);
     code.AND(Wscratch0, Wscratch0, 0x11111111);
     code.ORR(Wcpsr, Wcpsr, Wscratch0, LSL, 5);
@@ -374,19 +364,12 @@ void EmitIR<IR::Opcode::A32SetCpsr>(oaknut::CodeGenerator& code, EmitContext& ct
     auto Wcpsr = ctx.reg_alloc.ReadW(args[0]);
     RegAlloc::Realize(Wcpsr);
 
-    // NZCV, Q flags
     code.AND(Wscratch0, Wcpsr, 0xF0000000);
     code.AND(Wscratch1, Wcpsr, 1 << 27);
 
     static_assert(offsetof(A32JitState, cpsr_nzcv) + sizeof(u32) == offsetof(A32JitState, cpsr_q));
     code.STP(Wscratch0, Wscratch1, Xstate, offsetof(A32JitState, cpsr_nzcv));
 
-    // GE flags
-    // this does the following:
-    // cpsr_ge |= mcl::bit::get_bit<19>(cpsr) ? 0xFF000000 : 0;
-    // cpsr_ge |= mcl::bit::get_bit<18>(cpsr) ? 0x00FF0000 : 0;
-    // cpsr_ge |= mcl::bit::get_bit<17>(cpsr) ? 0x0000FF00 : 0;
-    // cpsr_ge |= mcl::bit::get_bit<16>(cpsr) ? 0x000000FF : 0;
     code.UBFX(Wscratch0, Wcpsr, 16, 4);
     code.MOV(Wscratch1, 0x00204081);
     code.MUL(Wscratch0, Wscratch0, Wscratch1);
@@ -394,20 +377,17 @@ void EmitIR<IR::Opcode::A32SetCpsr>(oaknut::CodeGenerator& code, EmitContext& ct
     code.LSL(Wscratch1, Wscratch0, 8);
     code.SUB(Wscratch0, Wscratch1, Wscratch0);
 
-    // Other flags
     code.MOV(Wscratch1, 0x010001DF);
     code.AND(Wscratch1, Wcpsr, Wscratch1);
 
     static_assert(offsetof(A32JitState, cpsr_jaifm) + sizeof(u32) == offsetof(A32JitState, cpsr_ge));
     code.STP(Wscratch1, Wscratch0, Xstate, offsetof(A32JitState, cpsr_jaifm));
 
-    // IT state
     code.AND(Wscratch0, Wcpsr, 0xFC00);
     code.LSR(Wscratch1, Wcpsr, 17);
     code.AND(Wscratch1, Wscratch1, 0x300);
     code.ORR(Wscratch0, Wscratch0, Wscratch1);
 
-    // E flag, T flag
     code.LSR(Wscratch1, Wcpsr, 8);
     code.AND(Wscratch1, Wscratch1, 0x2);
     code.ORR(Wscratch0, Wscratch0, Wscratch1);
@@ -456,7 +436,6 @@ void EmitIR<IR::Opcode::A32SetCpsrNZ>(oaknut::CodeGenerator& code, EmitContext& 
     auto Wnz = ctx.reg_alloc.ReadW(args[0]);
     RegAlloc::Realize(Wnz);
 
-    // TODO: Track latent value
 
     code.LDR(Wscratch0, Xstate, offsetof(A32JitState, cpsr_nzcv));
     code.AND(Wscratch0, Wscratch0, 0x30000000);
@@ -468,7 +447,6 @@ template<>
 void EmitIR<IR::Opcode::A32SetCpsrNZC>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
 
-    // TODO: Track latent value
 
     if (args[0].IsImmediate()) {
         if (args[1].IsImmediate()) {
@@ -724,4 +702,4 @@ void EmitIR<IR::Opcode::A32SetFpscrNZCV>(oaknut::CodeGenerator& code, EmitContex
     code.STR(Wnzcv, Xstate, offsetof(A32JitState, fpsr_nzcv));
 }
 
-}  // namespace Dynarmic::Backend::Arm64
+}

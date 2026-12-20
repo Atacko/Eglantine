@@ -48,7 +48,6 @@ foreach(key ${args})
 
         get_json_element("${object}" artifact artifact)
 
-        # Redo version replacements
         process_version_replacements()
 
         get_package_url_object(pkg_url)
@@ -61,10 +60,8 @@ foreach(key ${args})
             modify_package("${object}" "${tag}" "${pkg_hash}" new_object)
         endif()
 
-        # update cached cpmfile content
         string(JSON cpmfile SET "${cpmfile}" "${key}" "${new_object}")
 
-        # used for commit
         string(APPEND update_log "* ${key}: ${old_version} -> ${tag}\n")
         set(changed TRUE)
     else()

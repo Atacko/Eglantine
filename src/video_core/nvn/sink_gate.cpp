@@ -12,9 +12,8 @@ void SinkGate::Detach() {
     if (target == nullptr) {
         return;
     }
-    // Both calls wait for a callback that is running on a sink thread: none of them runs after
-    // this, and the callbacks (which point into the Recorder) can be destroyed.
     target->SetCompletionCallback({});
+    target->SetQueueFinishCallback({});
     target->SetFailureCallback({});
     target->SetGuestMemory(nullptr);
     target = nullptr;
@@ -91,6 +90,20 @@ void SinkGate::SetCompletionCallback(std::function<void(u64 seq)> callback) {
     }
 }
 
+void SinkGate::RequestQueueFinish(u64 seq, u64 predecessor) {
+    std::shared_lock lock{mutex};
+    if (target != nullptr) {
+        target->RequestQueueFinish(seq, predecessor);
+    }
+}
+
+void SinkGate::SetQueueFinishCallback(std::function<void(u64 seq)> callback) {
+    std::shared_lock lock{mutex};
+    if (target != nullptr) {
+        target->SetQueueFinishCallback(std::move(callback));
+    }
+}
+
 void SinkGate::SetFailureCallback(std::function<void(std::string reason)> callback) {
     std::shared_lock lock{mutex};
     if (target != nullptr) {
@@ -112,10 +125,10 @@ void SinkGate::SetDeviceModes(u32 window_origin, u32 depth_mode) {
     }
 }
 
-void SinkGate::SetTitleId(u64 title_id) {
+void SinkGate::SetTitleId(u64 title_id, const std::array<u8, 32>& build_id) {
     std::shared_lock lock{mutex};
     if (target != nullptr) {
-        target->SetTitleId(title_id);
+        target->SetTitleId(title_id, build_id);
     }
 }
 
@@ -177,6 +190,15 @@ bool SinkGate::FlushTextureToGuest(u64 texture_serial) {
     return target != nullptr && target->FlushTextureToGuest(texture_serial);
 }
 
+bool SinkGate::WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string& reason) {
+    std::shared_lock lock{mutex};
+    if (target == nullptr) {
+        reason = "the replay is detached (the renderer is shutting down)";
+        return false;
+    }
+    return target->WaitIdleForSaveState(timeout, reason);
+}
+
 std::string SinkGate::DescribeState() const {
     std::shared_lock lock{mutex};
     return target != nullptr ? target->DescribeState() : std::string{};
@@ -194,4 +216,23 @@ void SinkGate::NoteTextureHolders(TextureHolderReport&& report) {
     }
 }
 
-} // namespace VideoCommon::Nvn
+bool SinkGate::SupportsTextureFormat(s32 format) const {
+    std::shared_lock lock{mutex};
+    return target == nullptr || target->SupportsTextureFormat(format);
+}
+
+void SinkGate::RestoreCompletedSync(u64 serial) {
+    std::shared_lock lock{mutex};
+    if (target != nullptr) {
+        target->RestoreCompletedSync(serial);
+    }
+}
+
+void SinkGate::ClearSync(u64 serial) {
+    std::shared_lock lock{mutex};
+    if (target != nullptr) {
+        target->ClearSync(serial);
+    }
+}
+
+}

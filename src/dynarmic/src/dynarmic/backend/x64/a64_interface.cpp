@@ -13,6 +13,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <unordered_map>
 
 #include <boost/icl/interval_set.hpp>
 #include "common/assert.h"
@@ -34,6 +35,56 @@
 #include "dynarmic/ir/opt_passes.h"
 
 namespace Dynarmic::A64 {
+
+namespace {
+void NoteCompileOrigin(const A64::LocationDescriptor& descriptor, unsigned instance) {
+    constexpr unsigned Slots = 8;
+    struct Seen {
+        std::uint8_t cores{};
+        std::uint64_t descriptors[Slots]{};
+    };
+    static std::mutex mutex;
+    static std::unordered_map<std::uint64_t, Seen> compiled_by;
+    static unsigned logged{};
+    const unsigned slot = instance % Slots;
+    const std::uint8_t bit = static_cast<std::uint8_t>(1U << slot);
+    const std::uint64_t value = IR::LocationDescriptor{descriptor}.Value();
+    std::uint8_t before;
+    std::uint64_t previous;
+    bool log = false;
+    {
+        std::scoped_lock lock{mutex};
+        auto& seen = compiled_by[descriptor.PC()];
+        before = seen.cores;
+        previous = seen.descriptors[slot];
+        seen.cores |= bit;
+        seen.descriptors[slot] = value;
+        if ((before & bit) && previous == value && logged < 60) {
+            ++logged;
+            log = true;
+        }
+    }
+    if (before & bit) {
+        g_jit_stats.compiled_again_same_core.fetch_add(1, std::memory_order_relaxed);
+        if (previous == value) {
+            g_jit_stats.compiled_again_same_descriptor.fetch_add(1, std::memory_order_relaxed);
+        }
+        if (log) {
+            const A64::LocationDescriptor old_descriptor{IR::LocationDescriptor{previous}};
+            LOG_INFO(Core_ARM,
+                     "JIT recompile on instance {} at PC {:#x}: fpcr {:#x} -> {:#x}, single step "
+                     "{} -> {}",
+                     instance, descriptor.PC(), old_descriptor.FPCR().Value(),
+                     descriptor.FPCR().Value(), old_descriptor.SingleStepping(),
+                     descriptor.SingleStepping());
+        }
+    } else if (before != 0) {
+        g_jit_stats.compiled_on_other_core.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+std::atomic<unsigned> next_instance{};
+}
 
 using namespace Backend::X64;
 
@@ -82,7 +133,6 @@ public:
             return HaltReason::CodeGenerationFailure;
         }
         const CodePtr current_code_ptr = [this] {
-            // RSB optimization
             const u32 new_rsb_ptr = (jit_state.rsb_ptr - 1) & A64JitState::RSB_PTR_MASK;
             if (jit_state.GetUniqueHash() == jit_state.rsb_location_descriptors[new_rsb_ptr]) {
                 jit_state.rsb_ptr = new_rsb_ptr;
@@ -257,7 +307,6 @@ private:
     }
 
     void MarkCodeGenerationFailure(int error) {
-        // A failed emission can have partially patched the code cache.
         code_generation_failed = true;
         LOG_CRITICAL(Core_ARM, "Dynarmic A64 code generation failed at PC {:#x}: {}",
                      jit_state.pc, Xbyak::ConvertErrorToString(error));
@@ -281,7 +330,8 @@ private:
 
         constexpr size_t MINIMUM_REMAINING_CODESIZE = 1 * 1024 * 1024;
         if (block_of_code.SpaceRemaining() < MINIMUM_REMAINING_CODESIZE) {
-            // Immediately evacuate cache
+            g_jit_stats.code_cache_full.fetch_add(1, std::memory_order_relaxed);
+            next_usage_log_mib = 0;
             invalidate_entire_cache = true;
             if (!PerformRequestedCacheInvalidation(HaltReason::CacheInvalidation)) {
                 return nullptr;
@@ -292,10 +342,8 @@ private:
             return nullptr;
         }
 
-        // JIT Compile
         const auto compile_start = std::chrono::steady_clock::now();
         const auto get_code = [this](u64 vaddr) { return conf.callbacks->MemoryReadCode(vaddr); };
-        // LocationDescriptor ctor() does important ops (like tflags) do not skip
         auto const arch_descriptor = A64::LocationDescriptor{descriptor};
         ir_block.Reset(arch_descriptor);
         A64::Translate(ir_block, arch_descriptor, get_code, {conf.define_unpredictable_behaviour, conf.wall_clock_cntpct});
@@ -306,6 +354,15 @@ private:
             return nullptr;
         }
         g_jit_stats.blocks_compiled.fetch_add(1, std::memory_order_relaxed);
+        if (conf.compile_origin_diagnostics) {
+            NoteCompileOrigin(arch_descriptor, instance_id);
+            const std::size_t used_mib =
+                (block_of_code.GetTotalCodeSize() - block_of_code.SpaceRemaining()) >> 20;
+            if (used_mib >= next_usage_log_mib) {
+                next_usage_log_mib = used_mib + 16;
+                LOG_INFO(Core_ARM, "JIT instance {} code cache: {} MiB used", instance_id, used_mib);
+            }
+        }
         g_jit_stats.compile_ns.fetch_add(
             std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
                               std::chrono::steady_clock::now() - compile_start)
@@ -340,6 +397,14 @@ private:
 
     IR::Block ir_block = {LocationDescriptor(0, FP::FPCR(0), false)};
     const UserConfig conf;
+    const unsigned instance_id = [this] {
+        const unsigned id = next_instance.fetch_add(1, std::memory_order_relaxed);
+        if (conf.compile_origin_diagnostics) {
+            LOG_INFO(Core_ARM, "JIT instance {} created", id);
+        }
+        return id;
+    }();
+    std::size_t next_usage_log_mib = 0;
     A64JitState jit_state;
     BlockOfCode block_of_code;
     A64EmitX64 emitter;
@@ -468,4 +533,4 @@ std::string Jit::Disassemble() const {
     return impl->Disassemble();
 }
 
-}  // namespace Dynarmic::A64
+}

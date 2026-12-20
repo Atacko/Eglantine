@@ -62,7 +62,6 @@ public:
                 mask |= bit;
                 break;
             default:
-                // Do nothing
                 break;
             }
         }
@@ -111,14 +110,12 @@ static void RunInstance(size_t run_number, ThumbTestEnv& test_env, A32::UserConf
     uni.ClearPageCache();
     jit.ClearCache();
 
-    // Setup initial state
 
     uni.SetCpsr(0x000001F0);
     uni.SetRegisters(initial_regs);
     jit.SetCpsr(0x000001F0);
     jit.Regs() = initial_regs;
 
-    // Run interpreter
     test_env.modified_memory.clear();
     test_env.ticks_left = instructions_to_execute_count;
     uni.SetPC(uni.GetPC() | 1);
@@ -126,7 +123,6 @@ static void RunInstance(size_t run_number, ThumbTestEnv& test_env, A32::UserConf
     const bool uni_code_memory_modified = test_env.code_mem_modified_by_guest;
     const auto interp_write_records = test_env.modified_memory;
 
-    // Run jit
     test_env.code_mem_modified_by_guest = false;
     test_env.modified_memory.clear();
     test_env.ticks_left = instructions_to_execute_count;
@@ -140,7 +136,6 @@ static void RunInstance(size_t run_number, ThumbTestEnv& test_env, A32::UserConf
         return;
     }
 
-    // Compare
     if (!DoesBehaviorMatch(uni, jit, interp_write_records, jit_write_records)) {
         printf("Failed at execution number %zu\n", run_number);
 
@@ -198,11 +193,9 @@ static void RunInstance(size_t run_number, ThumbTestEnv& test_env, A32::UserConf
 void FuzzJitThumb16(const size_t instruction_count, const size_t instructions_to_execute_count, const size_t run_count, const std::function<u16()> instruction_generator) {
     ThumbTestEnv test_env;
 
-    // Prepare memory.
     test_env.code_mem.resize(instruction_count + 1);
-    test_env.code_mem.back() = 0xE7FE;  // b +#0
+    test_env.code_mem.back() = 0xE7FE;
 
-    // Prepare test subjects
     A32::UserConfig config{GetUserConfig(&test_env)};
     A32Unicorn uni{test_env};
     A32::Jit jit{config};
@@ -221,12 +214,9 @@ void FuzzJitThumb16(const size_t instruction_count, const size_t instructions_to
 void FuzzJitThumb32(const size_t instruction_count, const size_t instructions_to_execute_count, const size_t run_count, const std::function<u32()> instruction_generator) {
     ThumbTestEnv test_env;
 
-    // Prepare memory.
-    // A Thumb-32 instruction is 32-bits so we multiply our count
     test_env.code_mem.resize(instruction_count * 2 + 1);
-    test_env.code_mem.back() = 0xE7FE;  // b +#0
+    test_env.code_mem.back() = 0xE7FE;
 
-    // Prepare test subjects
     A32Unicorn uni{test_env};
     A32::UserConfig config{GetUserConfig(&test_env)};
     A32::Jit jit{config};
@@ -251,46 +241,40 @@ void FuzzJitThumb32(const size_t instruction_count, const size_t instructions_to
 
 TEST_CASE("Fuzz Thumb instructions set 1", "[JitX64][Thumb][Thumb16]") {
     const std::array instructions = {
-        ThumbInstGen("00000xxxxxxxxxxx"),                                                // LSL <Rd>, <Rm>, #<imm5>
-        ThumbInstGen("00001xxxxxxxxxxx"),                                                // LSR <Rd>, <Rm>, #<imm5>
-        ThumbInstGen("00010xxxxxxxxxxx"),                                                // ASR <Rd>, <Rm>, #<imm5>
-        ThumbInstGen("000110oxxxxxxxxx"),                                                // ADD/SUB_reg
-        ThumbInstGen("000111oxxxxxxxxx"),                                                // ADD/SUB_imm
-        ThumbInstGen("001ooxxxxxxxxxxx"),                                                // ADD/SUB/CMP/MOV_imm
-        ThumbInstGen("010000ooooxxxxxx"),                                                // Data Processing
-        ThumbInstGen("010001000hxxxxxx"),                                                // ADD (high registers)
-        ThumbInstGen("0100010101xxxxxx",                                                 // CMP (high registers)
-                     [](u32 inst) { return mcl::bit::get_bits<3, 5>(inst) != 0b111; }),  // R15 is UNPREDICTABLE
-        ThumbInstGen("0100010110xxxxxx",                                                 // CMP (high registers)
-                     [](u32 inst) { return mcl::bit::get_bits<0, 2>(inst) != 0b111; }),  // R15 is UNPREDICTABLE
-        ThumbInstGen("010001100hxxxxxx"),                                                // MOV (high registers)
-        ThumbInstGen("10110000oxxxxxxx"),                                                // Adjust stack pointer
-        ThumbInstGen("10110010ooxxxxxx"),                                                // SXT/UXT
-        ThumbInstGen("1011101000xxxxxx"),                                                // REV
-        ThumbInstGen("1011101001xxxxxx"),                                                // REV16
-        ThumbInstGen("1011101011xxxxxx"),                                                // REVSH
-        ThumbInstGen("01001xxxxxxxxxxx"),                                                // LDR Rd, [PC, #]
-        ThumbInstGen("0101oooxxxxxxxxx"),                                                // LDR/STR Rd, [Rn, Rm]
-        ThumbInstGen("011xxxxxxxxxxxxx"),                                                // LDR(B)/STR(B) Rd, [Rn, #]
-        ThumbInstGen("1000xxxxxxxxxxxx"),                                                // LDRH/STRH Rd, [Rn, #offset]
-        ThumbInstGen("1001xxxxxxxxxxxx"),                                                // LDR/STR Rd, [SP, #]
-        ThumbInstGen("1011010xxxxxxxxx",                                                 // PUSH
-                     [](u32 inst) { return mcl::bit::get_bits<0, 7>(inst) != 0; }),      // Empty reg_list is UNPREDICTABLE
-        ThumbInstGen("10111100xxxxxxxx",                                                 // POP (P = 0)
-                     [](u32 inst) { return mcl::bit::get_bits<0, 7>(inst) != 0; }),      // Empty reg_list is UNPREDICTABLE
-        ThumbInstGen("1100xxxxxxxxxxxx",                                                 // STMIA/LDMIA
+        ThumbInstGen("00000xxxxxxxxxxx"),
+        ThumbInstGen("00001xxxxxxxxxxx"),
+        ThumbInstGen("00010xxxxxxxxxxx"),
+        ThumbInstGen("000110oxxxxxxxxx"),
+        ThumbInstGen("000111oxxxxxxxxx"),
+        ThumbInstGen("001ooxxxxxxxxxxx"),
+        ThumbInstGen("010000ooooxxxxxx"),
+        ThumbInstGen("010001000hxxxxxx"),
+        ThumbInstGen("0100010101xxxxxx",
+                     [](u32 inst) { return mcl::bit::get_bits<3, 5>(inst) != 0b111; }),
+        ThumbInstGen("0100010110xxxxxx",
+                     [](u32 inst) { return mcl::bit::get_bits<0, 2>(inst) != 0b111; }),
+        ThumbInstGen("010001100hxxxxxx"),
+        ThumbInstGen("10110000oxxxxxxx"),
+        ThumbInstGen("10110010ooxxxxxx"),
+        ThumbInstGen("1011101000xxxxxx"),
+        ThumbInstGen("1011101001xxxxxx"),
+        ThumbInstGen("1011101011xxxxxx"),
+        ThumbInstGen("01001xxxxxxxxxxx"),
+        ThumbInstGen("0101oooxxxxxxxxx"),
+        ThumbInstGen("011xxxxxxxxxxxxx"),
+        ThumbInstGen("1000xxxxxxxxxxxx"),
+        ThumbInstGen("1001xxxxxxxxxxxx"),
+        ThumbInstGen("1011010xxxxxxxxx",
+                     [](u32 inst) { return mcl::bit::get_bits<0, 7>(inst) != 0; }),
+        ThumbInstGen("10111100xxxxxxxx",
+                     [](u32 inst) { return mcl::bit::get_bits<0, 7>(inst) != 0; }),
+        ThumbInstGen("1100xxxxxxxxxxxx",
                      [](u32 inst) {
-                         // Ensure that the architecturally undefined case of
-                         // the base register being within the list isn't hit.
                          const u32 rn = mcl::bit::get_bits<8, 10>(inst);
                          return (inst & (1U << rn)) == 0 && mcl::bit::get_bits<0, 7>(inst) != 0;
                      }),
-    // TODO: We should properly test against swapped
-    //       endianness cases, however Unicorn doesn't
-    //       expose the intended endianness of a load/store
-    //       operation to memory through its hooks.
 #if 0
-        ThumbInstGen("101101100101x000"), // SETEND
+        ThumbInstGen("101101100101x000"),
 #endif
     };
 
@@ -308,8 +292,6 @@ TEST_CASE("Fuzz Thumb instructions set 1", "[JitX64][Thumb][Thumb16]") {
         FuzzJitThumb16(5, 6, 3000, instruction_select);
     }
 
-    // TODO: Test longer blocks when Unicorn can consistently
-    //       run these without going into an infinite loop.
 #if 0
     SECTION("long blocks") {
         FuzzJitThumb16(1024, 1025, 1000, instruction_select);
@@ -319,35 +301,27 @@ TEST_CASE("Fuzz Thumb instructions set 1", "[JitX64][Thumb][Thumb16]") {
 
 TEST_CASE("Fuzz Thumb instructions set 2 (affects PC)", "[JitX64][Thumb][Thumb16]") {
     const std::array instructions = {
-    // TODO: We currently can't test BX/BLX as we have
-    //       no way of preventing the unpredictable
-    //       condition from occurring with the current interface.
-    //       (bits zero and one within the specified register
-    //       must not be address<1:0> == '10'.
 #if 0
-        ThumbInstGen("01000111xmmmm000",  // BLX/BX
+        ThumbInstGen("01000111xmmmm000",
                      [](u32 inst){
                          const u32 Rm = mcl::bit::get_bits<3, 6>(inst);
                          return Rm != 15;
                      }),
 #endif
-        ThumbInstGen("1010oxxxxxxxxxxx"),  // add to pc/sp
-        ThumbInstGen("11100xxxxxxxxxxx"),  // B
-        ThumbInstGen("01000100h0xxxxxx"),  // ADD (high registers)
-        ThumbInstGen("01000110h0xxxxxx"),  // MOV (high registers)
-        ThumbInstGen("1101ccccxxxxxxxx",   // B<cond>
+        ThumbInstGen("1010oxxxxxxxxxxx"),
+        ThumbInstGen("11100xxxxxxxxxxx"),
+        ThumbInstGen("01000100h0xxxxxx"),
+        ThumbInstGen("01000110h0xxxxxx"),
+        ThumbInstGen("1101ccccxxxxxxxx",
                      [](u32 inst) {
                          const u32 c = mcl::bit::get_bits<9, 12>(inst);
-                         return c < 0b1110;  // Don't want SWI or undefined instructions.
+                         return c < 0b1110;
                      }),
-        ThumbInstGen("1011o0i1iiiiinnn"),  // CBZ/CBNZ
-        ThumbInstGen("10110110011x0xxx"),  // CPS
+        ThumbInstGen("1011o0i1iiiiinnn"),
+        ThumbInstGen("10110110011x0xxx"),
 
-    // TODO: We currently have no control over the generated
-    //       values when creating new pages, so we can't
-    //       reliably test this yet.
 #if 0
-        ThumbInstGen("10111101xxxxxxxx"), // POP (R = 1)
+        ThumbInstGen("10111101xxxxxxxx"),
 #endif
     };
 
@@ -369,122 +343,122 @@ TEST_CASE("Fuzz Thumb32 instructions set", "[JitX64][Thumb][Thumb32]") {
     };
 
     const std::array instructions = {
-        ThumbInstGen("111110101011nnnn1111dddd1000mmmm",  // CLZ
+        ThumbInstGen("111110101011nnnn1111dddd1000mmmm",
                      [](u32 inst) {
                          const auto d = mcl::bit::get_bits<8, 11>(inst);
                          const auto m = mcl::bit::get_bits<0, 3>(inst);
                          const auto n = mcl::bit::get_bits<16, 19>(inst);
                          return m == n && d != 15 && m != 15;
                      }),
-        ThumbInstGen("111110101000nnnn1111dddd1000mmmm",  // QADD
+        ThumbInstGen("111110101000nnnn1111dddd1000mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101000nnnn1111dddd0001mmmm",  // QADD8
+        ThumbInstGen("111110101000nnnn1111dddd0001mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101001nnnn1111dddd0001mmmm",  // QADD16
+        ThumbInstGen("111110101001nnnn1111dddd0001mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101010nnnn1111dddd0001mmmm",  // QASX
+        ThumbInstGen("111110101010nnnn1111dddd0001mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101000nnnn1111dddd1001mmmm",  // QDADD
+        ThumbInstGen("111110101000nnnn1111dddd1001mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101000nnnn1111dddd1011mmmm",  // QDSUB
+        ThumbInstGen("111110101000nnnn1111dddd1011mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101110nnnn1111dddd0001mmmm",  // QSAX
+        ThumbInstGen("111110101110nnnn1111dddd0001mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101000nnnn1111dddd1010mmmm",  // QSUB
+        ThumbInstGen("111110101000nnnn1111dddd1010mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101100nnnn1111dddd0001mmmm",  // QSUB8
+        ThumbInstGen("111110101100nnnn1111dddd0001mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101101nnnn1111dddd0001mmmm",  // QSUB16
+        ThumbInstGen("111110101101nnnn1111dddd0001mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101001nnnn1111dddd1010mmmm",  // RBIT
+        ThumbInstGen("111110101001nnnn1111dddd1010mmmm",
                      [](u32 inst) {
                          const auto d = mcl::bit::get_bits<8, 11>(inst);
                          const auto m = mcl::bit::get_bits<0, 3>(inst);
                          const auto n = mcl::bit::get_bits<16, 19>(inst);
                          return m == n && d != 15 && m != 15;
                      }),
-        ThumbInstGen("111110101001nnnn1111dddd1000mmmm",  // REV
+        ThumbInstGen("111110101001nnnn1111dddd1000mmmm",
                      [](u32 inst) {
                          const auto d = mcl::bit::get_bits<8, 11>(inst);
                          const auto m = mcl::bit::get_bits<0, 3>(inst);
                          const auto n = mcl::bit::get_bits<16, 19>(inst);
                          return m == n && d != 15 && m != 15;
                      }),
-        ThumbInstGen("111110101001nnnn1111dddd1001mmmm",  // REV16
+        ThumbInstGen("111110101001nnnn1111dddd1001mmmm",
                      [](u32 inst) {
                          const auto d = mcl::bit::get_bits<8, 11>(inst);
                          const auto m = mcl::bit::get_bits<0, 3>(inst);
                          const auto n = mcl::bit::get_bits<16, 19>(inst);
                          return m == n && d != 15 && m != 15;
                      }),
-        ThumbInstGen("111110101001nnnn1111dddd1011mmmm",  // REVSH
+        ThumbInstGen("111110101001nnnn1111dddd1011mmmm",
                      [](u32 inst) {
                          const auto d = mcl::bit::get_bits<8, 11>(inst);
                          const auto m = mcl::bit::get_bits<0, 3>(inst);
                          const auto n = mcl::bit::get_bits<16, 19>(inst);
                          return m == n && d != 15 && m != 15;
                      }),
-        ThumbInstGen("111110101000nnnn1111dddd0000mmmm",  // SADD8
+        ThumbInstGen("111110101000nnnn1111dddd0000mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101001nnnn1111dddd0000mmmm",  // SADD16
+        ThumbInstGen("111110101001nnnn1111dddd0000mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101010nnnn1111dddd0000mmmm",  // SASX
+        ThumbInstGen("111110101010nnnn1111dddd0000mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101010nnnn1111dddd1000mmmm",  // SEL
+        ThumbInstGen("111110101010nnnn1111dddd1000mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101000nnnn1111dddd0010mmmm",  // SHADD8
+        ThumbInstGen("111110101000nnnn1111dddd0010mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101001nnnn1111dddd0010mmmm",  // SHADD16
+        ThumbInstGen("111110101001nnnn1111dddd0010mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101010nnnn1111dddd0010mmmm",  // SHASX
+        ThumbInstGen("111110101010nnnn1111dddd0010mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101110nnnn1111dddd0010mmmm",  // SHSAX
+        ThumbInstGen("111110101110nnnn1111dddd0010mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101100nnnn1111dddd0010mmmm",  // SHSUB8
+        ThumbInstGen("111110101100nnnn1111dddd0010mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101101nnnn1111dddd0010mmmm",  // SHSUB16
+        ThumbInstGen("111110101101nnnn1111dddd0010mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101110nnnn1111dddd0000mmmm",  // SSAX
+        ThumbInstGen("111110101110nnnn1111dddd0000mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101100nnnn1111dddd0000mmmm",  // SSUB8
+        ThumbInstGen("111110101100nnnn1111dddd0000mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101101nnnn1111dddd0000mmmm",  // SSUB16
+        ThumbInstGen("111110101101nnnn1111dddd0000mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101000nnnn1111dddd0100mmmm",  // UADD8
+        ThumbInstGen("111110101000nnnn1111dddd0100mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101001nnnn1111dddd0100mmmm",  // UADD16
+        ThumbInstGen("111110101001nnnn1111dddd0100mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101010nnnn1111dddd0100mmmm",  // UASX
+        ThumbInstGen("111110101010nnnn1111dddd0100mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101000nnnn1111dddd0110mmmm",  // UHADD8
+        ThumbInstGen("111110101000nnnn1111dddd0110mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101001nnnn1111dddd0110mmmm",  // UHADD16
+        ThumbInstGen("111110101001nnnn1111dddd0110mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101010nnnn1111dddd0110mmmm",  // UHASX
+        ThumbInstGen("111110101010nnnn1111dddd0110mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101110nnnn1111dddd0110mmmm",  // UHSAX
+        ThumbInstGen("111110101110nnnn1111dddd0110mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101100nnnn1111dddd0110mmmm",  // UHSUB8
+        ThumbInstGen("111110101100nnnn1111dddd0110mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101101nnnn1111dddd0110mmmm",  // UHSUB16
+        ThumbInstGen("111110101101nnnn1111dddd0110mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101000nnnn1111dddd0101mmmm",  // UQADD8
+        ThumbInstGen("111110101000nnnn1111dddd0101mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101001nnnn1111dddd0101mmmm",  // UQADD16
+        ThumbInstGen("111110101001nnnn1111dddd0101mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101010nnnn1111dddd0101mmmm",  // UQASX
+        ThumbInstGen("111110101010nnnn1111dddd0101mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101110nnnn1111dddd0101mmmm",  // UQSAX
+        ThumbInstGen("111110101110nnnn1111dddd0101mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101100nnnn1111dddd0101mmmm",  // UQSUB8
+        ThumbInstGen("111110101100nnnn1111dddd0101mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101101nnnn1111dddd0101mmmm",  // UQSUB16
+        ThumbInstGen("111110101101nnnn1111dddd0101mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101110nnnn1111dddd0100mmmm",  // USAX
+        ThumbInstGen("111110101110nnnn1111dddd0100mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101100nnnn1111dddd0100mmmm",  // USUB8
+        ThumbInstGen("111110101100nnnn1111dddd0100mmmm",
                      three_reg_not_r15),
-        ThumbInstGen("111110101101nnnn1111dddd0100mmmm",  // USUB16
+        ThumbInstGen("111110101101nnnn1111dddd0100mmmm",
                      three_reg_not_r15),
     };
 
@@ -506,7 +480,6 @@ TEST_CASE("Fuzz Thumb32 instructions set", "[JitX64][Thumb][Thumb32]") {
 TEST_CASE("Verify fix for off by one error in MemoryRead<32> worked", "[Thumb][Thumb16]") {
     ThumbTestEnv test_env;
 
-    // Prepare test subjects
     A32Unicorn<ThumbTestEnv> uni{test_env};
     A32::UserConfig config{GetUserConfig(&test_env)};
     A32::Jit jit{config};
@@ -531,12 +504,12 @@ TEST_CASE("Verify fix for off by one error in MemoryRead<32> worked", "[Thumb][T
     };
 
     test_env.code_mem = {
-        0x40B8,  // lsls r0, r7, #0
-        0x01CA,  // lsls r2, r1, #7
-        0x83A1,  // strh r1, [r4, #28]
-        0x708A,  // strb r2, [r1, #2]
-        0xBCC4,  // pop {r2, r6, r7}
-        0xE7FE,  // b +#0
+        0x40B8,
+        0x01CA,
+        0x83A1,
+        0x708A,
+        0xBCC4,
+        0xE7FE,
     };
 
     RunInstance(1, test_env, config, uni, jit, initial_regs, 5, 5);

@@ -752,6 +752,16 @@
            </property>
           </widget>
          </item>
+         <item row="9" column="0">
+          <widget class="QCheckBox" name="jit_compile_diagnostics">
+           <property name="toolTip">
+            <string>Logs which CPU cores compile the same guest code, each core's JIT code cache use and code cache drops, and adds the counts to the frame spike recorder. Slows down JIT compilation. Takes effect when a game starts.</string>
+           </property>
+           <property name="text">
+            <string>Enable JIT Compile Diagnostics**</string>
+           </property>
+          </widget>
+         </item>
         </layout>
        </widget>
       </item>

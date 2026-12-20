@@ -9,4 +9,4 @@ namespace FileSys::SystemArchive::SharedFontData {
 
 extern const std::array<unsigned char, 217276> FONT_KOREAN;
 
-} // namespace FileSys::SystemArchive::SharedFontData
+}

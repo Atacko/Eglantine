@@ -1,15 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/**
- * @file native_freedreno.cpp
- * @brief JNI bindings for Freedreno/Turnip GPU driver configuration.
- *
- * Provides runtime configuration of Mesa Freedreno environment variables
- * for the Turnip Vulkan driver on Adreno GPUs.
- *
- * @see https://docs.mesa3d.org/drivers/freedreno.html
- */
 
 #include <algorithm>
 #include <cerrno>
@@ -136,7 +127,7 @@ bool SaveConfigToFile(const std::string& config_path) {
     return true;
 }
 
-} // anonymous namespace
+}
 
 extern "C" {
 
@@ -203,19 +194,16 @@ Java_org_yuzu_yuzu_1emu_utils_NativeFreedrenoConfig_reloadFreedrenoConfig(
 
     char line[512];
     while (fgets(line, sizeof(line), file)) {
-        // Remove trailing newline
         size_t len = strlen(line);
         if (len > 0 && line[len - 1] == '\n') {
             line[len - 1] = '\0';
             len--;
         }
 
-        // Skip empty lines and comments
         if (len == 0 || line[0] == '#') {
             continue;
         }
 
-        // Parse key=value
         const char* eq = strchr(line, '=');
         if (!eq) {
             continue;
@@ -371,12 +359,9 @@ Java_org_yuzu_yuzu_1emu_utils_NativeFreedrenoConfig_loadPerGameConfig(
         return JNI_FALSE;
     }
 
-    // Clear current environment variables first
     ClearAllEnvironmentVariables();
     g_current_program_id = program_id;
 
-    // Try to load per-game config - do NOT fall back to global
-    // Per-game config should start empty if no config exists yet
     std::string per_game_path = GetPerGameConfigPath(program_id);
     if (LoadConfigFromFile(per_game_path)) {
         LOG_INFO(Frontend, "[Freedreno] Loaded per-game config for {}", program_id);
@@ -384,7 +369,6 @@ Java_org_yuzu_yuzu_1emu_utils_NativeFreedrenoConfig_loadPerGameConfig(
         return JNI_TRUE;
     }
 
-    // No per-game config exists - start with empty config
     LOG_INFO(Frontend, "[Freedreno] No per-game config for {}, starting empty", program_id);
     return JNI_FALSE;
 }
@@ -401,11 +385,9 @@ Java_org_yuzu_yuzu_1emu_utils_NativeFreedrenoConfig_loadPerGameConfigWithGlobalF
         return JNI_FALSE;
     }
 
-    // Clear current environment variables first
     ClearAllEnvironmentVariables();
     g_current_program_id = program_id;
 
-    // Try to load per-game config first
     std::string per_game_path = GetPerGameConfigPath(program_id);
     if (LoadConfigFromFile(per_game_path)) {
         LOG_INFO(Frontend, "[Freedreno] Loaded per-game config for {}", program_id);
@@ -413,7 +395,6 @@ Java_org_yuzu_yuzu_1emu_utils_NativeFreedrenoConfig_loadPerGameConfigWithGlobalF
         return JNI_TRUE;
     }
 
-    // Fall back to global config for emulation
     std::string global_path = GetConfigPath();
     if (LoadConfigFromFile(global_path)) {
         LOG_INFO(Frontend, "[Freedreno] No per-game config for {}, using global for emulation", program_id);
@@ -479,4 +460,4 @@ Java_org_yuzu_yuzu_1emu_utils_NativeFreedrenoConfig_deletePerGameConfig(
     return JNI_FALSE;
 }
 
-} // extern "C"
+}

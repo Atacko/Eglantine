@@ -13,7 +13,6 @@ class VfsDirectory;
 class VfsFile;
 class VfsFilesystem;
 
-// Declarations for Vfs* pointer types
 
 using VirtualDir = std::shared_ptr<VfsDirectory>;
 using VirtualFile = std::shared_ptr<VfsFile>;
@@ -26,4 +25,4 @@ struct FileTimeStampRaw {
     u64 padding{};
 };
 
-} // namespace FileSys
+}

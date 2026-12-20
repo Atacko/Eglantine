@@ -47,4 +47,4 @@ static std::optional<std::string_view> GetNameThumb32(u32 inst) noexcept {
     return iter != list.cend() ? std::optional{iter->first} : std::nullopt;
 }
 
-}  // namespace Dynarmic::A32
+}

@@ -50,7 +50,6 @@ std::vector<Network::ScanData> ScanWifiNetworks(std::chrono::milliseconds deadli
         return out;
     }
 
-    // fire a scan on every adapter
     for (DWORD i = 0; i < ifs->dwNumberOfItems; ++i)
         WlanScan(hClient, &ifs->InterfaceInfo[i].InterfaceGuid, nullptr, nullptr, nullptr);
 
@@ -102,7 +101,6 @@ static u8 QualityToPercent(const iwrange& r, const wireless_scan* ws) {
     return u8(std::clamp(100 * lvl / max, 0, 100));
 }
 
-// TODO(crueter, Maufeat): Check if driver supports wireless extensions, fallback to nl80211 if not
 std::vector<Network::ScanData> ScanWifiNetworks(std::chrono::milliseconds deadline) {
     std::vector<Network::ScanData> out;
     int sock = iw_sockets_open();
@@ -172,12 +170,12 @@ std::vector<Network::ScanData> ScanWifiNetworks(std::chrono::milliseconds deadli
 }
 #elif defined(__FreeBSD__)
 std::vector<Network::ScanData> ScanWifiNetworks(std::chrono::milliseconds deadline) {
-    return {}; // disabled, pretend no results
+    return {};
 }
 #else
 std::vector<Network::ScanData> ScanWifiNetworks(std::chrono::milliseconds deadline) {
-    return {}; // disabled, pretend no results
+    return {};
 }
 #endif
 
-} // namespace Network
+}

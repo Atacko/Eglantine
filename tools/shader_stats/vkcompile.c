@@ -1,14 +1,3 @@
-/* Compile one SPIR-V compute module through the Vulkan driver, so that
- * RADV_DEBUG=shaderstats has something to print. Nothing is dispatched: the
- * pipeline is created and thrown away. Used to read a shader's VGPR/SGPR/
- * scratch/occupancy numbers offline, without booting a game.
- *
- *   vkcompile <shader.spv> [image-binding] [push-constant-bytes] [spec-kind] [spec-refine]
- *
- * image-binding: which binding is a storage image, -1 (default) for none.
- * The second and third arguments only need to match the module's layout well
- * enough for the driver's shader key; they do not affect correctness here.
- */
 #include <vulkan/vulkan.h>
 #include <stdio.h>
 #include <stdlib.h>

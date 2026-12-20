@@ -14,38 +14,53 @@
 namespace Kernel {
 
 Result KThreadLocalPage::Initialize(KernelCore& kernel, KProcess* process) {
-    // Set that this process owns us.
     m_owner = process;
     m_kernel = std::addressof(kernel);
 
-    // Allocate a new page.
     KPageBuffer* page_buf = KPageBuffer::Allocate(kernel);
     R_UNLESS(page_buf != nullptr, ResultOutOfMemory);
     auto page_buf_guard = SCOPE_GUARD {
         KPageBuffer::Free(kernel, page_buf);
     };
 
-    // Map the address in.
     const auto phys_addr = kernel.System().DeviceMemory().GetPhysicalAddr(page_buf);
     R_TRY(m_owner->GetPageTable().MapPages(std::addressof(m_virt_addr), 1, PageSize, phys_addr,
                                            KMemoryState::ThreadLocal,
                                            KMemoryPermission::UserReadWrite));
 
-    // We succeeded.
+    page_buf_guard.Cancel();
+
+    return ResultSuccess;
+}
+
+Result KThreadLocalPage::InitializeAt(KernelCore& kernel, KProcess* process, KProcessAddress addr) {
+    ASSERT(Common::IsAligned(GetInteger(addr), PageSize));
+
+    m_owner = process;
+    m_kernel = std::addressof(kernel);
+    m_virt_addr = addr;
+
+    KPageBuffer* page_buf = KPageBuffer::Allocate(kernel);
+    R_UNLESS(page_buf != nullptr, ResultOutOfMemory);
+    auto page_buf_guard = SCOPE_GUARD {
+        KPageBuffer::Free(kernel, page_buf);
+    };
+
+    const auto phys_addr = kernel.System().DeviceMemory().GetPhysicalAddr(page_buf);
+    R_TRY(m_owner->GetPageTable().MapPages(m_virt_addr, 1, phys_addr, KMemoryState::ThreadLocal,
+                                           KMemoryPermission::UserReadWrite));
+
     page_buf_guard.Cancel();
 
     return ResultSuccess;
 }
 
 Result KThreadLocalPage::Finalize() {
-    // Get the physical address of the page.
     KPhysicalAddress phys_addr{};
     ASSERT(m_owner->GetPageTable().GetPhysicalAddress(std::addressof(phys_addr), m_virt_addr));
 
-    // Unmap the page.
     R_TRY(m_owner->GetPageTable().UnmapPages(this->GetAddress(), 1, KMemoryState::ThreadLocal));
 
-    // Free the page.
     KPageBuffer::Free(*m_kernel, KPageBuffer::FromPhysicalAddress(m_kernel->System(), phys_addr));
 
     return ResultSuccess;
@@ -62,8 +77,21 @@ KProcessAddress KThreadLocalPage::Reserve() {
     return 0;
 }
 
+bool KThreadLocalPage::ReserveAt(KProcessAddress addr) {
+    if (!this->Contains(addr) ||
+        !Common::IsAligned(GetInteger(addr), Svc::ThreadLocalRegionSize)) {
+        return false;
+    }
+    const size_t idx = this->GetRegionIndex(addr);
+    if (!m_is_region_free[idx]) {
+        return false;
+    }
+    m_is_region_free[idx] = false;
+    return true;
+}
+
 void KThreadLocalPage::Release(KProcessAddress addr) {
     m_is_region_free[this->GetRegionIndex(addr)] = true;
 }
 
-} // namespace Kernel
+}

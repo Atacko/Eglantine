@@ -132,7 +132,6 @@ Result IAddOnContentManager::CountAddOnContent(Out<u32> out_count, ClientProcess
         R_SUCCEED();
     }
 
-    // The service outlives a single boot; pick up add-on content registered by the current load.
     add_on_content = AccumulateAOCTitleIDs(system);
     *out_count = static_cast<u32>(
         std::count_if(add_on_content.begin(), add_on_content.end(),
@@ -249,4 +248,4 @@ void LoopProcess(Core::System& system) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::AOC
+}

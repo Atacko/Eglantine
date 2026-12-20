@@ -16,6 +16,7 @@
 #include <mutex>
 #include <numeric>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -25,12 +26,10 @@
 #include "common/logging.h"
 #include "common/cpu_features.h"
 
-// EDEN_NX2_GPU_PROFILE: time where the GPU thread spends its time. Each zone counts its own
-// (exclusive) time, nested zones excluded; every 10 s the thread logs each zone's share.
 namespace VideoCommon::Nx2Profile {
 
 enum class Zone : u32 {
-    Other, ///< GPU thread time outside every zone below (register writes, command parsing)
+    Other,
     Idle,
     PendingSleep,
     ResumePending,
@@ -58,19 +57,19 @@ enum class Zone : u32 {
     DynamicState,
     DrawRecord,
     TextureUpload,
-    Fence,        ///< Fences made (SignalFence)
-    FenceSkipped, ///< Empty fences not made
-    Method,       ///< Engine method calls (what a split GPU thread's back half would run)
-    SplitDrain,   ///< Split GPU thread: the front waits for the back (gpu_split.h)
-    SplitWait,    ///< Split GPU thread: the back waits for work
-    SignalOrdering, ///< SignalOrdering: mostly waiting for the buffer cache lock
-    ListCopyWait,   ///< Nx2ReadListCopy: the host GPU finishing a command list copy
-    BindUniformBank,   ///< Of bind stage buffers: native 64 KiB bank page diffing
-    BindUniformStream, ///< Of bind stage buffers: uniforms streamed (small or misaligned)
-    BindUniformCached, ///< Of bind stage buffers: cached uniforms (touch, sync, usage, bind)
-    BindStorage,       ///< Of bind stage buffers: storage buffers (touch, sync, usage, bind)
-    BackReplay,   ///< Split back: decoding ring entries (Execute) outside the zones it calls
-    BackIdleHook, ///< Split back: the idle hook (deferred submits) outside the zones it calls
+    Fence,
+    FenceSkipped,
+    Method,
+    SplitDrain,
+    SplitWait,
+    SignalOrdering,
+    ListCopyWait,
+    BindUniformBank,
+    BindUniformStream,
+    BindUniformCached,
+    BindStorage,
+    BackReplay,
+    BackIdleHook,
     Count,
 };
 
@@ -87,33 +86,40 @@ inline constexpr std::array<const char*, static_cast<size_t>(Zone::Count)> zone_
     "back replay", "back idle hook",
 };
 
-// On from startup with EDEN_NX2_GPU_PROFILE; the MCP server can toggle it. Enabled() runs several
-// times per method write: a relaxed load is as cheap as the plain bool it replaced.
-inline std::atomic<bool> g_enabled{std::getenv("EDEN_NX2_GPU_PROFILE") != nullptr};
-/// Report window (each thread logs and publishes its totals this often).
+inline const char* const g_profile_env = std::getenv("EDEN_NX2_GPU_PROFILE");
+inline std::atomic<bool> g_enabled{g_profile_env != nullptr};
 inline std::atomic<u64> g_window_ns{10'000'000'000ULL};
 
 inline bool Enabled() {
     return g_enabled.load(std::memory_order_relaxed);
 }
 
-/// Bumped on every toggle: threads drop totals from before it (thread_local, so they reset
-/// themselves at their next Report).
+inline bool FastPathsDisabled() {
+    static const bool disabled = [] {
+        if (g_profile_env == nullptr) {
+            return false;
+        }
+        const std::string_view value{g_profile_env};
+        return value == "1" || value == "full";
+    }();
+    return disabled;
+}
+
+inline bool LightProfile() {
+    return Enabled() && !FastPathsDisabled();
+}
+
 inline std::atomic<u32> g_generation{0};
 
-/// Turns the profiler on or off at runtime (thread-safe). Each thread restarts its window at
-/// its next Report, so the first numbers after a toggle take one full window.
 inline void SetEnabled(bool enabled) {
     g_generation.fetch_add(1, std::memory_order_relaxed);
     g_enabled.store(enabled, std::memory_order_relaxed);
 }
 
-/// One thread's last report, per second of wall time (for the MCP gpu_profile tool).
 struct Snapshot {
     std::string thread;
-    u64 when_ns{};   ///< Now() at the report
+    u64 when_ns{};
     u64 window_ns{};
-    /// Exclusive time (ms) and entries of one zone, both per second.
     struct ZoneStat {
         const char* name;
         double ms;
@@ -123,42 +129,36 @@ struct Snapshot {
     std::vector<std::pair<const char*, double>> counters;
 };
 
-/// Guards Snapshots(): Report writes under it from each profiled thread.
 inline std::mutex& SnapshotMutex() {
     static std::mutex mutex;
     return mutex;
 }
 
-/// Last report per thread name. Lock SnapshotMutex() while reading.
 inline std::map<std::string, Snapshot>& Snapshots() {
     static std::map<std::string, Snapshot> snapshots;
     return snapshots;
 }
 
-// Nanoseconds; from the host's own counter where the wall clock reads it directly (the zones
-// run ~150,000 times a second, and QueryPerformanceCounter cost ~5% of the GPU thread).
 inline u64 Now() {
     return static_cast<u64>(Common::g_wall_clock.GetTimeNS().count());
 }
 
-/// One 3D macro start id's ((method - 0xe00) / 2) calls on the split front (FrontRunMacro).
 struct MacroCounts {
     u64 calls;
-    u64 writes;     ///< Methods the macro emitted
-    u64 same_value; ///< Of those, dropped as same-value writes
-    u64 ring_words; ///< Ring words sent during the call (writes, DMA read flushes, draws)
-    u64 dma_reads;  ///< MME_DMA_READ(_FIFOED) emits
+    u64 writes;
+    u64 same_value;
+    u64 ring_words;
+    u64 dma_reads;
 };
 
-/// Why the Vulkan scheduler submitted (Scheduler::Flush): the caller tags it with FlushOriginTag.
 enum class FlushOrigin : u32 {
     Other,
-    Waited,   ///< Nx2Perf submit_while_waited: the front waited for the back
-    GpuIdle,  ///< Nx2Perf submit_while_waited: the host GPU had finished everything submitted
-    Budget,   ///< FlushWork's draw budget
-    Fence,    ///< FlushCommands (fences with downloads or queries), not deferred
-    ListCopy, ///< Command list copies (SubmitNx2ListCopies, DMA copies)
-    IdleHook, ///< The split back's idle hook submitting deferred work
+    Waited,
+    GpuIdle,
+    Budget,
+    Fence,
+    ListCopy,
+    IdleHook,
     Count,
 };
 
@@ -168,25 +168,21 @@ inline constexpr std::array<const char*, static_cast<size_t>(FlushOrigin::Count)
 struct ThreadData {
     std::array<u64, static_cast<size_t>(Zone::Count)> exclusive_ns{};
     std::array<u64, static_cast<size_t>(Zone::Count)> count{};
-    std::array<u64, 80> counters{}; ///< See Counter
+    std::array<u64, 80> counters{};
     std::array<u64, static_cast<size_t>(FlushOrigin::Count)> flushes{};
-    u64 list_copy_done_ns{}; ///< Command list copies the front waited for: recorded to done
+    u64 list_copy_done_ns{};
     u64 list_copy_done_count{};
-    /// Executable methods the front sent with the value the register held (approximate top 16,
-    /// space-saving: a new method takes the least counted slot and inherits its count).
     std::array<std::pair<u32, u64>, 16> same_executable{};
     std::array<u64, static_cast<size_t>(DrainSite::Count)> drain_ns{};
     std::array<u64, static_cast<size_t>(DrainSite::Count)> drain_count{};
     std::array<MacroCounts, 128> macros{};
-    u64 child_ns{};    ///< Time of the zones nested in the current one
+    u64 child_ns{};
     u64 window_start{};
     u32 generation{};
 };
 
 inline thread_local ThreadData t_data;
 
-/// Totals since the thread started, never reset by the report window: the frame spike recorder
-/// (nx2_spikes.h) takes their difference over one frame.
 struct Totals {
     std::array<u64, static_cast<size_t>(Zone::Count)> exclusive_ns{};
     std::array<u64, static_cast<size_t>(Zone::Count)> count{};
@@ -194,7 +190,6 @@ struct Totals {
 };
 inline thread_local Totals t_totals;
 
-/// A thread's totals as other threads read them, refreshed by Report while g_publish is set.
 struct PublishedTotals {
     explicit PublishedTotals(std::string thread_) : thread{std::move(thread_)} {}
     std::string thread;
@@ -210,14 +205,14 @@ inline std::mutex& PublishedMutex() {
     return mutex;
 }
 
-/// One entry per profiled thread name; entries are never removed (stable addresses).
 inline std::deque<PublishedTotals>& PublishedThreads() {
     static std::deque<PublishedTotals> threads;
     return threads;
 }
 
+inline thread_local const char* t_publish_name{};
+
 inline void Publish(const char* thread_name, u64 now) {
-    // Report runs between commands, far more often than a frame needs.
     static thread_local u64 last_publish{};
     static thread_local PublishedTotals* published{};
     if (now - last_publish < 500'000) {
@@ -255,7 +250,8 @@ public:
         if (!enabled) {
             return;
         }
-        const u64 elapsed = Now() - start;
+        const u64 now = Now();
+        const u64 elapsed = now - start;
         auto& data = t_data;
         const auto index = static_cast<size_t>(zone);
         data.exclusive_ns[index] += elapsed - data.child_ns;
@@ -263,6 +259,9 @@ public:
         t_totals.exclusive_ns[index] += elapsed - data.child_ns;
         ++t_totals.count[index];
         data.child_ns = parent_child_ns + elapsed;
+        if (t_publish_name != nullptr && g_publish.load(std::memory_order_relaxed)) {
+            Publish(t_publish_name, now);
+        }
     }
 
     Scope(const Scope&) = delete;
@@ -275,82 +274,72 @@ private:
     u64 parent_child_ns{};
 };
 
-/// Amounts counted on the GPU thread, logged per second with the zones.
 enum class Counter : u32 {
-    DownloadBytes,  ///< Buffer data copied back from the host GPU at fences
-    DownloadCopies, ///< Buffer ranges copied back
-    DmaReadBytes,   ///< Guest memory the native MME read with DMA
-    DownloadBytesOnDmaPages, ///< Of DownloadBytes: on pages the MME has DMA-read
-    MethodWrites,   ///< 3D register writes (Maxwell3D::CallMethod below the macro range)
-    SameValueWrites, ///< Of MethodWrites: the register already held the value
-    AcquireChecks,  ///< Semaphore acquires evaluated
-    AcquireWaits,   ///< Of AcquireChecks: not met yet (the channel waits)
-    DmaReadsEarly,  ///< MME DMA reads without a drain (Maxwell3D::FrontDmaReadEarly)
-    DmaReadsWaitUnknown, ///< Of those, waited for a write the front can't place
-    DmaReadsWaitGpu,     ///< waited for all queued GPU work with unknown destinations
-    DmaReadsWaitWrite,   ///< waited for a noted write to the words' pages
-    AcquirePolls,        ///< Pending semaphore acquires polled (Puller::CanResumeAcquire)
-    AcquirePollsMet,     ///< Of those, met (the channel resumes)
-    DirectWrites,        ///< 3D register writes the split front sent from command lists
-    MacroWrites,         ///< 3D register writes the split front's macros sent
-    SameExecutableWrites, ///< Executable writes the front sent with the register's value
-    /// Of DownloadBytes, by the age in frames of their 64 KiB block's preflush stamp
-    /// (BufferCache::nx2_preflush_blocks): < 60, < 120, < 600, < 3600, older, no stamp
+    DownloadBytes,
+    DownloadCopies,
+    DmaReadBytes,
+    DownloadBytesOnDmaPages,
+    MethodWrites,
+    SameValueWrites,
+    AcquireChecks,
+    AcquireWaits,
+    DmaReadsEarly,
+    DmaReadsWaitUnknown,
+    DmaReadsWaitGpu,
+    DmaReadsWaitWrite,
+    AcquirePolls,
+    AcquirePollsMet,
+    DirectWrites,
+    MacroWrites,
+    SameExecutableWrites,
     DownloadAge60,
     DownloadAge120,
     DownloadAge600,
     DownloadAge3600,
     DownloadAgeOlder,
     DownloadAgeNone,
-    BindMemoHits,        ///< Nx2Perf bind_memo: binds that skipped touch, sync and usage
-    BindMemoMisses,      ///< Nx2Perf bind_memo: binds that took the full path
-    DmaReadsWriterSet,   ///< Of DmaReadsEarly: read with proven draws still queued (MacroReadWriterSet)
-    DmaReadsWriterSetFallback, ///< Drained instead: a queued proven draw's proof no longer held
-    DmaReadsOverlayNoWait, ///< Of DmaReadsEarly: constant buffer overlay reads with no wait
-    DmaReadsOverlayWaited, ///< Of DmaReadsEarly: constant buffer overlay reads after a wait
-    /// Of DmaReadsWaitWrite, why the overlay did not apply: an Other write to the pages is
-    /// queued, queued constant buffer words were not kept, or the constant buffer write is
-    /// older than the unknown and GPU target
+    BindMemoHits,
+    BindMemoMisses,
+    DmaReadsWriterSet,
+    DmaReadsWriterSetFallback,
+    DmaReadsOverlayNoWait,
+    DmaReadsOverlayWaited,
     DmaReadsWaitWriteOther,
     DmaReadsWaitWriteCbLost,
     DmaReadsWaitWriteCbOlder,
-    DmaReadsOverlayFallback, ///< Overlay reads drained instead: a queued proven draw's proof changed
-    /// Native 64 KiB banks: draws whose guest byte compare Nx2Perf bank_once_per_frame skipped
-    /// (the per-draw path would have compared); in Verify, pages that compare found changed
-    /// after the frame's first bind (bytes the default path uploads one frame late)
+    DmaReadsOverlayFallback,
     BankRechecksSkippedByFrame,
     BankLateChanges,
-    /// Nx2Perf draw_begin_coalesce: draw.begin writes counted into the entry before them (with
-    /// EDEN_NX2_PERF_VERIFY: that would have been)
     DrawBeginCoalesced,
-    /// Nx2Perf pending_wake: pending 1 ms sleeps, those ended by a submit, a latch or the
-    /// timeout
     PendingWaits,
     PendingWakePush,
     PendingWakeLatch,
     PendingWakeTimeout,
-    /// Of MethodWrites: constant buffer words (const_buffer.buffer .. +16), the uniform stream
     CbWords,
-    /// Of MethodWrites: writes the front dropped as a same-value state write before any other work
     DroppedSameFirst,
-    /// DrawIndexedIndirect calls the host GPU drew from their GPU-written records
-    /// (Maxwell3D::FrontTakeIndirectRecord)
     IndirectRecords,
-    /// Of those, drawn after storage writes no barrier ordered yet (RasterizerVulkan::DrawIndirect)
     IndirectRecordsUnordered,
+    SampledMemoHits,
+    SampledMemoMisses,
+    SampledFailNotRemembered,
+    SampledFailMeta,
+    SampledFailCbuf,
+    SampledFailHandle,
+    SampledFailTic,
+    SampledFailTsc,
+    SampledFailImage,
+    SampledFailTable,
+    SampledFailInvalidated,
+    SampledFailView,
     Count,
 };
 
 static_assert(static_cast<size_t>(Counter::Count) <= std::tuple_size_v<decltype(ThreadData::counters)>);
 
-/// The fencing thread's buffer downloads (BufferCache::PopAsyncBuffers): logged by the thread
-/// that makes the fences.
-inline std::atomic<u64> g_fencing_lock_ns{};       ///< Holding the buffer cache lock
-inline std::atomic<u64> g_fencing_written_bytes{}; ///< Written back to guest memory
-inline std::atomic<u64> g_fencing_pops{};          ///< Fences popped
+inline std::atomic<u64> g_fencing_lock_ns{};
+inline std::atomic<u64> g_fencing_written_bytes{};
+inline std::atomic<u64> g_fencing_pops{};
 
-/// Device pages (4 KiB) the native MME has DMA-read since start (GPU thread only; filled only
-/// while profiling): which buffer downloads anything on the GPU thread reads back.
 inline std::unordered_set<u64>& DmaReadPages() {
     static std::unordered_set<u64> pages;
     return pages;
@@ -360,14 +349,12 @@ inline void Add(Counter counter, u64 amount) {
     if (Enabled()) {
         const size_t index = static_cast<size_t>(counter);
         t_data.counters[index] += amount;
-        // Totals keeps only the first counters (nx2_spikes): the others would write past it.
         if (index < t_totals.counters.size()) {
             t_totals.counters[index] += amount;
         }
     }
 }
 
-/// An executable 3D method the front sent with the value the register held (same_executable).
 inline void AddSameExecutable(u32 method) {
     if (!Enabled()) {
         return;
@@ -401,7 +388,6 @@ inline void AddMacro(u32 id, u64 writes, u64 same_value, u64 ring_words, u64 dma
     counts.dma_reads += dma_reads;
 }
 
-/// The front waited for the back since `start` (Now) for `site`.
 inline void AddDrain(DrainSite site, u64 start) {
     if (Enabled()) {
         const auto index = static_cast<size_t>(site);
@@ -412,7 +398,6 @@ inline void AddDrain(DrainSite site, u64 start) {
 
 inline thread_local FlushOrigin t_flush_origin{FlushOrigin::Other};
 
-/// Tags the scheduler submissions made in its scope (only while profiling); nests.
 class FlushOriginTag {
 public:
     explicit FlushOriginTag(FlushOrigin origin) : enabled{Enabled()} {
@@ -435,15 +420,12 @@ private:
     FlushOrigin previous{};
 };
 
-/// Scheduler::Flush: one submission, counted by the current tag.
 inline void AddFlush() {
     if (Enabled()) {
         ++t_data.flushes[static_cast<size_t>(t_flush_origin)];
     }
 }
 
-/// The front waited for a command list copy recorded at `recorded` (Now; 0 when not profiling)
-/// and it is done now.
 inline void AddListCopyDone(u64 recorded) {
     if (Enabled() && recorded != 0) {
         t_data.list_copy_done_ns += Now() - recorded;
@@ -451,8 +433,6 @@ inline void AddListCopyDone(u64 recorded) {
     }
 }
 
-/// Called by the GPU thread (and the split's back thread) between commands: logs and resets
-/// the totals every 10 s.
 inline void Report(const char* thread_name = "GPU thread") {
     if (!Enabled()) {
         return;
@@ -460,6 +440,7 @@ inline void Report(const char* thread_name = "GPU thread") {
     auto& data = t_data;
     const u64 now = Now();
     if (g_publish.load(std::memory_order_relaxed)) {
+        t_publish_name = thread_name;
         Publish(thread_name, now);
     }
     const u32 generation = g_generation.load(std::memory_order_relaxed);
@@ -473,7 +454,6 @@ inline void Report(const char* thread_name = "GPU thread") {
     if (window < g_window_ns.load(std::memory_order_relaxed)) {
         return;
     }
-    // Time in no zone at all is the wall time minus the zones' totals.
     u64 zoned{};
     for (size_t i = 1; i < data.exclusive_ns.size(); ++i) {
         zoned += data.exclusive_ns[i];
@@ -484,7 +464,6 @@ inline void Report(const char* thread_name = "GPU thread") {
         if (data.exclusive_ns[i] == 0 && data.count[i] == 0) {
             continue;
         }
-        // Per second of wall time: milliseconds spent and calls made.
         const double ms = static_cast<double>(data.exclusive_ns[i]) * 1000.0 / window;
         const double calls = static_cast<double>(data.count[i]) * 1e9 / window;
         line += fmt::format(" | {} {:.1f} ms ({:.0f}/s)", zone_names[i], ms, calls);
@@ -577,6 +556,24 @@ inline void Report(const char* thread_name = "GPU thread") {
                             static_cast<double>(data.counters[static_cast<size_t>(Counter::BindMemoHits)]) * 1e9 / window,
                             static_cast<double>(data.counters[static_cast<size_t>(Counter::BindMemoMisses)]) * 1e9 / window);
     }
+    if (data.counters[static_cast<size_t>(Counter::SampledMemoHits)] != 0 ||
+        data.counters[static_cast<size_t>(Counter::SampledMemoMisses)] != 0) {
+        line += fmt::format(" | sampled memo {:.0f} hits, {:.0f} misses (not remembered {:.0f}, "
+                            "meta {:.0f}, table {:.0f}, invalidated {:.0f}, view {:.0f}, cbuf {:.0f}, "
+                            "handle {:.0f}, tic {:.0f}, tsc {:.0f}, image {:.0f})",
+                            per_second(Counter::SampledMemoHits),
+                            per_second(Counter::SampledMemoMisses),
+                            per_second(Counter::SampledFailNotRemembered),
+                            per_second(Counter::SampledFailMeta),
+                            per_second(Counter::SampledFailTable),
+                            per_second(Counter::SampledFailInvalidated),
+                            per_second(Counter::SampledFailView),
+                            per_second(Counter::SampledFailCbuf),
+                            per_second(Counter::SampledFailHandle),
+                            per_second(Counter::SampledFailTic),
+                            per_second(Counter::SampledFailTsc),
+                            per_second(Counter::SampledFailImage));
+    }
     line += fmt::format(" | MME DMA reads past proven draws {:.0f} ({:.0f} drained: proof changed)",
                         static_cast<double>(data.counters[static_cast<size_t>(Counter::DmaReadsWriterSet)]) * 1e9 / window,
                         static_cast<double>(data.counters[static_cast<size_t>(Counter::DmaReadsWriterSetFallback)]) * 1e9 / window);
@@ -620,7 +617,6 @@ inline void Report(const char* thread_name = "GPU thread") {
     }
     LOG_INFO(HW_GPU, "{} per second:{}", thread_name, line);
     {
-        // The first Counter entries, in order.
         static constexpr std::array counter_names{
             "download_bytes",  "download_copies",   "mme_dma_read_bytes",
             "download_bytes_on_dma_pages", "method_writes", "same_value_writes",
@@ -639,7 +635,6 @@ inline void Report(const char* thread_name = "GPU thread") {
             snap.counters.emplace_back(counter_names[i],
                                        static_cast<double>(data.counters[i]) * per_s);
         }
-        // Counters added after the first nine, named here so the array above keeps its order.
         for (const auto& [name, counter] : {
                  std::pair{"direct_writes", Counter::DirectWrites},
                  std::pair{"macro_writes", Counter::MacroWrites},
@@ -678,4 +673,4 @@ inline void Report(const char* thread_name = "GPU thread") {
     data.generation = generation;
 }
 
-} // namespace VideoCommon::Nx2Profile
+}

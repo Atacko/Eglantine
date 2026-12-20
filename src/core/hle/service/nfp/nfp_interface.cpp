@@ -438,4 +438,4 @@ void Interface::WriteNtf(HLERequestContext& ctx) {
     rb.Push(result);
 }
 
-} // namespace Service::NFP
+}

@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2025 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// https://en.wikipedia.org/wiki/Lanczos_resampling
 
 #version 460 core
 
@@ -22,11 +21,10 @@ vec4 textureLanczos(sampler2D textureSampler, vec2 p) {
     float w_sum = 0.0f;
     vec2 res = vec2(textureSize(textureSampler, 0));
     vec2 cc = floor(p * res) / res;
-    // kernel size = (2r + 1)^2
-    const int r = 3; //radius (1 = 3 steps)
+    const int r = 3;
 #define LANCZOS_LOOP_STEP(x, y) \
     { \
-        vec2 kp = 0.5f * (vec2(x, y) / res); /* 0.5 = half-pixel level resampling */ \
+        vec2 kp = 0.5f * (vec2(x, y) / res);  \
         vec2 uv = cc + kp; \
         float w = lanczos(kp, float(r)); \
         c_sum += w * texture(textureSampler, p + kp).rgb; \

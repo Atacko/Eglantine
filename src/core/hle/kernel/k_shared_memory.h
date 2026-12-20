@@ -33,40 +33,25 @@ public:
                       Svc::MemoryPermission owner_permission_,
                       Svc::MemoryPermission user_permission_, std::size_t size_);
 
-    /**
-     * Maps a shared memory block to an address in the target process' address space
-     * @param target_process Process on which to map the memory block
-     * @param address Address in system memory to map shared memory block to
-     * @param map_size Size of the shared memory block to map
-     * @param permissions Memory block map permissions (specified by SVC field)
-     */
     Result Map(KProcess& target_process, KProcessAddress address, std::size_t map_size,
                Svc::MemoryPermission permissions);
 
-    /**
-     * Unmaps a shared memory block from an address in the target process' address space
-     * @param target_process Process on which to unmap the memory block
-     * @param address Address in system memory to unmap shared memory block
-     * @param unmap_size Size of the shared memory block to unmap
-     */
     Result Unmap(KProcess& target_process, KProcessAddress address, std::size_t unmap_size);
 
-    /**
-     * Gets a pointer to the shared memory block
-     * @param offset Offset from the start of the shared memory block to get pointer
-     * @return A pointer to the shared memory block from the specified offset
-     */
     u8* GetPointer(std::size_t offset = 0) {
         return m_device_memory->GetPointer<u8>(m_physical_address + offset);
     }
 
-    /**
-     * Gets a pointer to the shared memory block
-     * @param offset Offset from the start of the shared memory block to get pointer
-     * @return A pointer to the shared memory block from the specified offset
-     */
     const u8* GetPointer(std::size_t offset = 0) const {
         return m_device_memory->GetPointer<u8>(m_physical_address + offset);
+    }
+
+    KPhysicalAddress GetPhysicalAddress() const {
+        return m_physical_address;
+    }
+
+    std::size_t GetSize() const {
+        return m_size;
     }
 
     void Finalize(KernelCore& kernel) override;
@@ -88,4 +73,4 @@ private:
     bool m_is_initialized{};
 };
 
-} // namespace Kernel
+}

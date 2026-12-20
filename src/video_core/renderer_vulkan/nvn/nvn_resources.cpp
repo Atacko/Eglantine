@@ -14,6 +14,7 @@
 
 #include "common/cityhash.h"
 #include "common/diag_request.h"
+#include "common/host_memory.h"
 #include "common/settings.h"
 
 #include "common/frame_stats.h"
@@ -64,9 +65,6 @@ bool IsLayered(TexTarget target) {
     }
 }
 
-/// True when a pool should not eagerly allocate its full-size VkBuffer on creation/background
-/// backing: compressible texture/RT pools, shader-code pools, GPU-no-access pools, and CPU pools
-/// without zero-copy host import (allocated lazily only if buffer or raw-global access occurs).
 [[nodiscard]] bool DeferDirectPoolBacking(u32 flags, u64 size,
                                           bool host_import_available) noexcept {
     if ((flags & (PoolFlag::Compressible | PoolFlag::ShaderCode | PoolFlag::GpuNoAccess)) != 0) {
@@ -81,7 +79,7 @@ bool IsLayered(TexTarget target) {
     return false;
 }
 
-} // Anonymous namespace
+}
 
 vk::Buffer Context::Impl::CreateHostBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
                                            MemoryUsage usage_hint, AllocationKind kind) const {
@@ -134,9 +132,31 @@ void Context::Impl::CountHostRuns(u64 address, u64 size, u64& runs, u64& first_b
     }
 }
 
+void Context::Impl::PinImportedHost(Common::HostMemory*& memory, const void*& host, u64& size,
+                                    const void* range_host, u64 range_size) {
+    if (memory != nullptr || host != nullptr || size != 0 || range_host == nullptr ||
+        range_size == 0) {
+        return;
+    }
+    VC::GuestMemory* const guest_memory = guest.load(std::memory_order_acquire);
+    Common::HostMemory* const backing = guest_memory ? guest_memory->HostMemoryBacking() : nullptr;
+    if (backing != nullptr && backing->PinHostRange(range_host, range_size)) {
+        memory = backing;
+        host = range_host;
+        size = range_size;
+    }
+}
+
+void Context::Impl::UnpinImportedHost(Common::HostMemory*& memory, const void*& host, u64& size) {
+    if (memory != nullptr && host != nullptr && size != 0) {
+        memory->UnpinHostRange(host, size);
+    }
+    memory = nullptr;
+    host = nullptr;
+    size = 0;
+}
+
 bool Context::Impl::ImportSplitRuns(Pool& pool, std::string& error) {
-    // A run per import: each costs a VkDeviceMemory, and a storage split page by page is left to
-    // the mirror alone.
     constexpr u64 MAX_RUNS = 64;
     constexpr u64 PAGE = 4096;
     VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
@@ -166,24 +186,33 @@ bool Context::Impl::ImportSplitRuns(Pool& pool, std::string& error) {
         }
         offset += length;
     }
+    const auto unpin_runs = [&]() {
+        for (Pool::SplitRun& run : runs) {
+            UnpinImportedHost(run.pin_memory, run.pin_host, run.pin_size);
+        }
+    };
     try {
         for (size_t i = 0; i < runs.size(); ++i) {
             Pool::SplitRun& run = runs[i];
             if (!importer->IsAligned(hosts[i], run.size)) {
+                unpin_runs();
                 error = fmt::format("run at +{:#x} ({:#x} bytes) is not aligned to {:#x}",
                                     run.offset, run.size, importer->Alignment());
                 return false;
             }
             std::string run_error;
+            PinImportedHost(run.pin_memory, run.pin_host, run.pin_size, hosts[i], run.size);
             const VkResult result =
                 importer->Import(hosts[i], run.size, pool_usage, run.imported, run_error);
             if (result != VK_SUCCESS) {
+                unpin_runs();
                 error = fmt::format("run at +{:#x} ({:#x} bytes): {} ({})", run.offset, run.size,
                                     run_error, static_cast<int>(result));
                 return false;
             }
         }
     } catch (const vk::Exception& exception) {
+        unpin_runs();
         error = exception.what();
         return false;
     }
@@ -243,7 +272,7 @@ void Context::Impl::ImmediateSubmit(const std::function<void(vk::CommandBuffer)>
         .pNext = nullptr,
         .flags = 0,
     });
-    const VkSubmitInfo submit_info{
+    VkSubmitInfo submit_info{
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
         .pNext = nullptr,
         .waitSemaphoreCount = 0,
@@ -256,6 +285,19 @@ void Context::Impl::ImmediateSubmit(const std::function<void(vk::CommandBuffer)>
     };
     {
         std::scoped_lock lock{submit_mutex};
+        const auto [sparse_wait, sparse_value] = SparseSubmitWait();
+        const VkPipelineStageFlags wait_stages = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        const VkTimelineSemaphoreSubmitInfo timeline{
+            .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
+            .waitSemaphoreValueCount = 1,
+            .pWaitSemaphoreValues = &sparse_value,
+        };
+        if (sparse_wait != VK_NULL_HANDLE) {
+            submit_info.pNext = &timeline;
+            submit_info.waitSemaphoreCount = 1;
+            submit_info.pWaitSemaphores = &sparse_wait;
+            submit_info.pWaitDstStageMask = &wait_stages;
+        }
         vk::Check(queue.Submit(submit_info, *fence));
     }
     vk::Check(fence.Wait());
@@ -265,31 +307,19 @@ void Context::Impl::ImmediateSubmit(const std::function<void(vk::CommandBuffer)>
 
 bool Context::Impl::ResolveBuffer(u64 address, u64 size, Pool*& pool, u64& offset) const {
     const u64 generation = pool_generation.load(std::memory_order_acquire);
-    const u64 key = ((address >> 4) ^ (size * 0xd6e8feb86659fd93ULL)) * 0x9e3779b97f4a7c15ULL;
-    ExactResolveSlot* const exact = &mkw_resolve_cache[key >> 52];
-    if (exact->generation == generation && exact->mappings == mkw_mapping_generation &&
-        exact->address == address && exact->size == size) {
-        pool = exact->pool;
-        offset = exact->offset;
-        ++mkw_resolve_hits;
-        return true;
-    }
-    ++mkw_resolve_misses;
-    const auto remember = [&] {
-        *exact = {generation, mkw_mapping_generation, address, size, pool, offset};
-    };
-    for (const ResolveSlot& slot : resolve_cache) {
-        if (slot.generation == generation && address >= slot.begin && address < slot.end) {
-            const Pool& cached = *slot.pool;
-            if (size <= cached.size - (address - cached.address)) {
-                pool = slot.pool;
-                offset = address - cached.address;
-                remember();
-                return true;
-            }
-            break; // the slow path decides
+    const u64 key = (address >> 17) * 0x9e3779b97f4a7c15ULL;
+    auto& slots = resolve_cache[key >> (64 - ResolveSetBits)];
+    for (const ResolveSlot& slot : slots) {
+        const u64 delta = address - slot.begin;
+        if (address >= slot.begin && delta < slot.size && size <= slot.size - delta &&
+            slot.generation == generation && slot.mappings == mkw_mapping_generation) {
+            pool = slot.pool;
+            offset = slot.offset + delta;
+            ++mkw_resolve_hits;
+            return true;
         }
     }
+    ++mkw_resolve_misses;
     auto it = pools_by_address.upper_bound(address);
     if (it == pools_by_address.begin()) {
         return false;
@@ -301,21 +331,25 @@ bool Context::Impl::ResolveBuffer(u64 address, u64 size, Pool*& pool, u64& offse
         size > candidate.size - (address - candidate.address)) {
         return false;
     }
-    // The immutable flag, not `backing`: the backing thread may be writing that for other pools.
+    u64 base = candidate.address;
+    u64 span = candidate.size;
+    u64 physical_offset = 0;
     if ((candidate.flags & PoolFlag::Virtual) != 0) {
-        if (!ResolveVirtualRange(candidate, address - candidate.address, size, pool, offset)) {
+        if (!ResolveVirtualRange(candidate, address - base, size, pool, offset)) {
             return false;
         }
-        remember();
-        return true;
+        base = address;
+        span = size;
+        physical_offset = offset;
+    } else {
+        pool = &candidate;
+        offset = address - base;
     }
-    pool = &candidate;
-    offset = address - candidate.address;
-    const u64 limit = next != pools_by_address.end() ? next->first : ~u64{0};
-    resolve_cache[resolve_next++ % resolve_cache.size()] = {
-        generation, candidate.address, (std::min)(candidate.address + candidate.size, limit),
-        &candidate};
-    remember();
+    if (next != pools_by_address.end()) {
+        span = (std::min)(span, next->first - base);
+    }
+    slots[1] = slots[0];
+    slots[0] = {generation, mkw_mapping_generation, base, span, pool, physical_offset};
     return true;
 }
 
@@ -333,25 +367,15 @@ void Context::Impl::CreatePoolNow(const VC::PoolDesc& desc) {
     pools_by_address[desc.guest_address] = pool;
 
     if (desc.flags & PoolFlag::Virtual) {
-        // No guest storage and no buffer: a table of mapped ranges (MapVirtual). Buffers placed in
-        // the pool resolve to the physical pool bytes behind them (ResolveBuffer); textures read
-        // their bytes through the same table.
         pool->backing = Pool::Backing::Virtual;
         return;
     }
 
-    // Backing the pool (a host import of the chunk around it, a few ms of driver time, or a
-    // device-local buffer, about a millisecond) happens on the backing
-    // thread, or at the first command that needs the pool if that comes first. Most of DK's
-    // ~1,700 pools are descriptor tables or CPU-only data the GPU never reads.
     pool->pending.store(true, std::memory_order_relaxed);
     if (desc.flags & PoolFlag::CpuNoAccess) {
         stats.pools_device_local.fetch_add(1, std::memory_order_relaxed);
     }
     const bool host_import_available = HostImportEnabled();
-    // Without host import, backing CPU-accessible pools in the background turns every untouched
-    // texture pool into a gigabyte-scale device-local mirror; compressibles/shader-code/GPU-no-access
-    // pools likewise defer their full-pool VkBuffer until an actual buffer or raw-global access.
     if (options.background_backing &&
         !DeferDirectPoolBacking(desc.flags, desc.size, host_import_available)) {
         {
@@ -367,15 +391,12 @@ std::optional<Context::Impl::ChunkWindow> Context::Impl::ImportWindow(u64 addres
     constexpr u64 ChunkSize = u64{16} << 20;
     const u64 align = importer->Alignment();
     VC::GuestMemory* memory = guest.load(std::memory_order_acquire);
-    // Guest and host addresses must differ by a multiple of the import alignment.
     if (!memory || (reinterpret_cast<uintptr_t>(host) - address) % align != 0) {
         return std::nullopt;
     }
     const auto align_down = [align](u64 v) { return v & ~(align - 1); };
     const auto align_up = [align](u64 v) { return (v + align - 1) & ~(align - 1); };
     const u64 window_gran = (std::max)(ChunkSize, align);
-    // Grid-align the chunk window on 16 MiB boundaries around the pool, cut down to the
-    // contiguous run of mapped pages and clipped against existing chunks so windows never overlap.
     const u64 pool_begin = align_down(address);
     const u64 pool_end = align_up(address + size);
     const u64 window_begin = align_down(pool_begin & ~(window_gran - 1));
@@ -385,7 +406,6 @@ std::optional<Context::Impl::ChunkWindow> Context::Impl::ImportWindow(u64 addres
             : pool_end;
     u8* const base = host - (address - pool_begin);
     const auto mapped_like_base = [&](u64 page) {
-        // Signed: pages below the pool lie before `base`.
         const auto delta = static_cast<std::ptrdiff_t>(page - pool_begin);
         return memory->Pointer(page) == base + delta &&
                memory->Pointer(page + align - 1) == base + delta + align - 1;
@@ -430,8 +450,12 @@ VkResult Context::Impl::ImportPoolBuffer(Pool& pool, u8* host, std::string& erro
     const auto per_pool_import = [&]() {
         pool_import_fallbacks.fetch_add(1, std::memory_order_relaxed);
         const auto t = std::chrono::steady_clock::now();
+        PinImportedHost(pool.pin_memory, pool.pin_host, pool.pin_size, host, size);
         const VkResult result =
             importer->Import(host, size, pool_usage, pool.imported, error);
+        if (result != VK_SUCCESS) {
+            UnpinImportedHost(pool.pin_memory, pool.pin_host, pool.pin_size);
+        }
         chunk_imports.fetch_add(1, std::memory_order_relaxed);
         chunk_import_ns.fetch_add(
             static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -444,7 +468,6 @@ VkResult Context::Impl::ImportPoolBuffer(Pool& pool, u8* host, std::string& erro
         }
         return result;
     };
-    // Guest and host addresses must differ by a multiple of the import alignment.
     if (!guest.load(std::memory_order_acquire) ||
         (reinterpret_cast<uintptr_t>(host) - address) % importer->Alignment() != 0) {
         return per_pool_import();
@@ -466,6 +489,8 @@ VkResult Context::Impl::ImportPoolBuffer(Pool& pool, u8* host, std::string& erro
         const auto t = std::chrono::steady_clock::now();
         auto imported = std::make_shared<ImportedChunk>();
         HostImporter::ImportTiming timing{};
+        PinImportedHost(imported->pin_memory, imported->pin_host, imported->pin_size,
+                        window->host, window->size);
         const VkResult result = importer->ImportChunk(window->host, window->size, pool_usage,
                                                       *imported, error, &timing);
         const u64 ns = static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -485,6 +510,7 @@ VkResult Context::Impl::ImportPoolBuffer(Pool& pool, u8* host, std::string& erro
                      timing.alloc_ns / 1e6, static_cast<int>(result));
         }
         if (result != VK_SUCCESS) {
+            UnpinImportedHost(imported->pin_memory, imported->pin_host, imported->pin_size);
             return per_pool_import();
         }
         chunk = std::move(imported);
@@ -515,12 +541,9 @@ bool Context::Impl::InImportedChunk(const u8* host, u64 size) const {
 }
 
 void Context::Impl::EnsureBacking(Pool& pool) {
-    // Called for every buffer range an op touches: the common case (backed long ago) must not
-    // even start the stall timer.
     const bool was_pending = pool.pending.load(std::memory_order_acquire);
     const bool need_mirror =
         !was_pending && pool.backing == Pool::Backing::Mirror && !pool.buffer && pool.size > 0;
-    // upload_pending is only read once `pending` is false (the backing thread writes it before).
     if (!was_pending && !pool.upload_pending && !need_mirror) {
         return;
     }
@@ -586,17 +609,26 @@ void Context::Impl::BackingMain() {
             }
             pool = std::move(backing_queue.front());
             backing_queue.pop_front();
+            ++backing_active;
         }
+        struct ActiveGuard {
+            Context::Impl& impl;
+            std::shared_ptr<Pool>& pool;
+            ~ActiveGuard() {
+                pool.reset();
+                std::scoped_lock lock{impl.backing_queue_mutex};
+                --impl.backing_active;
+            }
+        } active_guard{*this, pool};
         std::unique_lock lock{backing_mutex};
         const auto skip = [&] {
             if (!pool->pending.load(std::memory_order_relaxed) ||
                 pool->released.load(std::memory_order_relaxed)) {
-                return true; // used (and backed) already, or destroyed
+                return true;
             }
             if (DeferDirectPoolBacking(pool->flags, pool->size, HostImportEnabled())) {
-                return true; // wait until a draw, copy, or raw miss uses it
+                return true;
             }
-            // A pool inside a chunk imported since needs no buffer of its own.
             const u8* host = (pool->flags & PoolFlag::CpuNoAccess)
                                  ? nullptr
                                  : GuestPointer(pool->address, pool->size);
@@ -606,9 +638,6 @@ void Context::Impl::BackingMain() {
             continue;
         }
         if (!(pool->flags & PoolFlag::CpuNoAccess) && HostImportEnabled()) {
-            // The pages of the chunk the import will cover get their host pages now, without
-            // backing_mutex (the replay thread may build the raw global table meanwhile): see
-            // HostImporter::MakeResident. The import below then finds them resident.
             u8* const host = const_cast<u8*>(GuestPointer(pool->address, pool->size));
             if (const auto window = (host && !InImportedChunk(host, pool->size))
                                         ? ImportWindow(pool->address, pool->size, host)
@@ -642,10 +671,7 @@ void Context::Impl::BackPoolLocked(Pool& pool_ref) {
     u64 ns_import = 0;
     u64 ns_buffer = 0;
     const char* path = "none";
-    // Totals and the slowest pools are reported by DescribeState / the log.
     const auto report = [&] {
-        // The raw global table covers backed pools; the state above is complete before
-        // `pending` is cleared (a reader that sees it clear sees the backing).
         ++pool_generation;
         pool_ref.pending.store(false, std::memory_order_release);
         const u64 total = since(pool_begin);
@@ -705,10 +731,6 @@ void Context::Impl::BackPoolLocked(Pool& pool_ref) {
             std::string split_error = "raw_split_import off";
             if (host == nullptr) {
                 CountHostRuns(desc.guest_address, desc.size, runs, first_break);
-                // Raw global memory reaches the guest bytes only through imports: without them a
-                // raw access into this pool reads 0 (its stores are dropped). If split-import
-                // succeeds, defer allocating the full DeviceLocal mirror buffer until first buffer
-                // use (texture-only asset pools never need one).
                 if (raw_split_import.load(std::memory_order_relaxed)) {
                     if (HostImportEnabled()) {
                         const auto split_begin = Clock::now();
@@ -769,9 +791,6 @@ void Context::Impl::BackPoolLocked(Pool& pool_ref) {
         ns_buffer = since(t);
         path = "device-local";
         pool->backing = Pool::Backing::DeviceLocal;
-        // The guest storage of a CPU_NO_ACCESS pool can still hold bytes the game placed there
-        // before (and nxnative uses them): upload it once, at the first use (batched by the raw
-        // table, or by EnsureBacking), not at creation.
         pool->upload_pending = true;
     } catch (const vk::Exception& exception) {
         pool->backing = Pool::Backing::None;
@@ -846,8 +865,6 @@ bool Context::Impl::UploadPoolRanges(std::span<const PoolUpload> ranges, bool in
                     (device.IsExtConditionalRendering()
                          ? VkPipelineStageFlags{VK_PIPELINE_STAGE_CONDITIONAL_RENDERING_BIT_EXT}
                          : VkPipelineStageFlags{0});
-                // A pool the replay already uses: earlier submissions may still read or write the
-                // range, later ones read the new bytes.
                 const VkMemoryBarrier before{
                     .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                     .pNext = nullptr,
@@ -859,7 +876,6 @@ bool Context::Impl::UploadPoolRanges(std::span<const PoolUpload> ranges, bool in
                 }
                 for (const Copy& copy : copies) {
                     if (copy.zero) {
-                        // Buffers start with undefined contents: zero memory has to be written too.
                         cmd.FillBuffer(copy.destination, copy.destination_offset, copy.size, 0);
                     } else {
                         cmd.CopyBuffer(*staging, copy.destination,
@@ -1029,13 +1045,9 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
                         NoteBindlessStorageChanged(*texture->storage);
                     }
                 }
-                // An ASTC view of a BC stand-in reads it as that BC format (its own sRGB-ness).
                 if (texture->storage && texture->storage->host.bc_standin) {
                     Storage& s = *texture->storage;
                     texture->host = ToBcStandin(*host, BcStandinOf(s.host));
-                    // BC4/BC5 have no sRGB form: a smart stand-in with an sRGB view takes BC1/BC3
-                    // as an sRGB texture would. One that is BC4/BC5 already changes at an upload
-                    // made at once (RefitStandin); until then the view has no format (ViewKeyOf).
                     if (s.smart_standin && !s.standin_srgb_view &&
                         VideoCore::Surface::IsPixelFormatSRGB(host->pixel_format)) {
                         s.standin_srgb_view = true;
@@ -1061,6 +1073,7 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
         .levels = d.levels,
         .stride = d.stride,
         .pkg_block_h = d.pkg_block_h,
+        .maxwell_gob_layout = d.maxwell_gob_layout != 0,
     };
     const auto host = ResolveHostFormat(device, d.format);
     if (!host) {
@@ -1073,11 +1086,10 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
     }
     texture->host = *host;
     if (d.target == static_cast<s32>(TexTarget::Buffer)) {
-        return texture; // texture buffers are views of a buffer range, not images
+        return texture;
     }
     if (host->needs_transcode && !VideoCore::Surface::IsPixelFormatASTC(host->pixel_format) &&
         !VideoCore::Surface::IsPixelFormatBCn(host->pixel_format)) {
-        // The device cannot hold the format and no decoder exists: nothing can fill the image.
         stats.textures_transcode_unsupported.fetch_add(1, std::memory_order_relaxed);
         if (unsupported_formats_logged.insert(d.format).second) {
             LOG_WARNING(Render_Vulkan,
@@ -1092,8 +1104,6 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
     const u64 begin = d.pool_offset;
     const u64 end = begin + layout.size;
 
-    // The same bytes in the same shape share one storage, which outlives the textures that use it:
-    // DK re-creates its transient render targets over the same pool bytes every frame.
     const StorageKey key{
         .pool_serial = d.pool_serial,
         .offset = begin,
@@ -1114,13 +1124,13 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
         .identity = host->needs_transcode ? d.format : 0,
         .vk_format = (host->depth || host->stencil) ? static_cast<u32>(host->format) : 0u,
         .host_caps = (host->attachable ? 1u : 0u) | (host->storage ? 2u : 0u),
+        .maxwell_gob_layout = ld.maxwell_gob_layout,
     };
     if (const auto cached = storage_cache.find(key); cached != storage_cache.end()) {
         texture->storage = cached->second;
         if (texture->storage->host.bc_standin) {
-            texture->host = texture->storage->host; // the key holds the format: the same stand-in
+            texture->host = texture->storage->host;
         }
-        // The bytes under a re-created texture may have been rewritten since the last upload.
         if (texture->storage->origin == StorageOrigin::Cpu) {
             texture->storage->force_check = true;
         }
@@ -1167,7 +1177,6 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
         storage->create_flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
     }
     if (storage->type == VK_IMAGE_TYPE_3D) {
-        // A slice (or a range of slices) of a 3D render target attaches as a 2D / 2D_ARRAY view.
         storage->create_flags |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;
     }
     storage->usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
@@ -1182,15 +1191,11 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
         (host->format == VK_FORMAT_A8B8G8R8_SRGB_PACK32 ||
          host->format == VK_FORMAT_A8B8G8R8_UNORM_PACK32) &&
         storage->type == VK_IMAGE_TYPE_2D && storage->samples == VK_SAMPLE_COUNT_1_BIT) {
-        // The GPU decoder writes the levels through UNORM storage views (sRGB stand-ins have no
-        // storage support of their own: the views carry the usage, see DrawResources::GetView).
         storage->usage |= VK_IMAGE_USAGE_STORAGE_BIT;
         storage->create_flags |= VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
         storage->astc_gpu = true;
     }
     {
-        // The size of the image once created (the cache budget counts it): every level and layer
-        // at the host texel size.
         u64 texels = 0;
         for (u32 level = 0; level < storage->levels; ++level) {
             texels += static_cast<u64>((std::max)(storage->extent.width >> level, 1u)) *
@@ -1206,21 +1211,19 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
                               (std::max)(static_cast<u32>(storage->samples), 1u);
     }
 
-    // A large sparse texture in a virtual pool is bound and uploaded tile by tile (nvn_sparse.h);
-    // the tiles the pool maps by now are marked, later remaps mark theirs (MapVirtualNow).
     if (const auto pool_it = pools.find(d.pool_serial);
         pool_it != pools.end() && (pool_it->second->flags & PoolFlag::Virtual) != 0 &&
         pool_it->second->size != 0) {
         const Pool& virtual_pool = *pool_it->second;
         const char* reason = "";
         if (std::shared_ptr<SparseBacking> sparse =
-                SparseBacking::Make(*storage, device, virtual_pool.size, reason)) {
+                SparseBacking::Make(*storage, device, virtual_pool.size, mario_kart_world, reason)) {
             sparse->Remap(0, layout.size, [&](u64 offset, u64 size) {
                 return VirtualRangeMapped(virtual_pool, begin + offset, size);
             });
             storage->sparse = std::move(sparse);
             if (sparse_virtual_pools.insert(d.pool_serial).second) {
-                mkw_sparse_users_dirty = true;
+                sparse_users_dirty = true;
             }
         } else if (layout.size >= (u64{4} << 20) && virtual_storages_logged++ < 24) {
             LOG_INFO(Render_Vulkan,
@@ -1231,9 +1234,6 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
         }
     }
 
-    // Defer STORAGE_BIT and restrict initial view formats to {UNORM, SRGB} on color attachments
-    // without TexFlag::Image so drivers (e.g. RADV DCC) can keep framebuffers hardware-compressed
-    // unless a storage image binding or incompatible view actually arrives (Recorder::UpgradeImageCaps).
     const bool wants_storage =
         host->storage || host->storage_view != VK_FORMAT_UNDEFINED || host->storage_alias;
     const bool defer_storage =
@@ -1269,15 +1269,10 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
     } else if (host->storage) {
         storage->usage |= VK_IMAGE_USAGE_STORAGE_BIT;
     } else if (host->storage_view != VK_FORMAT_UNDEFINED || host->storage_alias) {
-        // Storage-image views use the UNORM format of the same bits (HostFormat::storage_view) or
-        // the format of an NVN view of the same texel size (HostFormat::storage_alias): the
-        // image's own format cannot claim the usage.
         storage->usage |= VK_IMAGE_USAGE_STORAGE_BIT;
         storage->create_flags |= VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
     }
 
-    // Every MKW ASTC 8x8 copy source and atlas uses the same fixed BC3 format. Smart per-image
-    // formats would make streaming copies incompatible, and recreating an atlas loses GPU writes.
     const bool mkw_atlas_copy_format = mario_kart_world && IsAstc8x8(host->pixel_format);
     const bool mkw_bc3 = mkw_atlas_copy_format && host->needs_transcode &&
                          storage->type == VK_IMAGE_TYPE_2D &&
@@ -1290,7 +1285,6 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
         SetStandin(*storage, AstcStandin::Bc3);
         texture->host = storage->host;
     }
-    // Other sampled ASTC images retain the selected stand-in policy.
     if (!mkw_atlas_copy_format && astc_standin != AstcStandin::Rgba8 && host->needs_transcode &&
         VideoCore::Surface::IsPixelFormatASTC(host->pixel_format) &&
         storage->type == VK_IMAGE_TYPE_2D && storage->samples == VK_SAMPLE_COUNT_1_BIT &&
@@ -1299,18 +1293,15 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
         storage->usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                          VK_IMAGE_USAGE_SAMPLED_BIT;
         storage->create_flags &= ~VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
-        // Smart selection: BC3 until EnsureImage reads the guest bytes (ChooseSmartStandin).
         storage->smart_standin = smart_bc.enabled;
         storage->host = *host;
         SetStandin(*storage, astc_standin);
         texture->host = storage->host;
     }
 
-    // Overlap census: other storages over the same bytes (no data moves yet; that happens when one
-    // is read after the other was written, see Recorder::ResolveOverlaps).
     PoolIndex& index = storage_index[d.pool_serial];
     {
-        const u64 scan_from = begin > index.max_size ? begin - index.max_size : 0;
+        const u64 scan_from = index.ScanFrom(begin);
         bool overlaps = false;
         for (auto it = index.spans.lower_bound(scan_from);
              it != index.spans.end() && it->first < end; ++it) {
@@ -1330,10 +1321,8 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
             }
         }
     }
-    index.spans.emplace(begin, storage.get());
-    index.max_size = (std::max)(index.max_size, layout.size);
-    storage->cached = true;
-    storage_cache.emplace(key, storage);
+    index.Insert(*storage);
+    CacheStorage(key, storage);
     texture->storage = std::move(storage);
     stats.textures_created.fetch_add(1, std::memory_order_relaxed);
     return texture;
@@ -1346,10 +1335,9 @@ std::shared_ptr<Texture> Context::Impl::TargetAlias(const Texture& texture,
     if (storage == nullptr || !IsBlockView(storage->desc.format, format)) {
         return nullptr;
     }
-    // A 3D level's alias holds all its slices: the target keeps its slice range on it.
     const bool volume = storage->desc.target == static_cast<s32>(TexTarget::Dim3D);
     if (!volume && ref.view.set_layers && ref.view.nlayers > 1) {
-        return nullptr; // one layer per alias: a layered block-view target is not expressed
+        return nullptr;
     }
     const u32 level = ref.texture.level;
     const u32 layer = volume ? 0 : ref.texture.layer;
@@ -1374,6 +1362,7 @@ std::shared_ptr<Texture> Context::Impl::TargetAlias(const Texture& texture,
         d.levels = alias->desc.levels;
         d.stride = alias->desc.stride;
         d.pkg_block_h = alias->desc.pkg_block_h;
+        d.maxwell_gob_layout = alias->desc.maxwell_gob_layout ? 1 : 0;
         d.serial = next_alias_serial--;
         d.pool_serial = storage->pool_serial;
         d.pool_offset = storage->pool_offset + alias->offset;
@@ -1417,8 +1406,13 @@ void Context::Impl::DestroyNow(u64 serial) {
     if (const auto it = pools.find(serial); it != pools.end()) {
         std::shared_ptr<Pool> pool = std::move(it->second);
         pools.erase(it);
+        sparse_users_dirty = true;
         after = (std::max)(after, pool->last_use_seq);
         pool->released.store(true, std::memory_order_relaxed);
+        UnpinImportedHost(pool->pin_memory, pool->pin_host, pool->pin_size);
+        for (Pool::SplitRun& run : pool->split_runs) {
+            UnpinImportedHost(run.pin_memory, run.pin_host, run.pin_size);
+        }
         if (!pool->split_runs.empty()) {
             split_alias_generation.fetch_add(1, std::memory_order_release);
         }
@@ -1457,24 +1451,19 @@ void Context::Impl::DestroyNow(u64 serial) {
         texture_erased[(texture_epoch - 1) % texture_erased.size()] = serial;
         ++texture_epoch;
         ++texture_change_epoch;
-        // The image views of the draw path go with the texture, after the last submission that
-        // used them completed.
         std::shared_ptr<TextureViews> views =
-            draw_resources ? draw_resources->TakeViews(serial) : nullptr;
-        // Its render-target aliases (TargetAlias) were last used with it (SetRenderTargets notes
-        // the texture's serial).
+            draw_resources ? draw_resources->TakeViews(*texture) : nullptr;
         std::vector<std::pair<std::shared_ptr<Texture>, std::shared_ptr<TextureViews>>> aliases;
         for (auto alias = target_aliases.lower_bound(std::make_tuple(serial, 0u, 0u, s32{INT32_MIN}));
              alias != target_aliases.end() && std::get<0>(alias->first) == serial;
              alias = target_aliases.erase(alias)) {
             std::shared_ptr<TextureViews> alias_views =
-                draw_resources ? draw_resources->TakeViews(alias->second->serial) : nullptr;
+                draw_resources ? draw_resources->TakeViews(*alias->second) : nullptr;
             aliases.emplace_back(std::move(alias->second), std::move(alias_views));
         }
-        // So are the views of its scaled twin (Resolution setting), made under a serial of their own.
         if (texture->scaled) {
             std::shared_ptr<TextureViews> twin_views =
-                draw_resources ? draw_resources->TakeViews(texture->scaled->serial) : nullptr;
+                draw_resources ? draw_resources->TakeViews(*texture->scaled) : nullptr;
             aliases.emplace_back(std::move(texture->scaled), std::move(twin_views));
         }
         retired.push_back({after, [texture = std::move(texture), views = std::move(views),
@@ -1509,13 +1498,8 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
     using Clock = std::chrono::steady_clock;
     const Common::FrameStats::Scope stall{Common::FrameStats::Cause::RawTableRebuild};
     const auto begin = Clock::now();
-    // The backing thread backs pools (and bumps the generation) only under this lock: the pools,
-    // the chunks and the generation the table is built from are one consistent state.
     std::scoped_lock backing_lock{backing_mutex};
     const bool host_import_available = HostImportEnabled();
-    // Without host import, backing a CPU-accessible pool creates a Mirror that the raw table
-    // skips anyway (unless demand-promoted via PromoteRawMirrorPool); never eagerly back CPU,
-    // compressible, shader-code, or GPU-no-access pools during a raw table rebuild.
     const auto defer = [host_import_available](const Pool& pool) {
         return DeferDirectPoolBacking(pool.flags, pool.size, host_import_available);
     };
@@ -1524,11 +1508,6 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
                pool.backing == Pool::Backing::DeviceLocal;
     };
 
-    // 1. Every pool is reachable through a chunk (one range for the pools it holds: CPU-visible
-    // pools are guest memory the chunk maps) or has a buffer of its own. A pool inside an existing
-    // chunk needs nothing; the others get their backing now (most of them already have it: the
-    // backing thread works on every pool right after its creation). The GPU-only pools' guest
-    // contents go to the GPU in one batch.
     u64 covered_by_chunk = 0;
     u64 backed_now = 0;
     std::vector<Pool*> virtual_pools;
@@ -1559,9 +1538,6 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
     }
     UploadWholePools(uploads);
 
-    // 2. The ranges. A pool with a buffer of its own wins over the chunk its guest range may lie
-    // in (a CPU_NO_ACCESS pool next to imported ones); FlattenRawGlobalRanges cuts the chunk
-    // ranges around such pools.
     RawGlobalTable table;
     std::vector<RawGlobalSource> sources;
     sources.reserve(raw_table.entries.size());
@@ -1592,7 +1568,6 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
             continue;
         }
         if (pool->backing == Pool::Backing::Mirror && !pool->split_runs.empty()) {
-            // The guest bytes of each host run, not the mirror the draws bind.
             for (Pool::SplitRun& run : pool->split_runs) {
                 if (run.device_address == 0) {
                     run.device_address =
@@ -1619,12 +1594,11 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
             continue;
         }
         if (pool->backing == Pool::Backing::Mirror || pool->backing == Pool::Backing::None) {
-            // A non-VRAM mirror pool's GPU copy is not the guest memory.
             ++skipped;
             continue;
         }
         if (!has_own_buffer(*pool)) {
-            continue; // reached through its chunk
+            continue;
         }
         if (pool->device_address == 0) {
             pool->device_address = device.GetLogical().GetBufferDeviceAddress(pool->Handle());
@@ -1647,7 +1621,6 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
             }
         }
     }
-    // A virtual pool's mapped runs resolve to ranges of physical pools.
     for (Pool* const virtual_pool : virtual_pools) {
         for (const auto& [offset, run] : virtual_pool->virtual_runs) {
             const auto physical_it = pools.find(run.physical_serial);
@@ -1657,9 +1630,6 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
                 continue;
             }
             if (physical->pending) {
-                // Physical pools always carry PoolFlag::GpuNoAccess from StoredPoolFlags: when
-                // reached via a virtual mapping, only defer CPU pools (without host import) and
-                // compressible / shader-code pools, keeping plain CpuNoAccess physical pools backed.
                 const bool defer_physical =
                     (!host_import_available && (!(physical->flags & PoolFlag::CpuNoAccess) ||
                                                 physical->size >= (u64{16} << 20))) ||
@@ -1675,7 +1645,6 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
                 UploadWholePools(one);
             }
             if (physical->backing == Pool::Backing::Mirror && !physical->split_runs.empty()) {
-                // The parts of the mapped range in each host run of the physical pool.
                 const u64 run_end = run.physical_offset + run.size;
                 for (Pool::SplitRun& split : physical->split_runs) {
                     const u64 part_begin = (std::max)(run.physical_offset, split.offset);
@@ -1733,12 +1702,9 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
             }
             chunk->device_address = device.GetLogical().GetBufferDeviceAddress(*chunk->address_buffer);
         }
-        // Below every pool range: a pool with a buffer of its own inside the chunk wins.
         sources.push_back({chunk->guest_base, chunk->device_address, chunk->size, 0});
         ++chunk_ranges;
     }
-    // Pools in chunks stay alive as long as their chunk (import_chunks owns it). One of them
-    // stands for "the host sees the writes" when a draw writes.
     if (table.imported_pool == nullptr) {
         for (auto& [address, pool] : pools_by_address) {
             static_cast<void>(address);
@@ -1756,10 +1722,8 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
     const size_t total_ranges = table.entries.size();
     table.device = UploadRawTable(table.entries);
     if (!table.device && !table.entries.empty()) {
-        // No usable table: every raw access is dropped (counted).
         stats.raw_global_ranges_dropped.fetch_add(table.entries.size(), std::memory_order_relaxed);
     }
-    // A gauge: the pools the current table leaves out (mirror or unbacked), not a running sum.
     stats.raw_global_pools_skipped.store(skipped, std::memory_order_relaxed);
     table.generation = pool_generation;
     stats.raw_global_rebuilds.fetch_add(1, std::memory_order_relaxed);
@@ -1909,8 +1873,6 @@ std::shared_ptr<RawTableBuffer> Context::Impl::UploadRawTable(
                     const auto type = buffer.Location().memory_type;
                     if (buffer.IsHostVisible() &&
                         (types[type].propertyFlags & mapped_local) == mapped_local) {
-                        // Each generation owns its buffer. Flush before any submission can
-                        // reference it, and let the flight retain it until the GPU is done.
                         std::memcpy(buffer.Mapped().data(), entries.data(), bytes);
                         buffer.Flush();
                         table->address = device.GetLogical().GetBufferDeviceAddress(*buffer);
@@ -1921,7 +1883,6 @@ std::shared_ptr<RawTableBuffer> Context::Impl::UploadRawTable(
                     if (exception.GetResult() == VK_ERROR_DEVICE_LOST) {
                         throw;
                     }
-                    // Continue with the staged device-local upload on allocation failure.
                 }
             }
         }
@@ -1975,7 +1936,6 @@ std::vector<RawGlobalRange> FlattenRawGlobalRanges(std::vector<RawGlobalSource> 
     if (sources.empty()) {
         return out;
     }
-    // The index breaks priority ties: the earlier source wins.
     std::vector<u32> order(sources.size());
     for (u32 i = 0; i < order.size(); ++i) {
         order[i] = i;
@@ -2020,8 +1980,6 @@ void WriteRawGlobalTable(const RawTableBuffer* table, u64 coverage_ring, std::sp
     static_assert(Shader::RawCoverage::BANK_RING_OFFSET + sizeof(u64) <=
                   Shader::Profile::RAW_GLOBAL_ALIAS_COUNT_OFFSET);
     static_assert(Shader::Profile::RAW_GLOBAL_ALIAS_HIGH_OFFSET + sizeof(u64) <= 0x1000u);
-    // The header is ours, not NVN's: it sits past every stage's storage table (the mesh one is
-    // the last) and the words the draw macros write.
     static_assert([] {
         for (u32 stage = 0; stage < VC::ShaderStageCount; ++stage) {
             if (VC::StorageBufferBase(static_cast<VC::ShaderStage>(stage)) +
@@ -2061,9 +2019,6 @@ void WriteRawGlobalTable(const RawTableBuffer* table, u64 coverage_ring, std::sp
 
 namespace {
 
-/// The NVN replay's flights as the coverage rings' queue: a ring used by the flights up to `seq`
-/// can be read once the completion thread has published `seq` (it waits for each flight's
-/// timeline value in seq order); every segment that used a ring ends with a host barrier.
 class FlightCoverageQueue final : public ::Vulkan::RawCoverageRings::Queue {
 public:
     FlightCoverageQueue(const std::atomic<u64>& completed_seq_, u64 seq_)
@@ -2082,7 +2037,6 @@ private:
     u64 seq;
 };
 
-/// Why the raw global table (RawGlobalMemoryTable) leaves out a pool's byte.
 const char* RawTableGapReason(const Pool& pool) {
     if (pool.pending.load(std::memory_order_acquire)) {
         return "pending";
@@ -2102,7 +2056,7 @@ const char* RawTableGapReason(const Pool& pool) {
     return "?";
 }
 
-} // Anonymous namespace
+}
 
 u32 Context::Impl::PromoteMissedRawPools(const VideoCommon::RawCoverageRing& window) {
     u32 promoted = 0;
@@ -2296,8 +2250,6 @@ u64 Context::Impl::RawCoverageRingFor(u64 seq) {
     if (const auto* const window = raw_coverage->Poll(now, flights, force_swap)) {
         VideoCommon::ParseRawCoverageRing(window->bytes, raw_coverage_window);
         if (VideoCommon::RawCoverageEnabled()) {
-            // Classified against the table and the pools of now, up to a window after the
-            // accesses (an address the table holds by now is `late`).
             std::vector<VideoCommon::RawGlobalRange> ranges;
             ranges.reserve(raw_table.entries.size());
             for (const RawGlobalRange& entry : raw_table.entries) {
@@ -2343,8 +2295,6 @@ VideoCommon::RawMissVerdict ClassifyHleRawMiss(
             pool = &candidate;
         }
     }
-    // A pending pool's backing is still being decided (the backing thread publishes it with
-    // `pending`): only a backed pool can be a virtual one.
     if (pool != nullptr && !pool->pending.load(std::memory_order_acquire) &&
         pool->backing == Pool::Backing::Virtual) {
         const u64 offset = guest - pool->address;
@@ -2387,4 +2337,4 @@ VideoCommon::RawMissVerdict ClassifyHleRawMiss(
     return verdict;
 }
 
-} // namespace Vulkan::Nvn
+}

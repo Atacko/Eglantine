@@ -57,4 +57,4 @@ struct Display {
     LayerStack stack;
 };
 
-} // namespace Service::Nvnflinger
+}

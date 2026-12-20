@@ -20,7 +20,6 @@ void BFI(TranslatorVisitor& v, u64 insn, const IR::U32& src_a, const IR::U32& ba
     const IR::U32 unsafe_count{v.ir.BitFieldExtract(src_a, v.ir.Imm32(8), v.ir.Imm32(8), false)};
     const IR::U32 max_size{v.ir.Imm32(32)};
 
-    // Edge case conditions
     const IR::U1 exceed_offset{v.ir.IGreaterThanEqual(offset, max_size, false)};
     const IR::U1 exceed_count{v.ir.IGreaterThan(unsafe_count, max_size, false)};
 
@@ -40,7 +39,7 @@ void BFI(TranslatorVisitor& v, u64 insn, const IR::U32& src_a, const IR::U32& ba
         v.ResetOFlag();
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::BFI_reg(u64 insn) {
     BFI(*this, insn, GetReg20(insn), GetReg39(insn));
@@ -58,4 +57,4 @@ void TranslatorVisitor::BFI_imm(u64 insn) {
     BFI(*this, insn, GetImm20(insn), GetReg39(insn));
 }
 
-} // namespace Shader::Maxwell
+}

@@ -56,14 +56,11 @@ struct FatalInfo {
     std::array<u64_le, 32> backtrace{};
     u64_le program_entry_point{};
 
-    // Bit flags that indicate which registers have been set with values
-    // for this context. The service itself uses these to determine which
-    // registers to specifically print out.
     u64_le set_flags{};
 
     u32_le backtrace_size{};
     Architecture arch{};
-    u32_le unk10{}; // TODO(ogniK): Is this even used or is it just padding?
+    u32_le unk10{};
 };
 static_assert(sizeof(FatalInfo) == 0x250, "FatalInfo is an invalid size");
 
@@ -116,9 +113,8 @@ static void GenerateErrorReport(Core::System& system, Result error_code, const F
         info.backtrace_size, info.ArchAsString(), info.unk10);
 }
 
-/// The AArch32 layout of the CPU context buffer (FatalInfo describes the AArch64 one).
 struct FatalAarch32Context {
-    std::array<u32_le, 16> r{}; ///< r11 = fp, r13 = sp, r14 = lr, r15 = pc
+    std::array<u32_le, 16> r{};
     u32_le pstate{};
     u32_le afsr0{};
     u32_le afsr1{};
@@ -131,10 +127,6 @@ struct FatalAarch32Context {
 };
 static_assert(sizeof(FatalAarch32Context) <= sizeof(FatalInfo));
 
-/// Posts a crash event for a fatal error to the crash observer. Everything comes from the CPU
-/// context the game sent (ThrowFatalWithCpuContext), decoded by architecture, not from the calling
-/// thread: this runs on the service thread, where the caller's saved context may be stale. The
-/// game's own stack trace is listed first, then a frame-pointer walk from its registers.
 static void NotifyFatalCrash(Core::System& system, Result error_code, FatalType fatal_type,
                              const FatalInfo& info) {
     std::string detail =
@@ -173,7 +165,6 @@ static void NotifyFatalCrash(Core::System& system, Result error_code, FatalType 
         trace.assign(info.backtrace.begin(), info.backtrace.begin() + count);
     }
 
-    // Module of an address, for the game's own stack trace (raw addresses, not symbolized here).
     const auto modules = Core::FindModules(process);
     const auto locate = [&](u64 address) {
         auto it = modules.upper_bound(address);
@@ -212,10 +203,8 @@ static void ThrowFatalError(Core::System& system, Result error_code, FatalType f
         GenerateErrorReport(system, error_code, info);
         [[fallthrough]];
     case FatalType::ErrorScreen:
-        // Since we have no fatal:u error screen. We should just kill execution instead
         ASSERT(false);
         break;
-        // Should not throw a fatal screen but should generate an error report
     case FatalType::ErrorReport:
         GenerateErrorReport(system, error_code, info);
         break;
@@ -239,7 +228,7 @@ void Module::Interface::ThrowFatalWithPolicy(HLERequestContext& ctx) {
     const auto fatal_type = rp.PopEnum<FatalType>();
 
     ThrowFatalError(system, error_code, fatal_type,
-                    {}); // No info is passed with ThrowFatalWithPolicy
+                    {});
     IPC::ResponseBuilder rb{ctx, 2};
     rb.Push(ResultSuccess);
 }
@@ -269,4 +258,4 @@ void LoopProcess(Core::System& system) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::Fatal
+}

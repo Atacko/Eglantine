@@ -44,13 +44,9 @@ namespace Core::Nx2Debug {
 using nlohmann::json;
 using namespace std::chrono_literals;
 
-/// Lines the log ring keeps for log_tail.
 constexpr size_t RING_LINES = 20000;
-/// Bytes one read_memory or read_gpu_memory call returns at most.
 constexpr u64 MAX_READ = 64 * 1024;
-/// Bytes one write_memory call writes at most.
 constexpr size_t MAX_WRITE = 4096;
-/// Presented frames one input or input_sequence call holds at most (10 minutes at 60 fps).
 constexpr u64 MAX_INPUT_FRAMES = 36000;
 constexpr size_t MAX_INPUT_STEPS = 1000;
 
@@ -84,12 +80,10 @@ struct ToolState {
     u64 program_id;
     std::filesystem::path dump_directory;
     std::chrono::steady_clock::time_point start{std::chrono::steady_clock::now()};
-    /// Names this session's captures apart from earlier ones in the same dump directory.
     s64 session{std::chrono::duration_cast<std::chrono::seconds>(
                     std::chrono::system_clock::now().time_since_epoch())
                     .count()};
     std::string log_filter{Settings::values.log_filter.GetValue()};
-    /// EDEN_NX2_DEBUG_WRITE=1 at launch: write_memory may change guest memory.
     bool write_enabled{[] {
         const char* const value = std::getenv("EDEN_NX2_DEBUG_WRITE");
         return value != nullptr && std::string_view{value} == "1";
@@ -97,7 +91,6 @@ struct ToolState {
     u64 captures{};
     u64 screenshots{};
     u64 samples{};
-    u64 gpu_reads{};
     std::atomic<bool> stopping{};
 };
 
@@ -125,12 +118,10 @@ std::string HexAddress(u64 value) {
     return fmt::format("{:#x}", value);
 }
 
-/// A path as UTF-8 with forward slashes, for results and logs.
 std::string PathText(const std::filesystem::path& path) {
     return Common::FS::ToUTF8String(path.generic_u8string());
 }
 
-/// An address as a JSON number or a hex string (0x optional).
 u64 AddressParam(const json& params, const char* name) {
     const json& value = params.at(name);
     if (value.is_number_unsigned()) {
@@ -154,7 +145,6 @@ u64 AddressParam(const json& params, const char* name) {
     return address;
 }
 
-/// The size of a read: 1 to MAX_READ bytes, not wrapping past the end of the address space.
 u64 ReadSize(const json& params, u64 address) {
     const json& value = params.at("size");
     if (!value.is_number_integer() || value.get<s64>() < 1 || value.get<u64>() > MAX_READ) {
@@ -175,9 +165,6 @@ Kernel::KProcess& Application(ToolState& state) {
     return *process;
 }
 
-/// A host pointer to the byte at address, or null when its page is not mapped. GetPointerSilent
-/// reads the page entry as guest cores do, with no commit, log or GPU download; it masks the top
-/// 16 bits, so addresses there would alias and are unmapped instead.
 const u8* GuestByte(Memory::Memory& memory, u64 address) {
     return (address >> 48) == 0 ? memory.GetPointerSilent(address) : nullptr;
 }
@@ -186,7 +173,30 @@ bool IsVulkan() {
     return Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan;
 }
 
-/// Waits for a future in short slices so a stopping server does not wait out the timeout.
+void RequireNvnHle(std::string_view what) {
+    if (!NvnHle::HleRunning()) {
+        throw std::runtime_error{fmt::format("{} needs the NVN (VTX-HLE) graphics path", what)};
+    }
+}
+
+VideoCore::Nx2Debug::Consumer GpuConsumer() {
+    return NvnHle::HleRunning() ? VideoCore::Nx2Debug::Consumer::Nvn
+                                : VideoCore::Nx2Debug::Consumer::EmulatedGpu;
+}
+
+const char* GraphicsPath() {
+    const auto routed = VideoCore::Nx2Debug::RoutedConsumer();
+    if (!routed) {
+        return "none";
+    }
+    return *routed == VideoCore::Nx2Debug::Consumer::Nvn ? "vtx_hle" : "emulated";
+}
+
+bool VtxHleBooted() {
+    return NvnHle::HleRunning() ||
+           VideoCore::Nx2Debug::ConsumerRegistered(VideoCore::Nx2Debug::Consumer::Nvn);
+}
+
 template <typename T>
 bool WaitReady(const ToolState& state, std::future<T>& future, std::chrono::milliseconds timeout) {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
@@ -233,7 +243,9 @@ json Status(ToolState& state, const json& params) {
         {"dump_dir", PathText(state.dump_directory)},
         {"log_filter", state.log_filter},
         {"rejected", HexList(VideoCore::Nx2Debug::RejectedHashes())},
-        {"vtx_hle", NvnHle::HleRunning()},
+        {"vtx_hle", VtxHleBooted()},
+        {"vtx_hle_hooks", NvnHle::HleRunning()},
+        {"graphics_path", GraphicsPath()},
         {"write_memory", state.write_enabled},
     };
 }
@@ -249,11 +261,22 @@ json Screenshot(ToolState& state, const json& params) {
     const auto done = std::make_shared<std::promise<bool>>();
     auto future = done->get_future();
     renderer.RequestScreenshot(
-        pixels->data(), [pixels, done](bool invert_y) { done->set_value(invert_y); }, layout);
+        pixels->data(), [pixels, done](bool invert_y) { done->set_value(invert_y); }, layout,
+        ::Service::Nvnflinger::LayerStackId::Default, [pixels, done](std::string error) {
+            done->set_exception(std::make_exception_ptr(std::runtime_error{std::move(error)}));
+        });
     const int timeout = Param<int>(params, "timeout_s", 5, 1, 30);
     if (!WaitReady(state, future, std::chrono::seconds{timeout})) {
-        throw std::runtime_error{
-            fmt::format("no frame was presented within {} s (paused or loading?)", timeout)};
+        if (renderer.CancelScreenshot()) {
+            throw std::runtime_error{fmt::format(
+                "no frame was presented within {} s (paused or loading?); the request was "
+                "withdrawn",
+                timeout)};
+        }
+        throw std::runtime_error{fmt::format(
+            "the screenshot of a presented frame did not finish within {} s; the renderer still "
+            "holds it and clears it when its readback completes",
+            timeout)};
     }
     const bool invert_y = future.get();
     std::vector<u8> rgb(size_t{layout.width} * layout.height * 3);
@@ -303,7 +326,6 @@ json LogTail(ToolState&, const json& params) {
             matched.push_back(&line);
         }
     }
-    // From the start the newest lines; after a sequence number the oldest ones, to page forward.
     const bool more = matched.size() > limit;
     if (more) {
         if (after == 0) {
@@ -332,6 +354,98 @@ json LogFilter(ToolState& state, const json& params) {
     return result;
 }
 
+}
+
+json CaptureFrameResult(const std::filesystem::path& directory, bool vtx_hle,
+                        const CaptureOptions& options, size_t manifest_lines) {
+    json entries = json::array();
+    json kinds = json::object();
+    json frame;
+    json summary;
+    json present;
+    size_t total = 0;
+    std::ifstream manifest{directory / "manifest.jsonl"};
+    for (std::string line; std::getline(manifest, line);) {
+        json entry = json::parse(line, nullptr, false);
+        if (entry.is_discarded() || !entry.is_object()) {
+            continue;
+        }
+        const std::string kind = entry.value("kind", std::string{});
+        if (kind == "frame") {
+            frame = std::move(entry);
+            continue;
+        }
+        if (kind == "summary") {
+            summary = std::move(entry);
+            continue;
+        }
+        if (kind == "present" && present.is_null()) {
+            present = entry;
+        }
+        kinds[kind] = kinds.value(kind, 0) + 1;
+        if (total++ < manifest_lines) {
+            entries.push_back(std::move(entry));
+        }
+    }
+    const std::string directory_text = PathText(directory);
+    json result = {
+        {"directory", directory_text},
+        {"frame", std::move(frame)},
+        {"summary", std::move(summary)},
+        {"kinds", std::move(kinds)},
+        {"entries_total", total},
+        {"entries", std::move(entries)},
+        {"index_command",
+         fmt::format("python3 -I tools/nx2/frame_dump_index.py \"{}\"", directory_text)},
+    };
+    if (!vtx_hle) {
+        result["sampled"] = options.sampled;
+        result["buffers"] = options.buffers;
+        return result;
+    }
+    json ignored = json::array();
+    std::string note =
+        "VTX-HLE capture: present.png is the presented picture at guest crop size as the window "
+        "shows it (tone-mapped); the present entry's .raw.zst and PNG hold the guest image before "
+        "upscaling, filtering and tone mapping when its format allows (otherwise 'skipped' says "
+        "why). pass entries are each render-target group's colour, depth and stencil targets at "
+        "the end of the group, dispatch entries with a name are storage images a compute dispatch "
+        "wrote, and sampled entries (with sampled) are the textures draws and dispatches read; "
+        "'tic' is the NVN texture ID (handle bits 0-19), which sampled_tics filters on. pipeline "
+        "entries with a 'draw' list each VkPipeline's first draw with its NVN stage hashes and "
+        "native program keys ('keys', the catalogue and shader dump key). pipeline entries with "
+        "'hashes' and dispatch entries without a name are the draw census of that frame (as "
+        "nvn_draws). With buffers, draw_args (per draw: NVN mode, counts, instances, index and "
+        "indirect arguments, vertex attributes and streams) and launch entries (per dispatch: "
+        "grid, block, shared memory, push constants, indirect arguments) are added, and buffer "
+        "entries hold the bytes of each bound uniform, storage, vertex, index and indirect range "
+        "copied on the GPU from the buffer the draw or dispatch actually reads; 'source' names it "
+        "(imported, imported_direct, mirror, vram_mirror, vram_mirror_entry, shadow, "
+        "device_local, uniform_snapshot, arena_copy, arena, staged, arguments_copy, pipeline). "
+        "Draw buffers are copied when the render pass ends ('timing':'pass_end'), so a storage "
+        "buffer the pass writes shows the bytes after the pass; dispatch buffers are copied "
+        "before the dispatch.";
+    if (!ignored.empty()) {
+        std::string names;
+        for (const json& name : ignored) {
+            names += (names.empty() ? "" : ", ") + name.get<std::string>();
+        }
+        note += " Ignored here: " + names + ".";
+    }
+    result["vtx_hle"] = true;
+    result["sampled"] = options.sampled;
+    result["buffers"] = options.buffers;
+    result["ignored"] = std::move(ignored);
+    result["image"] = PathText(directory / "present.png");
+    if (present.is_object()) {
+        result["present"] = std::move(present);
+    }
+    result["note"] = std::move(note);
+    return result;
+}
+
+namespace {
+
 json CaptureFrame(ToolState& state, const json& params) {
     if (!IsVulkan()) {
         throw std::runtime_error{"frame capture needs the Vulkan renderer"};
@@ -344,16 +458,21 @@ json CaptureFrame(ToolState& state, const json& params) {
     const bool buffers = params.value("buffers", false);
     const u64 sampled_max_mib = Param<u64>(params, "sampled_max_mib", 0, 0, 1 << 16);
     auto sampled_tics = params.value("sampled_tics", std::vector<u32>{});
+    const bool has_sampled_tics = !sampled_tics.empty();
     const int timeout = Param<int>(params, "timeout_s", 120, 1, 600);
-    VideoCore::Nx2Debug::RequestCapture({.id = id,
-                                         .directory = directory,
-                                         .sampled = sampled,
-                                         .buffers = buffers,
-                                         .sampled_max_bytes = sampled_max_mib << 20,
-                                         .sampled_tics = std::move(sampled_tics)});
-    const auto finished = VideoCore::Nx2Debug::WaitCapture(id, std::chrono::seconds{timeout});
+    const auto submitted =
+        VideoCore::Nx2Debug::RequestCapture({.directory = directory,
+                                             .sampled = sampled,
+                                             .buffers = buffers,
+                                             .sampled_max_bytes = sampled_max_mib << 20,
+                                             .sampled_tics = std::move(sampled_tics)});
+    if (!submitted.error.empty()) {
+        throw std::runtime_error{submitted.error};
+    }
+    const auto finished =
+        VideoCore::Nx2Debug::WaitCapture(submitted.ticket, std::chrono::seconds{timeout});
     if (!finished) {
-        VideoCore::Nx2Debug::CancelCapture(id);
+        VideoCore::Nx2Debug::CancelCapture(submitted.ticket);
         throw std::runtime_error{fmt::format(
             "the capture did not finish within {} s (paused or loading?); if it started, its "
             "files are still being written to {}",
@@ -362,42 +481,14 @@ json CaptureFrame(ToolState& state, const json& params) {
     if (!finished->error.empty()) {
         throw std::runtime_error{finished->error};
     }
+    const bool vtx_hle = finished->consumer == VideoCore::Nx2Debug::Consumer::Nvn;
     const size_t keep = Param<size_t>(params, "manifest_lines", 200, 0, 5000);
-    json entries = json::array();
-    json kinds = json::object();
-    json frame;
-    json summary;
-    size_t total = 0;
-    std::ifstream manifest{directory / "manifest.jsonl"};
-    for (std::string line; std::getline(manifest, line);) {
-        json entry = json::parse(line, nullptr, false);
-        if (entry.is_discarded()) {
-            continue;
-        }
-        const std::string kind = entry.value("kind", std::string{});
-        if (kind == "frame") {
-            frame = std::move(entry);
-        } else if (kind == "summary") {
-            summary = std::move(entry);
-        } else {
-            kinds[kind] = kinds.value(kind, 0) + 1;
-            if (total++ < keep) {
-                entries.push_back(std::move(entry));
-            }
-        }
-    }
-    return {
-        {"directory", PathText(directory)},
-        {"sampled", sampled},
-        {"buffers", buffers},
-        {"frame", std::move(frame)},
-        {"summary", std::move(summary)},
-        {"kinds", std::move(kinds)},
-        {"entries_total", total},
-        {"entries", std::move(entries)},
-        {"index_command",
-         fmt::format("python3 -I tools/nx2/frame_dump_index.py \"{}\"", PathText(directory))},
-    };
+    return CaptureFrameResult(directory, vtx_hle,
+                              {.sampled = sampled,
+                               .buffers = buffers,
+                               .sampled_max_mib = sampled_max_mib,
+                               .sampled_tics = has_sampled_tics},
+                              keep);
 }
 
 json RejectShaders(ToolState&, const json& params) {
@@ -409,9 +500,7 @@ json RejectShaders(ToolState&, const json& params) {
         hashes.push_back(ParseShaderHash(hash.get<std::string>()));
     }
     const bool reject = params.value("reject", true);
-    const u64 generation = VideoCore::Nx2Debug::SetRejected(hashes, reject);
     if (NvnHle::HleRunning()) {
-        // The set is kept, but only the emulated GPU's shader cache reads it.
         return {{"rejected", HexList(VideoCore::Nx2Debug::RejectedHashes())},
                 {"applied", false},
                 {"vtx_hle", true},
@@ -419,6 +508,7 @@ json RejectShaders(ToolState&, const json& params) {
                          "VTX-HLE draws are not changed. Use nvn_draw_skip with the stage or "
                          "compute hashes nvn_draws lists to drop VTX-HLE draws or dispatches."}};
     }
+    const u64 generation = VideoCore::Nx2Debug::SetRejected(hashes, reject);
     const int timeout = Param<int>(params, "timeout_s", 5, 0, 60);
     const bool applied = hashes.empty() || VideoCore::Nx2Debug::WaitRejectApplied(
                                                generation, std::chrono::seconds{timeout});
@@ -431,35 +521,51 @@ json RejectShaders(ToolState&, const json& params) {
 }
 
 json AstcFusion(ToolState& state, const json& params) {
-    if (!IsVulkan() || NvnHle::HleRunning()) {
-        return {{"supported", false}};
-    }
     std::optional<bool> enable;
-    if (const auto it = params.find("enable"); it != params.end()) {
+    if (const auto it = params.find("enable"); it != params.end() && !it->is_null()) {
+        if (!it->is_boolean()) {
+            throw std::runtime_error{"enable must be true or false (omit it to query)"};
+        }
         enable = it->get<bool>();
+    }
+    if (!IsVulkan()) {
+        return AstcFusionReply(AstcFusionOutcome::NotVulkan, enable, {});
+    }
+    if (NvnHle::HleRunning()) {
+        return AstcFusionReply(AstcFusionOutcome::VtxHle, enable, {});
     }
     auto future = VideoCore::Nx2Debug::RequestAstcFusion(enable);
     const auto timeout = std::chrono::seconds{Param<int>(params, "timeout_s", 5, 1, 60)};
     if (!WaitReady(state, future, timeout)) {
-        return {{"applied", false}, {"queued", true},
-                {"note", "waiting for the next presented frame"}};
+        return AstcFusionReply(AstcFusionOutcome::Queued, enable, {});
     }
     const auto result = future.get();
-    return {{"supported", result.supported},
-            {"enabled", result.enabled},
-            {"applied", result.supported},
-            {"marked_for_refresh", result.marked_for_refresh}};
+    return AstcFusionReply(AstcFusionOutcome::Done, enable,
+                           AstcFusionState{.supported = result.supported,
+                                           .enabled = result.enabled,
+                                           .marked_for_refresh = result.marked_for_refresh});
 }
 
 json SampleThreads(ToolState& state, const json& params) {
-    const std::string threads = params.value("threads", std::string{"GPU,GPUBack"});
+    if (!Nx2Sampler::Supported()) {
+        throw std::runtime_error{"sample: the thread sampler is Windows only"};
+    }
+    const bool vtx_hle = GpuConsumer() == VideoCore::Nx2Debug::Consumer::Nvn;
+    const std::string threads = params.value(
+        "threads", std::string{vtx_hle ? "NvnReplay,NvnComplete,NvnEncode" : "GPU,GPUBack"});
     const double seconds = Param<double>(params, "seconds", 10.0, 1.0, 60.0);
+    const size_t max_chars = Param<size_t>(params, "max_chars", 60000, 0, 4000000);
     std::filesystem::create_directories(state.dump_directory);
     const auto path =
         state.dump_directory / fmt::format("samples-{}-{:03}.txt", state.session, ++state.samples);
     std::string report = Nx2Sampler::Sample(threads.c_str(), seconds, PathText(path));
-    report.resize((std::min)(report.size(), Param<size_t>(params, "max_chars", 60000, 0, 4000000)));
-    return {{"file", PathText(path)}, {"report", std::move(report)}};
+    const size_t full = report.size();
+    report.resize((std::min)(full, max_chars));
+    return {{"file", PathText(path)},
+            {"threads", threads},
+            {"report_chars", full},
+            {"truncated", full > max_chars},
+            {"report", std::move(report)}};
 }
 
 json ReadMemory(ToolState& state, const json& params) {
@@ -478,7 +584,6 @@ json ReadMemory(ToolState& state, const json& params) {
     return result;
 }
 
-/// For experiments only: off unless the emulator was started with EDEN_NX2_DEBUG_WRITE=1.
 json WriteMemory(ToolState& state, const json& params) {
     if (!state.write_enabled) {
         throw std::runtime_error{"write_memory is off: start the emulator with "
@@ -571,28 +676,40 @@ json ReadGpuMemory(ToolState& state, const json& params) {
     const u64 size = ReadSize(params, address);
     const std::string as = params.value("as", std::string{"hex"});
     static_cast<void>(FormatMemory(std::span<const u8>{}, as));
-    const u64 id = ++state.gpu_reads;
     const int timeout = Param<int>(params, "timeout_s", 5, 1, 60);
-    VideoCore::Nx2Debug::RequestGpuRead({.id = id, .gpu_address = address, .size = size});
-    const auto read = VideoCore::Nx2Debug::WaitGpuRead(id, std::chrono::seconds{timeout});
+    const auto submitted =
+        VideoCore::Nx2Debug::RequestGpuRead({.gpu_address = address, .size = size});
+    if (!submitted.error.empty()) {
+        throw std::runtime_error{submitted.error};
+    }
+    const auto read =
+        VideoCore::Nx2Debug::WaitGpuRead(submitted.ticket, std::chrono::seconds{timeout});
     if (!read) {
-        VideoCore::Nx2Debug::CancelGpuRead(id);
+        VideoCore::Nx2Debug::CancelGpuRead(submitted.ticket);
         throw std::runtime_error{
             fmt::format("no frame was presented within {} s (paused or loading?)", timeout)};
     }
     if (!read->error.empty()) {
         throw std::runtime_error{read->error};
     }
-    json result = {{"gpu_address", HexAddress(address)},
-                   {"size", size},
-                   {"address_space", read->address_space}};
+    json result = {{"gpu_address", HexAddress(address)}, {"size", size}};
+    if (read->consumer == VideoCore::Nx2Debug::Consumer::Nvn) {
+        result["vtx_hle"] = true;
+        result["source"] = read->source;
+        result["note"] = "VTX-HLE: NVN GPU addresses are resolved through the NVN memory pools "
+                         "(virtual pools through their mappings, split at mapping boundaries) "
+                         "and read from the guest memory behind them. GPU writes still held in "
+                         "VRAM mirrors or images and not yet written back are not visible.";
+    } else {
+        result["address_space"] = read->address_space;
+        result["source"] = read->source;
+        result["note"] = "Emulated GPU: GPU-modified buffer, texture and query cache data in the "
+                         "range is written back to guest memory first, as for a guest CPU read.";
+    }
     result.update(FormatMemory(read->bytes, as));
     return result;
 }
 
-/// Holds the steps on player 1 (or the handheld controller when player 1 is not connected) from
-/// the next present on, and returns once they are done. The injector stops by itself after the
-/// last step; leaving this function by any path removes it.
 json RunInput(ToolState& state, const std::vector<InputStep>& steps, const json& params,
               const ClientGone& client_gone) {
     u64 total = 0;
@@ -690,7 +807,6 @@ json StageHashes(const Probe::DrawInfo& info) {
     return out;
 }
 
-/// Polls until done() or the timeout, in short slices so a stopping server does not wait it out.
 template <typename Done>
 void PollFor(const ToolState& state, std::chrono::milliseconds timeout, Done&& done) {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
@@ -701,6 +817,7 @@ void PollFor(const ToolState& state, std::chrono::milliseconds timeout, Done&& d
 }
 
 json NvnDraws(ToolState& state, const json& params) {
+    RequireNvnHle("nvn_draws");
     const size_t limit = Param<size_t>(params, "limit", 40, 1, 2000);
     const u32 presents = Param<u32>(params, "arm_presents", 600, 1, 100000);
     std::optional<u64> filter;
@@ -711,7 +828,6 @@ json NvnDraws(ToolState& state, const json& params) {
     const bool running = Probe::ArmCensus(presents);
     Probe::Census census = Probe::LastCensus();
     if (!running) {
-        // Armed just now: wait for the first full frame.
         PollFor(state, 3s, [&] {
             census = Probe::LastCensus();
             return census.present > before;
@@ -804,8 +920,11 @@ json SkipState() {
     Probe::SkipMode mode{};
     Probe::GetSkip(hashes, mode);
     const bool only = mode == Probe::SkipMode::Only;
+    const Probe::SkipRange range = Probe::GetSkipRange();
     return {{"mode", only ? "only" : "skip"},
             {"hashes", HexList(hashes)},
+            {"first", range.first},
+            {"count", range.end == UINT32_MAX ? json(nullptr) : json(range.end - range.first)},
             {"note", only ? "Every draw is skipped unless one of its stage hashes is listed; "
                             "dispatches with a listed compute hash are skipped."
                           : "Draws with any listed stage hash and dispatches with a listed "
@@ -813,43 +932,79 @@ json SkipState() {
 }
 
 json NvnDrawSkip(ToolState&, const json& params) {
+    RequireNvnHle("nvn_draw_skip");
+    return ApplyNvnDrawSkip(params);
+}
+
+json SwitchState() {
+    namespace Probe = VideoCommon::NvnDrawProbe;
+    const Probe::SwitchValues overrides = Probe::GetSwitches();
+    const Probe::AppliedSwitches applied = Probe::GetAppliedSwitches();
+    const bool current = applied.known && applied.generation == Probe::SwitchGeneration();
+    json switches = json::object();
+    for (size_t i = 0; i < Probe::SwitchCount; ++i) {
+        const std::string name{Probe::SwitchName(static_cast<Probe::Switch>(i))};
+        json entry = json::object();
+        entry["override"] = overrides[i] ? json(*overrides[i]) : json(nullptr);
+        entry["value"] = applied.known ? json(applied.values[i]) : json(nullptr);
+        switches[name] = std::move(entry);
+    }
+    return {{"switches", std::move(switches)},
+            {"applied", current},
+            {"note", current ? "value = what the replay uses now; override null = startup value."
+                             : "Not applied yet: the replay takes a change at the start of its "
+                               "next command list (call again once the game renders)."}};
+}
+
+json NvnSwitches(ToolState&, const json& params) {
+    RequireNvnHle("nvn_switches");
+    namespace Probe = VideoCommon::NvnDrawProbe;
+    Probe::SwitchValues values = Probe::GetSwitches();
     const std::string action = params.value("action", std::string{"get"});
-    std::vector<u64> given;
-    for (const json& hash : params.value("hashes", json::array())) {
-        given.push_back(ParseDrawHash(hash.get<std::string>()));
-    }
-    std::vector<u64> current;
-    Probe::SkipMode mode{};
-    Probe::GetSkip(current, mode);
-    if (params.contains("mode")) {
-        const std::string text = params.at("mode").get<std::string>();
-        if (text != "skip" && text != "only") {
-            throw std::runtime_error{fmt::format("mode \"{}\": want skip or only", text)};
+    if (action == "clear") {
+        values = {};
+    } else if (action == "set") {
+        const json given = params.value("switches", json::object());
+        if (!given.is_object()) {
+            throw std::runtime_error{"switches: want an object of name: true|false|null"};
         }
-        mode = text == "only" ? Probe::SkipMode::Only : Probe::SkipMode::Skip;
-    }
-    if (action == "set") {
-        current = given;
-    } else if (action == "add") {
-        current.insert(current.end(), given.begin(), given.end());
-    } else if (action == "remove") {
-        std::erase_if(current,
-                      [&](u64 hash) { return std::ranges::find(given, hash) != given.end(); });
-    } else if (action == "clear") {
-        current.clear();
-        mode = Probe::SkipMode::Skip;
+        for (const auto& [name, value] : given.items()) {
+            size_t index = Probe::SwitchCount;
+            for (size_t i = 0; i < Probe::SwitchCount; ++i) {
+                if (Probe::SwitchName(static_cast<Probe::Switch>(i)) == name) {
+                    index = i;
+                }
+            }
+            if (index == Probe::SwitchCount) {
+                std::string known;
+                for (size_t i = 0; i < Probe::SwitchCount; ++i) {
+                    known += fmt::format("{}{}", i == 0 ? "" : ", ",
+                                         Probe::SwitchName(static_cast<Probe::Switch>(i)));
+                }
+                throw std::runtime_error{
+                    fmt::format("unknown switch \"{}\": want one of {}", name, known)};
+            }
+            if (value.is_null()) {
+                values[index].reset();
+            } else if (value.is_boolean()) {
+                values[index] = value.get<bool>();
+            } else {
+                throw std::runtime_error{
+                    fmt::format("switch \"{}\": want true, false or null (startup value)", name)};
+            }
+        }
     } else if (action != "get") {
-        throw std::runtime_error{
-            fmt::format("action \"{}\": want get, set, add, remove or clear", action)};
+        throw std::runtime_error{fmt::format("action \"{}\": want get, set or clear", action)};
     }
-    if (action != "get" || params.contains("mode")) {
-        Probe::SetSkip(std::move(current), mode);
-        LOG_INFO(Debug, "Debug server nvn_draw_skip {}: {}", action, SkipState().dump());
+    if (action != "get") {
+        Probe::SetSwitches(values);
+        LOG_INFO(Debug, "Debug server nvn_switches {}", action);
     }
-    return SkipState();
+    return SwitchState();
 }
 
 json NvnDrawDump(ToolState& state, const json& params) {
+    RequireNvnHle("nvn_draw_dump");
     if (!params.contains("hash")) {
         const Probe::DumpState dump = Probe::GetDump();
         return {{"armed", dump.armed},   {"done", dump.done},   {"hash", Hex(dump.hash)},
@@ -893,6 +1048,7 @@ json NvnDrawDump(ToolState& state, const json& params) {
 }
 
 json NvnStats(ToolState&, const json& params) {
+    RequireNvnHle("nvn_stats");
     std::vector<Common::Log::RingLine> ring = Common::Log::ReadRing(0);
     std::vector<std::string> lines;
     lines.reserve(ring.size());
@@ -933,12 +1089,13 @@ Handlers MakeHandlers(const std::shared_ptr<ToolState>& state) {
         {"input_sequence", waiting(InputSequence)},
         {"nvn_draws", handler(NvnDraws)},
         {"nvn_draw_skip", handler(NvnDrawSkip)},
+        {"nvn_switches", handler(NvnSwitches)},
         {"nvn_draw_dump", handler(NvnDrawDump)},
         {"nvn_stats", handler(NvnStats)},
     };
 }
 
-} // Anonymous namespace
+}
 
 u64 ParseShaderHash(std::string_view text) {
     const std::string_view digits =
@@ -969,6 +1126,98 @@ u64 ParseDrawHash(std::string_view text) {
     return value;
 }
 
+json ApplyNvnDrawSkip(const json& params) {
+    const std::string action = params.value("action", std::string{"get"});
+    if (action != "get" && action != "set" && action != "add" && action != "remove" &&
+        action != "clear") {
+        throw std::runtime_error{
+            fmt::format("action \"{}\": want get, set, add, remove or clear", action)};
+    }
+    if ((action == "get" || action == "clear") && params.contains("mode")) {
+        throw std::runtime_error{fmt::format(
+            "{} does not take 'mode': get only reads and clear resets to skip; use set, add or "
+            "remove",
+            action)};
+    }
+    if (action == "get") {
+        return SkipState();
+    }
+    std::vector<u64> given;
+    for (const json& hash : params.value("hashes", json::array())) {
+        given.push_back(ParseDrawHash(hash.get<std::string>()));
+    }
+    std::vector<u64> current;
+    Probe::SkipMode mode{};
+    Probe::GetSkip(current, mode);
+    if (action == "set") {
+        mode = Probe::SkipMode::Skip;
+    }
+    if (params.contains("mode")) {
+        const std::string text = params.at("mode").get<std::string>();
+        if (text != "skip" && text != "only") {
+            throw std::runtime_error{fmt::format("mode \"{}\": want skip or only", text)};
+        }
+        mode = text == "only" ? Probe::SkipMode::Only : Probe::SkipMode::Skip;
+    }
+    if (action == "set") {
+        current = given;
+    } else if (action == "add") {
+        current.insert(current.end(), given.begin(), given.end());
+    } else if (action == "remove") {
+        std::erase_if(current,
+                      [&](u64 hash) { return std::ranges::find(given, hash) != given.end(); });
+    } else {
+        current.clear();
+        mode = Probe::SkipMode::Skip;
+        Probe::SetSkipRange({});
+    }
+    if (action == "set" || action == "add") {
+        const u32 first = Param<u32>(params, "first", 0, 0, UINT32_MAX - 1);
+        const u32 count = Param<u32>(params, "count", UINT32_MAX - first, 1, UINT32_MAX - first);
+        Probe::SetSkipRange({first, first + count});
+    }
+    Probe::SetSkip(std::move(current), mode);
+    json state = SkipState();
+    LOG_INFO(Debug, "Debug server nvn_draw_skip {}: {}", action, state.dump());
+    return state;
+}
+
+json AstcFusionReply(AstcFusionOutcome outcome, std::optional<bool> enable,
+                     std::optional<AstcFusionState> state) {
+    const char* path = outcome == AstcFusionOutcome::VtxHle ? "vtx_hle" : "emulated";
+    json reply = {
+        {"supported", state ? json(state->supported) : json(false)},
+        {"enabled", state ? json(state->enabled) : json(nullptr)},
+        {"requested", enable ? json(*enable) : json(nullptr)},
+        {"applied", false},
+        {"queued", false},
+        {"marked_for_refresh", state ? state->marked_for_refresh : size_t{0}},
+        {"graphics_path", path},
+    };
+    switch (outcome) {
+    case AstcFusionOutcome::NotVulkan:
+        reply["note"] = "ASTC fusion needs the Vulkan renderer.";
+        break;
+    case AstcFusionOutcome::VtxHle:
+        reply["note"] = "VTX-HLE is active: ASTC fusion belongs to the emulated GPU's texture "
+                        "cache and does not apply to VTX-HLE textures; nothing was changed.";
+        break;
+    case AstcFusionOutcome::Queued:
+        reply["queued"] = true;
+        reply["note"] = "No frame ended within timeout_s (paused or loading?): the request stays "
+                        "queued and applies at the next frame end; call again without 'enable' "
+                        "to read the result.";
+        break;
+    case AstcFusionOutcome::Done:
+        reply["applied"] = state && state->supported;
+        if (state && !state->supported) {
+            reply["note"] = "This GPU or driver cannot use ASTC fusion.";
+        }
+        break;
+    }
+    return reply;
+}
+
 json NvnStatsFromLog(std::span<const std::string> lines, size_t census_lines) {
     const auto latest = [&](std::string_view needle) -> json {
         for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
@@ -978,7 +1227,6 @@ json NvnStatsFromLog(std::span<const std::string> lines, size_t census_lines) {
         }
         return nullptr;
     };
-    // The lines of the latest report starting at a header line; `part` marks its other lines.
     const auto block = [&](std::string_view header, std::string_view part, size_t keep,
                            size_t& total) {
         json out = json::array();
@@ -1108,7 +1356,6 @@ GuestSearch SearchGuestMemory(Memory::Memory& memory, std::span<const u8> patter
                               u64 end, size_t max_hits,
                               std::chrono::steady_clock::time_point deadline) {
     GuestSearch search{.hits = {}, .next = end, .complete = true, .scanned = 0};
-    // The bytes of a run of mapped pages that a match starting there could still need.
     std::vector<u8> window;
     window.reserve(Memory::YUZU_PAGESIZE + pattern.size());
     for (u64 address = start; address < end;) {
@@ -1221,12 +1468,14 @@ Service::Service(System& system, std::string title, u64 program_id, const Endpoi
                  std::filesystem::path dump_directory)
     : state{std::make_shared<ToolState>(system, std::move(title), program_id,
                                         std::move(dump_directory))} {
+    VideoCore::Nx2Debug::SetConsumerResolver(&GpuConsumer);
     VideoCore::Nx2Debug::BeginSession();
     Common::Log::SetRingCapacity(RING_LINES);
     try {
         server = std::make_unique<Server>(endpoint, MakeHandlers(state));
     } catch (...) {
         VideoCore::Nx2Debug::EndSession();
+        VideoCore::Nx2Debug::SetConsumerResolver(nullptr);
         Common::Log::SetRingCapacity(0);
         throw;
     }
@@ -1238,8 +1487,8 @@ Service::Service(System& system, std::string title, u64 program_id, const Endpoi
 Service::~Service() {
     state->stopping.store(true, std::memory_order_relaxed);
     VideoCore::Nx2Debug::EndSession();
+    VideoCore::Nx2Debug::SetConsumerResolver(nullptr);
     server.reset();
-    // A skip set left by a client does not outlive the boot it was made for.
     VideoCommon::NvnDrawProbe::Reset();
     Common::Log::SetRingCapacity(0);
 }
@@ -1274,4 +1523,4 @@ std::unique_ptr<Service> MaybeStartService(System& system, std::string title, u6
     }
 }
 
-} // namespace Core::Nx2Debug
+}

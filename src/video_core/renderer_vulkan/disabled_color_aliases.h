@@ -22,7 +22,6 @@ inline u8 DisabledColorAliases(const Tegra::Engines::Maxwell3D::Regs& regs) {
     if (!disabled || count < 2) {
         return 0;
     }
-    // The Vulkan backend binds RTs positionally. Don't infer the writer for a remapped MRT.
     for (size_t i = 0; i < count; ++i) {
         if (regs.rt_control.Map(i) != i) {
             return 0;
@@ -35,13 +34,10 @@ inline u8 DisabledColorAliases(const Tegra::Engines::Maxwell3D::Regs& regs) {
             continue;
         }
         for (size_t j = 0; j < count; ++j) {
-            // Keep all writers, or the first slot if the entire group is disabled.
             if (j >= i && (disabled & (1U << j))) {
                 continue;
             }
             const auto& b = regs.rt[j];
-            // FindRenderTargetView derives the mip from the address, and the layer range
-            // from the address and shape. Overlapping ranges alone are not duplicates.
             if (a.Address() == b.Address() && a.format == b.format && a.width == b.width &&
                 a.height == b.height && a.depth == b.depth && a.volume == b.volume &&
                 a.base_layer == b.base_layer && a.array_pitch == b.array_pitch &&
@@ -54,4 +50,4 @@ inline u8 DisabledColorAliases(const Tegra::Engines::Maxwell3D::Regs& regs) {
     return unused;
 }
 
-} // namespace Vulkan
+}

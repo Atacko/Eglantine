@@ -34,6 +34,7 @@ class GameCard;
 class GameListModel;
 class GameTree;
 class GameGrid;
+class FlatGameList;
 class GameListSearchField;
 class ControllerNavigation;
 class GameListWorker;
@@ -49,6 +50,7 @@ class HomeBackground;
 class HomeCustomizePanel;
 class HomeSidePanel;
 class HomeSurface;
+class HomeViewTransition;
 class QHBoxLayout;
 class QPropertyAnimation;
 class QThreadPool;
@@ -64,7 +66,7 @@ class System;
 namespace FileSys {
 class ManualContentProvider;
 class VfsFilesystem;
-} // namespace FileSys
+}
 
 enum class GameListOpenTarget {
     SaveData,
@@ -100,19 +102,16 @@ public:
 
     QStandardItemModel* GetModel() const;
 
-    /// Disables events from the emulated controller
     void UnloadController();
 
     void ResetViewMode();
 
     void ShowCustomizePanel(bool show);
-    /// Replaces a solid home background with the colour that suits the theme just applied.
     void ApplyThemeBackgroundColor(const QColor& color);
     void ShowGameDetails(const QModelIndex& index);
     void HideGameDetails();
-    /// Selects the game with this path and opens its sidebar, now and again after the next
-    /// repopulate (which replaces every row).
     void ShowGameDetailsForPath(const QString& path);
+    QString FindGamePathByProgramId(u64 program_id) const;
 
 public slots:
     void SetNupConversionRunning(bool running);
@@ -166,7 +165,6 @@ private slots:
 
 private:
     void SetupViews();
-    /// Brings the bar's view controls in line with the settings and the sort order.
     void SyncBar();
     void SetupScrollAnimation();
     bool eventFilter(QObject* obj, QEvent* event) override;
@@ -200,12 +198,9 @@ private:
     void UpdateViewTransparency();
     void LoadGameDetailsExtras(u64 program_id, const QString& path);
     GameDetailsInfo MakeDetailsInfo(const QModelIndex& selected, bool with_icon = true) const;
-    /// Wires the carousel's action tiles, which take the sidebar's place in that view.
     void ApplyDisabledAddOns(u64 program_id, const QString& path, const QStringList& disabled);
-    /// Re-reads one game's add-ons into its rows instead of rescanning the whole list.
     void RefreshAddOnsRow(u64 program_id, const QString& path);
     void UpdateControllerHints();
-    /// Docks the sidebars beside the games, or lays them over the games on narrow windows.
     void UpdatePanelPlacement();
 
     friend class GameListSearchField;
@@ -216,6 +211,8 @@ private:
     MainWindow* main_window = nullptr;
     QHBoxLayout* outer_layout = nullptr;
     HomeSurface* surface = nullptr;
+    HomeViewTransition* view_transition = nullptr;
+    FlatGameList* flat_model = nullptr;
     QVBoxLayout* layout = nullptr;
     HomeBackground* background = nullptr;
     HomeCustomizePanel* customize_panel = nullptr;

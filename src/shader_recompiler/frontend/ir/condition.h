@@ -44,7 +44,7 @@ private:
 
 std::string NameOf(Condition condition);
 
-} // namespace Shader::IR
+}
 
 template <>
 struct fmt::formatter<Shader::IR::Condition> {

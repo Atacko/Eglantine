@@ -13,4 +13,4 @@ VideoCore::Surface::PixelFormat PixelFormatFromTextureInfo(
     Tegra::Texture::ComponentType green_component, Tegra::Texture::ComponentType blue_component,
     Tegra::Texture::ComponentType alpha_component, bool is_srgb) noexcept;
 
-} // namespace VideoCommon
+}

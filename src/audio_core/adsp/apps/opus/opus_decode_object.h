@@ -21,7 +21,6 @@ class OpusDecodeObject {
 public:
     static u32 GetWorkBufferSize(u32 channel_count);
     static OpusDecodeObject& Initialize(u64 buffer, u64 buffer2);
-    /// Frees the host decoder state of every object.
     static void ReleaseAll();
 
     s32 InitializeDecoder(u32 sample_rate, u32 channel_count);
@@ -44,4 +43,4 @@ private:
 };
 static_assert(std::is_trivially_constructible_v<OpusDecodeObject>);
 
-} // namespace AudioCore::ADSP::OpusDecoder
+}

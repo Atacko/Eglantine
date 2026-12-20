@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The cost-split switch (nvn_costsplit.h): parsing, the slot schedule, what each mode does to a
-// draw or dispatch, the placement tally and the log lines. Pure logic, no device.
 
 #include <string>
 #include <utility>
@@ -46,7 +44,7 @@ struct Lines {
     }
 };
 
-} // namespace
+}
 
 TEST_CASE("NVN costsplit: switch parsing", "[nvn][costsplit]") {
     SECTION("class and start; default modes and period") {
@@ -65,7 +63,7 @@ TEST_CASE("NVN costsplit: switch parsing", "[nvn][costsplit]") {
         const Config config = MustParse("depth:100:vram,base,tri3,vram:900");
         CHECK(config.modes == std::vector<Mode>{Mode::Vram, Mode::Tri3});
         CHECK(config.period == 900);
-        CHECK(MustParse("depth:100::300").modes.size() == 5); // empty mode list: defaults
+        CHECK(MustParse("depth:100::300").modes.size() == 5);
         CHECK(MustParse("depth:100::300").period == 300);
     }
     SECTION("program class takes a hex hash") {
@@ -101,7 +99,6 @@ TEST_CASE("NVN costsplit: schedule interleaves base slots and skips the warm-up"
         REQUIRE(s.has_value());
         return *s;
     };
-    // base, vram, base, tri3, base, vram, ...
     const std::vector<Mode> expected{Mode::Base, Mode::Vram, Mode::Base, Mode::Tri3,
                                      Mode::Base, Mode::Vram};
     for (u64 i = 0; i < expected.size(); ++i) {
@@ -114,7 +111,6 @@ TEST_CASE("NVN costsplit: schedule interleaves base slots and skips the warm-up"
         CHECK(slot(1000 + i * 600 + WARMUP).measured);
         CHECK(slot(1000 + i * 600 + 599).index == i);
     }
-    // Short periods keep at least half of each slot.
     const Config short_period = MustParse("depth:0:vram:120");
     CHECK_FALSE(SlotAt(short_period, 59).value().measured);
     CHECK(SlotAt(short_period, 60).value().measured);
@@ -142,7 +138,6 @@ TEST_CASE("NVN costsplit: class predicates", "[nvn][costsplit]") {
     const Config all = MustParse("all:0");
     CHECK(DrawInClass(all, 0, false, hashes));
     CHECK(DispatchInClass(all, 0));
-    // Modes of the other kind leave the work as in base.
     CHECK(AppliesToDraws(Mode::Vram));
     CHECK(AppliesToDispatches(Mode::Vram));
     CHECK_FALSE(AppliesToDraws(Mode::NoGroups));
@@ -158,7 +153,7 @@ TEST_CASE("NVN costsplit: count modes clamp draws and dispatches", "[nvn][costsp
     CHECK(VertexCount(Mode::NoInst, 3000) == 3000);
     CHECK(Groups(Mode::NoGroups, {8, 4, 2}) == std::array<u32, 3>{0, 0, 0});
     CHECK(Groups(Mode::OneGroup, {8, 4, 2}) == std::array<u32, 3>{1, 1, 1});
-    CHECK(Groups(Mode::OneGroup, {0, 0, 0}) == std::array<u32, 3>{1, 1, 1}); // indirect
+    CHECK(Groups(Mode::OneGroup, {0, 0, 0}) == std::array<u32, 3>{1, 1, 1});
     CHECK(Groups(Mode::Vram, {8, 4, 2}) == std::array<u32, 3>{8, 4, 2});
 }
 
@@ -178,7 +173,6 @@ TEST_CASE("NVN costsplit: the per-kind vram modes copy one kind of data", "[nvn]
     CHECK_FALSE(CopiesToRing(Mode::VramVtx, Data::Uniform));
     CHECK(CopiesToRing(Mode::VramSsbo, Data::Storage));
     CHECK_FALSE(CopiesToRing(Mode::VramSsbo, Data::Index));
-    // Draw modes by name only: not in the default lists, not on dispatches.
     CHECK(AppliesToDraws(Mode::VramUbo));
     CHECK(AppliesToDraws(Mode::VramVtx));
     CHECK(AppliesToDraws(Mode::VramSsbo));
@@ -225,7 +219,7 @@ TEST_CASE("NVN costsplit: tally buckets per backing", "[nvn][costsplit]") {
     CHECK(line.find(" ssbo=1/0/0/1/1/0 ") != std::string::npos);
     CHECK(line.find(" bytes=512/3072/600/64 ") != std::string::npos);
     CHECK(line.find(" ring=device ") != std::string::npos);
-    CHECK(line.ends_with(" unclamped=1")); // 4 draws, 3 changed
+    CHECK(line.ends_with(" unclamped=1"));
 
     Tally merged;
     merged.Merge(stats.tally);
@@ -246,15 +240,12 @@ TEST_CASE("NVN costsplit: recorder sums slots and logs windows and run totals",
     recorder.SetSink(&Lines::Sink, &lines);
     CHECK_FALSE(recorder.Current().has_value());
 
-    // Presents 0..9: before the start. Then two slots (base, vram) and a third (base) started.
     for (u64 presents = 1; presents <= 10 + 2 * 120 + 70; ++presents) {
         const std::optional<Slot> slot = recorder.Current();
         if (slot && slot->measured) {
-            // Each measured frame: 100 class draws, 2 ms of replay time, one imported vertex range.
             recorder.Pending().draws += 100;
             recorder.Pending().cpu_ns += 2e6;
             recorder.Pending().tally.Note(Data::Vertex, Placement::Imported, 4096);
-            // The GPU side of the frame (completion thread, in order), base 8 ms, vram 2 ms.
             const double class_ns = slot->mode == Mode::Vram ? 2e6 : 8e6;
             recorder.AddGpu(slot->index, true, 20e6, class_ns, 3);
             recorder.ReportFinished(slot->index);
@@ -262,7 +253,6 @@ TEST_CASE("NVN costsplit: recorder sums slots and logs windows and run totals",
         recorder.OnPresent(presents);
     }
     CHECK(lines.Count("[nvn] costsplit schedule class=depth slot=") == 3);
-    // Slots 0 and 1 are finished: one line and one tally each, each followed by the totals.
     REQUIRE(lines.Count("scope=window") == 4);
     CHECK(lines.Count("[nvn] costsplit class=depth mode=base scope=window slot=0 start=10 "
                       "frames=60 busy_ms=20.000 class_ms=8.000 passes=3.0 draws=100.0 "
@@ -273,17 +263,14 @@ TEST_CASE("NVN costsplit: recorder sums slots and logs windows and run totals",
     CHECK(lines.Count("scope=window slot=1 start=130 frames=60 draws=6000 dispatches=0 "
                       "placement=none/imported/mirror/device/virtual/arena ubo=0/0/0/0/0/0 "
                       "vtx=0/60/0/0/0/0 ") == 1);
-    // Totals after slot 0 (base) and after slot 1 (base, vram).
     CHECK(lines.Count("[nvn] costsplit class=depth mode=base scope=run frames=60 ") == 2);
     CHECK(lines.Count("[nvn] costsplit class=depth mode=vram scope=run frames=60 ") == 1);
 
     recorder.ReportRun();
-    // The open slot 2 (base, 10 measured frames), then base and vram over the run.
     CHECK(lines.Count("[nvn] costsplit class=depth mode=base scope=window slot=2 start=250 "
                       "frames=10 ") == 1);
     CHECK(lines.Count("[nvn] costsplit tally class=depth mode=base scope=window slot=2 start=250 "
                       "frames=10 ") == 1);
-    // The last totals: base with slot 2, vram unchanged.
     CHECK(lines.Count("[nvn] costsplit class=depth mode=base scope=run frames=70 ") == 1);
     CHECK(lines.Count("[nvn] costsplit class=depth mode=vram scope=run frames=60 ") == 2);
     CHECK(lines.Count("[nvn] costsplit tally class=depth mode=base scope=run frames=70 ") == 1);

@@ -49,7 +49,6 @@ void EmitSignedSaturatedOp(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) 
         code.adc(overflow, 0);
     }
 
-    // overflow now contains 0x7F... if a was positive, or 0x80... if a was negative
 
     if constexpr (op == SaturationOp::Add) {
         code.add(result, addend);
@@ -103,7 +102,7 @@ void EmitUnsignedSaturatedOp(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst
     ctx.reg_alloc.DefineValue(code, inst, addend);
 }
 
-}  // anonymous namespace
+}
 
 void EmitX64::EmitSignedSaturatedAddWithFlag32(EmitContext& ctx, IR::Inst* inst) {
     EmitSignedSaturatedOp<SaturationOp::Add, 32, true>(code, ctx, inst);
@@ -125,7 +124,6 @@ void EmitX64::EmitSignedSaturation(EmitContext& ctx, IR::Inst* inst) {
             const auto no_overflow = IR::Value(false);
             overflow_inst->ReplaceUsesWith(no_overflow);
         }
-        // TODO: DefineValue directly on Argument
         const Xbyak::Reg64 result = ctx.reg_alloc.ScratchGpr(code);
         const Xbyak::Reg64 source = ctx.reg_alloc.UseGpr(code, args[0]);
         code.mov(result.cvt32(), source.cvt32());
@@ -141,15 +139,12 @@ void EmitX64::EmitSignedSaturation(EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Reg32 reg_a = ctx.reg_alloc.UseGpr(code, args[0]).cvt32();
     const Xbyak::Reg32 overflow = ctx.reg_alloc.ScratchGpr(code).cvt32();
 
-    // overflow now contains a value between 0 and mask if it was originally between {negative,positive}_saturated_value.
     code.lea(overflow, code.ptr[reg_a.cvt64() + negative_saturated_value]);
 
-    // Put the appropriate saturated value in result
     code.mov(result, reg_a);
     code.sar(result, 31);
     code.xor_(result, positive_saturated_value);
 
-    // Do the saturation
     code.cmp(overflow, mask);
     code.cmovbe(result, reg_a);
 
@@ -175,7 +170,6 @@ void EmitX64::EmitUnsignedSaturation(EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Reg32 reg_a = ctx.reg_alloc.UseGpr(code, args[0]).cvt32();
     const Xbyak::Reg32 overflow = ctx.reg_alloc.ScratchGpr(code).cvt32();
 
-    // Pseudocode: result = clamp(reg_a, 0, saturated_value);
     code.xor_(overflow, overflow);
     code.cmp(reg_a, saturated_value);
     code.mov(result, saturated_value);
@@ -303,4 +297,4 @@ void EmitX64::EmitUnsignedSaturatedSub64(EmitContext& ctx, IR::Inst* inst) {
     EmitUnsignedSaturatedOp<SaturationOp::Sub, 64>(code, ctx, inst);
 }
 
-}  // namespace Dynarmic::Backend::X64
+}

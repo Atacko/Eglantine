@@ -28,8 +28,6 @@
 #include "yuzu/game/home_background.h"
 #include "yuzu/loading_screen.h"
 
-// Mingw seems to not have QMovie at all. If QMovie is missing then use a single frame instead of an
-// showing the full animation
 #if !YUZU_QT_MOVIE_MISSING
 #include <QMovie>
 #endif
@@ -39,7 +37,6 @@ namespace {
 constexpr int IconSize = 128;
 constexpr int BarWidth = 420;
 constexpr int BarHeight = 6;
-// Builds that finish faster than this keep the busy bar, so a warm cache doesn't flash a counter.
 constexpr std::chrono::milliseconds BuildDetailDelay{300};
 constexpr std::chrono::milliseconds TextUpdateInterval{100};
 constexpr std::chrono::milliseconds RateSampleInterval{500};
@@ -101,9 +98,8 @@ QPixmap TransparentStartupFrame(const QImage& source) {
     return QPixmap::fromImage(image);
 }
 
-} // namespace
+}
 
-/// Thin rounded bar in the palette's highlight colour, with a sliding segment when busy.
 class LoadingProgressBar : public QWidget {
 public:
     explicit LoadingProgressBar(QWidget* parent) : QWidget(parent) {
@@ -147,7 +143,6 @@ protected:
         const QRectF track = rect();
         const qreal radius = track.height() / 2.0;
 
-        // Keep the highlight inside the rounded track while the busy segment slides over its ends.
         QPainterPath clip;
         clip.addRoundedRect(track, radius, radius);
         painter.setClipPath(clip);
@@ -159,8 +154,6 @@ protected:
         if (busy_animation.state() == QAbstractAnimation::Running) {
             const qreal segment = track.width() * 0.3;
             const qreal phase = busy_animation.currentValue().toReal();
-            // Travel from just outside the left end to just outside the right one, so the loop
-            // restart happens off-screen instead of jumping back to the left edge.
             fill.setLeft(-segment + (track.width() + segment) * phase);
             fill.setWidth(segment);
         } else {
@@ -178,7 +171,6 @@ private:
     qreal fraction = 0.0;
 };
 
-/// Holds the faded content and paints the game's custom banner, if it has one, behind it.
 class LoadingBackdrop : public QWidget {
 public:
     using QWidget::QWidget;
@@ -202,7 +194,6 @@ protected:
             QPainter p(&cached);
             p.setRenderHint(QPainter::SmoothPixmapTransform);
             HomeBackground::PaintCover(p, rect(), image);
-            // Keep the title and progress text readable on any artwork.
             const QColor window = palette().color(QPalette::Window);
             QColor scrim = window;
             scrim.setAlpha(150);
@@ -234,8 +225,6 @@ LoadingScreen::LoadingScreen(QWidget* parent)
     : QWidget(parent), previous_stage(VideoCore::LoadCallbackStage::Complete) {
     setMinimumSize(Layout::MinimumSize::Width, Layout::MinimumSize::Height);
 
-    // The opacity effect sits on an inner widget so the fade reveals this widget's own
-    // background instead of the parent's.
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     fade_parent = new LoadingBackdrop(this);
@@ -291,7 +280,6 @@ LoadingScreen::LoadingScreen(QWidget* parent)
     fadeout_animation->setEndValue(0);
     fadeout_animation->setEasingCurve(QEasingCurve::OutCubic);
 
-    // After the fade completes, hide the widget and reset the opacity
     connect(fadeout_animation.get(), &QPropertyAnimation::finished, [this] {
         hide();
         opacity_effect->setOpacity(1);
@@ -391,7 +379,6 @@ void LoadingScreen::OnLoadProgress(VideoCore::LoadCallbackStage stage, std::size
         last_text_update = {};
         pipelines_per_second = 0.0;
     }
-    // Nothing cached, or a build quick enough that a counter would only flash.
     if (total == 0 || now - build_start < BuildDetailDelay) {
         ShowBusy(tr("Loading…"));
         return;
@@ -409,7 +396,6 @@ void LoadingScreen::OnLoadProgress(VideoCore::LoadCallbackStage stage, std::size
     }
 
     progress_bar->SetProgress(value, total);
-    // Pipelines report from worker threads, often thousands per second.
     if (value < total && now - last_text_update < TextUpdateInterval) {
         return;
     }
@@ -442,7 +428,6 @@ QString LoadingScreen::FormatRemaining(std::chrono::seconds remaining) const {
         return tr("a few seconds left");
     }
     if (secs < 60) {
-        // Round to 5 s so the label doesn't tick every update.
         return tr("about %1 s left").arg((secs + 4) / 5 * 5);
     }
     const auto minutes = (secs + 30) / 60;

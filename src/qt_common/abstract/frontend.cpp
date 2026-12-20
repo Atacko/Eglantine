@@ -24,4 +24,4 @@ const QString GetExistingDirectory(const QString& caption, const QString& dir) {
     return QFileDialog::getExistingDirectory(rootObject, caption, dir);
 }
 
-} // namespace QtCommon::Frontend
+}

@@ -32,8 +32,6 @@ enum ReadKind : u8 {
     Replacement,
 };
 
-// Past this, the least recently used translations are dropped down to EvictTo (translations hold
-// program metadata and SPIR-V).
 constexpr size_t MaxBytes = 256ULL << 20;
 constexpr size_t EvictTo = MaxBytes / 4 * 3;
 
@@ -53,7 +51,7 @@ u64 EncodeReplacement(const std::optional<Shader::ReplaceConstant>& value) {
     return value ? (u64{1} << 32) | static_cast<u32>(*value) : 0;
 }
 
-} // Anonymous namespace
+}
 
 StageCache::Recorder::Recorder(Shader::Environment& inner_) : inner{inner_} {
     sph = inner.SPH();
@@ -66,7 +64,6 @@ StageCache::Recorder::Recorder(Shader::Environment& inner_) : inner{inner_} {
 }
 
 u64 StageCache::Recorder::Log(u8 kind, u32 a, u32 b, u32 c, u64 value) {
-    // Only first reads: within one translation a repeated read gives the same answer.
     const u64 id = Common::CityHash64(reinterpret_cast<const char*>(std::array<u32, 4>{kind, a, b, c}.data()),
                                       sizeof(u32) * 4);
     if (logged.insert(id).second) {
@@ -150,8 +147,6 @@ void StageCache::Recorder::Dump(u64 pipeline_hash, u64 shader_hash) {
 }
 
 StageCache::StageCache() {
-    // EDEN_NX2_STAGE_CACHE=0 translates every stage again; =verify also builds every reused stage
-    // and compares the SPIR-V.
     const char* const value = std::getenv("EDEN_NX2_STAGE_CACHE");
     enabled = value == nullptr || value[0] != '0';
     verify = enabled && value != nullptr && std::string_view{value} == "verify";
@@ -177,7 +172,6 @@ std::vector<u8> StageCache::Signature(Shader::Environment& env, u64 unique_hash,
     writer.Put(env.SharedMemorySize());
     writer.Put(env.WorkgroupSize());
     writer.Put(env.HasHLEMacroState());
-    // What the recompiler reads from the settings, which can change during a session.
     const auto& resolution = Settings::values.resolution_info;
     writer.Put(resolution.up_scale);
     writer.Put(resolution.down_shift);
@@ -187,6 +181,9 @@ std::vector<u8> StageCache::Signature(Shader::Environment& env, u64 unique_hash,
     writer.Put(Settings::values.renderer_debug.GetValue());
     writer.Put(Settings::values.disable_shader_loop_safety_checks.GetValue());
     writer.Put(Settings::values.fix_bloom_effects.GetValue());
+    if (resolution.down_divisor != 1) {
+        writer.Put(resolution.down_divisor);
+    }
     return std::move(writer.bytes);
 }
 
@@ -289,8 +286,6 @@ std::shared_ptr<const StageCache::Translation> StageCache::Find(const std::vecto
         }
         bool same = true;
         try {
-            // In the order translation read them: up to the first difference, every read is one
-            // translating here would make too.
             for (const Translation::Read& read : candidate->reads) {
                 u64 value{};
                 switch (read.kind) {
@@ -325,7 +320,6 @@ std::shared_ptr<const StageCache::Translation> StageCache::Find(const std::vecto
                 }
             }
         } catch (const Shader::Exception&) {
-            // A disk cache environment that never recorded this read.
             same = false;
         }
         if (same) {
@@ -363,7 +357,6 @@ void StageCache::Insert(std::shared_ptr<Translation> translation,
     {
         std::scoped_lock lock{mutex};
         auto& bucket{translations[hash]};
-        // Another thread translated the same stage meanwhile: keep one, with both emissions.
         for (const auto& candidate : bucket) {
             if (same_reads(*candidate)) {
                 existing = candidate;
@@ -407,7 +400,6 @@ void StageCache::Account(const Translation& translation, size_t added) {
     if (bytes <= MaxBytes) {
         return;
     }
-    // Translations in use elsewhere stay alive through their shared pointers.
     struct Entry {
         u64 last_used;
         u64 hash;
@@ -426,7 +418,6 @@ void StageCache::Account(const Translation& translation, size_t added) {
         if (bytes <= EvictTo) {
             break;
         }
-        // Read the size first: erasing may destroy the translation.
         const size_t size = entry.translation->bytes.load(std::memory_order_relaxed);
         auto& bucket{translations[entry.hash]};
         std::erase_if(bucket, [&](const auto& candidate) {
@@ -445,7 +436,6 @@ void StageCache::Account(const Translation& translation, size_t added) {
 
 std::vector<u8> StageCache::RuntimeKey(const Shader::RuntimeInfo& info,
                                        const Shader::Backend::Bindings& bindings) {
-    // Every field of RuntimeInfo: one left out would let different SPIR-V share a key.
     Writer writer;
     writer.Put(bindings);
     writer.Put(info.generic_input_types);
@@ -461,6 +451,7 @@ std::vector<u8> StageCache::RuntimeKey(const Shader::RuntimeInfo& info,
     writer.Put(info.clip_distance_varying_input);
     writer.Put(info.clip_distance_varying_output);
     writer.Put(info.mesh_as_compute);
+    writer.Put(info.mesh_has_task);
     writer.Put(static_cast<u32>(info.screen_linear_generics.to_ulong()));
     writer.Put(static_cast<u32>(info.previous_stage_legacy_stores_mapping.size()));
     for (const auto& [from, to] : info.previous_stage_legacy_stores_mapping) {
@@ -494,6 +485,7 @@ std::vector<u8> StageCache::RuntimeKey(const Shader::RuntimeInfo& info,
     writer.Put(info.color_output_types);
     writer.Put(info.dual_source_blend);
     writer.Put(info.nan_safe_min_max);
+    writer.Put(info.strict_fp_contraction);
     return std::move(writer.bytes);
 }
 
@@ -565,4 +557,4 @@ void StageCache::Log() {
                     : std::string{});
 }
 
-} // namespace VideoCommon
+}

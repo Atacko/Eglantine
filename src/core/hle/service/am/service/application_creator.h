@@ -27,4 +27,4 @@ private:
     WindowSystem& m_window_system;
 };
 
-} // namespace Service::AM
+}

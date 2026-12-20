@@ -17,4 +17,4 @@ ChannelInfo::ChannelInfo(Tegra::Control::ChannelState& channel_state)
 
 template class VideoCommon::ChannelSetupCaches<VideoCommon::ChannelInfo>;
 
-} // namespace VideoCommon
+}

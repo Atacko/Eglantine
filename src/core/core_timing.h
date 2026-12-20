@@ -13,7 +13,9 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <vector>
 
 #include <boost/heap/fibonacci_heap.hpp>
 
@@ -23,22 +25,33 @@
 
 namespace Core::Timing {
 
-/// A callback that may be scheduled for a particular core timing event.
 using TimedCallback = std::function<std::optional<std::chrono::nanoseconds>(
     s64 time, std::chrono::nanoseconds ns_late)>;
 
-/// Contains the characteristics of a particular event.
 struct EventType {
     explicit EventType(TimedCallback&& callback_, std::string&& name_)
         : callback{std::move(callback_)}, name{std::move(name_)}, sequence_number{0} {}
 
-    /// The event's callback function.
     TimedCallback callback;
-    /// A pointer to the name of the event.
     const std::string name;
-    /// A monotonic sequence number, incremented when this event is
-    /// changed externally.
     size_t sequence_number;
+};
+
+struct EventSnapshot {
+    std::string name;
+    u32 instance_index = 0;
+    s64 time = 0;
+    u64 fifo_order = 0;
+    s64 reschedule_time = 0;
+};
+
+struct TimingStateSnapshot {
+    u64 cpu_ticks = 0;
+    s64 downcount = 0;
+    s64 global_timer = 0;
+    u64 event_fifo_id = 0;
+    s64 pause_end_time = 0;
+    std::vector<EventSnapshot> events;
 };
 
 enum class UnscheduleEventType {
@@ -46,18 +59,6 @@ enum class UnscheduleEventType {
     NoWait,
 };
 
-/**
- * This is a system to schedule events into the emulated machine's future. Time is measured
- * in main CPU clock cycles.
- *
- * To schedule an event, you first have to register its type. This is where you pass in the
- * callback. You then schedule events using the type ID you get back.
- *
- * The s64 ns_late that the callbacks get is how many ns late it was.
- * So to schedule a new event on a regular basis:
- * inside callback:
- *   ScheduleEvent(period_in_ns - ns_late, callback, "whatever")
- */
 class CoreTiming {
 public:
     CoreTiming();
@@ -69,41 +70,39 @@ public:
     CoreTiming& operator=(const CoreTiming&) = delete;
     CoreTiming& operator=(CoreTiming&&) = delete;
 
-    /// CoreTiming begins at the boundary of timing slice -1. An initial call to Advance() is
-    /// required to end slice - 1 and start slice 0 before the first cycle of code is executed.
     void Initialize(std::function<void()>&& on_thread_init_);
 
-    /// Clear all pending events. This should ONLY be done on exit.
     void ClearPendingEvents();
 
-    /// Sets if emulation is multicore or single core, must be set before Initialize
+    [[nodiscard]] bool IsMulticore() const {
+        return is_multicore;
+    }
+
     void SetMulticore(bool is_multicore_) {
         is_multicore = is_multicore_;
     }
 
-    /// Pauses/Unpauses the execution of the timer thread.
     void Pause(bool is_paused);
 
-    /// Pauses/Unpauses the execution of the timer thread and waits until paused.
     void SyncPause(bool is_paused);
 
-    /// Checks if core timing is running.
     bool IsRunning() const;
 
-    /// Checks if the timer thread has started.
+    void RequestStop();
+
+    bool IsStopRequested() const {
+        return stop_requested.load(std::memory_order_acquire);
+    }
+
     bool HasStarted() const {
         return has_started;
     }
 
-    /// Checks if there are any pending time events.
     bool HasPendingEvents() const;
 
-    /// Schedules an event in core timing
     void ScheduleEvent(std::chrono::nanoseconds ns_into_future,
                        const std::shared_ptr<EventType>& event_type, bool absolute_time = false);
 
-    /// Schedules an event which will automatically re-schedule itself with the given time, until
-    /// unscheduled
     void ScheduleLoopingEvent(std::chrono::nanoseconds start_time,
                               std::chrono::nanoseconds resched_time,
                               const std::shared_ptr<EventType>& event_type,
@@ -114,25 +113,57 @@ public:
 
     void AddTicks(u64 ticks_to_add);
 
+    void AddExecutedCycles(u64 cycles);
+
+    void SetExactCycles(bool exact) {
+        exact_cycles = exact;
+    }
+
+    u64 CycleRemainder() const {
+        return cycle_remainder;
+    }
+
+    u64 ExecutedCycles() const {
+        return cpu_ticks.load(std::memory_order_relaxed) * 6 + cycle_remainder;
+    }
+
     void ResetTicks();
 
     void Idle();
+
+    bool SkipToNextEvent();
+
+    std::optional<s64> NextEventTime() const;
+    std::chrono::nanoseconds HostSafeNow() const;
+
+    std::string NextEventName() const;
 
     s64 GetDowncount() const noexcept {
         return downcount;
     }
 
-    /// Returns the current CNTPCT tick value.
     u64 GetClockTicks() const;
 
-    /// Returns the current GPU tick value.
     u64 GetGPUTicks() const;
 
     [[nodiscard]] std::chrono::microseconds GetGlobalTimeUs() const noexcept;
     [[nodiscard]] std::chrono::nanoseconds GetGlobalTimeNs() const noexcept;
 
-    /// Checks for events manually and returns time in nanoseconds for next event, threadsafe.
+    [[nodiscard]] u64 LastResumeTick() const noexcept {
+        return static_cast<u64>(pause_end_time.load(std::memory_order_relaxed));
+    }
+
     std::optional<s64> Advance();
+
+    [[nodiscard]] TimingStateSnapshot CaptureState() const;
+
+    [[nodiscard]] bool RestoreState(const TimingStateSnapshot& snapshot,
+                                    std::string* out_missing_event = nullptr);
+
+    [[nodiscard]] static std::shared_ptr<EventType> FindEventType(std::string_view name,
+                                                                  std::size_t instance_index = 0);
+
+    [[nodiscard]] static std::size_t CountEventTypes(std::string_view name);
 
 #ifdef _WIN32
     void SetTimerResolutionNs(std::chrono::nanoseconds ns);
@@ -149,30 +180,25 @@ public:
     s64 timer_resolution_ns;
 #endif
     u64 event_fifo_id = 0;
-    s64 pause_end_time{};
-    /// Cycle timing
-    u64 cpu_ticks{};
+    std::atomic<s64> pause_end_time{};
+    std::atomic<u64> cpu_ticks{};
     s64 downcount{};
+    u64 cycle_remainder{};
+    bool exact_cycles{};
     Common::Event event{};
     Common::Event pause_event{};
     std::function<void()> on_thread_init{};
     std::jthread timer_thread;
     mutable std::mutex basic_lock;
-    std::mutex advance_lock;
+    mutable std::mutex advance_lock;
     std::atomic<bool> paused{};
     std::atomic<bool> paused_set{};
     std::atomic<bool> wait_set{};
     std::atomic<bool> has_started{};
+    std::atomic<bool> stop_requested{};
     bool is_multicore{};
 };
 
-/// Creates a core timing event with the given name and callback.
-///
-/// @param name     The name of the core timing event to create.
-/// @param callback The callback to execute for the event.
-///
-/// @returns An EventType instance representing the created event.
-///
 std::shared_ptr<EventType> CreateEvent(std::string name, TimedCallback&& callback);
 
-} // namespace Core::Timing
+}

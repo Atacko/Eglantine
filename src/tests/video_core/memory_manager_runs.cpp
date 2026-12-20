@@ -14,6 +14,8 @@
 #include "core/core.h"
 #include "core/device_memory.h"
 #include "tests/core/system_test_context.h"
+#include "video_core/control/channel_state.h"
+#include "video_core/dma_pusher.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/rasterizer_interface.h"
@@ -64,7 +66,7 @@ public:
     void AccelerateInlineToMemory(GPUVAddr, size_t, std::span<const u8>) override {}
 };
 
-} // namespace
+}
 
 TEST_CASE("MaxContinuousRange from the mapping runs matches the page walk", "[memory_manager]") {
     REQUIRE(VideoCommon::Nx2Perf::Enabled());
@@ -97,7 +99,6 @@ TEST_CASE("MaxContinuousRange from the mapping runs matches the page walk", "[me
                 memory.GetSubmappedRangeUncached(address, size));
     };
 
-    // Known answers first, so the comparison isn't between two zeros.
     memory.Map(window, 0x1000'0000, 4 * big_page, Tegra::PTEKind::PITCH, true);
     memory.Map(window + 4 * big_page, 0x1000'0000 + 4 * big_page, 3 * small_page,
                Tegra::PTEKind::PITCH, false);
@@ -121,7 +122,6 @@ TEST_CASE("MaxContinuousRange from the mapping runs matches the page walk", "[me
         GPUVAddr address = window + random(window_size / granule) * granule;
         u64 size = (1 + random(64)) * granule;
         if (random(8) == 0) {
-            // Unaligned to the page size the operation uses (mapped by whole pages anyway).
             address = window + random(window_size / small_page) * small_page;
             size = (1 + random(256)) * small_page;
         }
@@ -133,7 +133,6 @@ TEST_CASE("MaxContinuousRange from the mapping runs matches the page walk", "[me
         case 0:
         case 1:
         case 2:
-            // Continues the last device range: merges with a neighbour mapped just before.
             memory.Map(address, next_device, size, pte_kind, big);
             next_device += size;
             break;
@@ -144,7 +143,6 @@ TEST_CASE("MaxContinuousRange from the mapping runs matches the page walk", "[me
             next_device += size;
             break;
         case 5:
-            // Remaps over the same GPU range with the device range shifted by a page.
             memory.Map(address, next_device + small_page, size, pte_kind, big);
             break;
         case 6:
@@ -190,13 +188,89 @@ TEST_CASE("MaxContinuousRange from the mapping runs matches the page walk", "[me
         check(address, size);
     }
 
-    // Mappings at the top of the address space.
     memory.Map(address_space_end - 2 * big_page, 0x3000'0000, 2 * big_page, Tegra::PTEKind::PITCH,
                true);
     for (const u64 back : {u64{1}, u64{0x10}, big_page, 2 * big_page}) {
         check(address_space_end - back, back);
         check(address_space_end - back, back + 1);
     }
+}
+
+TEST_CASE("GPU address translations follow page remaps and holes", "[memory_manager]") {
+    const bool native = GENERATE(false, true);
+    const u64 big_bits = GENERATE(16ULL, 17ULL);
+    CAPTURE(native, big_bits);
+    ScopedSystemTestContext context;
+    Core::System system;
+    Core::DeviceMemory physical;
+    Tegra::MaxwellDeviceMemoryManager device_memory{physical};
+    NullRasterizer rasterizer;
+    Tegra::MemoryManager memory{system, device_memory, 32, 1ULL << 31, big_bits};
+    memory.BindRasterizer(&rasterizer);
+    if (native) {
+        memory.EnableNativeTiling();
+    }
+
+    constexpr GPUVAddr base = 0x4000'0000;
+    constexpr DAddr first = 0x1000'0000;
+    constexpr DAddr second = 0x2000'0000;
+    constexpr u64 small_page = 0x1000;
+    const u64 big_page = 1ULL << big_bits;
+    const GPUVAddr next = base + big_page;
+    memory.Map(base, first, big_page, Tegra::PTEKind::PITCH, true);
+    memory.Map(next, second, small_page, Tegra::PTEKind::PITCH, false);
+    CHECK(memory.GpuToCpuAddress(next - 1) == first + big_page - 1);
+    CHECK(memory.GpuToCpuAddress(next + 17) == second + 17);
+    CHECK_FALSE(memory.GpuToCpuAddress(next + small_page));
+    CHECK_FALSE(memory.GpuToCpuAddress(base + (1ULL << 32)));
+
+    memory.Map(base, second, big_page, Tegra::PTEKind::PITCH, true);
+    memory.Map(next, first, small_page, Tegra::PTEKind::PITCH, false);
+    CHECK(memory.GpuToCpuAddress(next - 1) == second + big_page - 1);
+    CHECK(memory.GpuToCpuAddress(next + 17) == first + 17);
+    memory.MapSparse(base, big_page, true);
+    memory.Unmap(next, small_page);
+    CHECK_FALSE(memory.GpuToCpuAddress(next - 1));
+    CHECK_FALSE(memory.GpuToCpuAddress(next + 17));
+}
+
+TEST_CASE("Command snapshots refresh the interrupted entry and all subsequent entries",
+          "[memory_manager][gpu_split_dispatch]") {
+    ScopedSystemTestContext context;
+    Core::System system;
+    Core::DeviceMemory physical;
+    Tegra::MaxwellDeviceMemoryManager device_memory{physical};
+    NullRasterizer rasterizer;
+    Tegra::MemoryManager memory{system, device_memory, 32, 1ULL << 31, 16};
+    memory.BindRasterizer(&rasterizer);
+    Tegra::Control::ChannelState channel{0};
+    Tegra::DmaPusher pusher{system, memory, channel};
+    constexpr GPUVAddr window = 0x4000'0000;
+    memory.MapSparse(window, 0x10000, true);
+
+    Tegra::CommandList list{3};
+    for (size_t i = 0; i < list.command_lists.size(); ++i) {
+        list.command_lists[i].addr.Assign(window + i * 8);
+        list.command_lists[i].size.Assign(2);
+    }
+    list.submitted_offsets = {0, 2, 4};
+    list.submitted_words.resize(6, Tegra::CommandHeader{.argument = 0xfeed});
+    list.deferred_entries = {1, 2};
+    list.front_deferred_cursor = 1;
+    list.front_deferred_index = 1;
+    pusher.RefreshSnapshot(list, 2, 1);
+    REQUIRE(list.snapshot_suspensions == 2);
+    REQUIRE(list.deferred_entries.empty());
+    REQUIRE(list.front_deferred_cursor == 0);
+    REQUIRE(list.front_deferred_index == 0);
+    for (size_t i = 0; i < list.submitted_words.size(); ++i) {
+        REQUIRE(list.submitted_words[i].argument == (i < 2 ? 0xfeedU : 0U));
+    }
+
+    pusher.RefreshSnapshot(list, 4);
+    REQUIRE(list.snapshot_suspensions == 4);
+    REQUIRE(list.submitted_words[0].argument == 0);
+    REQUIRE(list.submitted_words[1].argument == 0);
 }
 
 TEST_CASE("ReadU32 with a page cache reads what Read<u32> reads", "[memory_manager]") {
@@ -210,7 +284,6 @@ TEST_CASE("ReadU32 with a page cache reads what Read<u32> reads", "[memory_manag
 
     constexpr GPUVAddr window = 0x4000'0000;
     constexpr u64 small_page = 0x1000;
-    // Two pages next to each other in GPU space but not in device memory, then a hole.
     memory.Map(window, 0x1000'0000, small_page, Tegra::PTEKind::PITCH, false);
     memory.Map(window + small_page, 0x3000'0000, small_page, Tegra::PTEKind::PITCH, false);
     for (u64 offset = 0; offset < 2 * small_page; offset += sizeof(u32)) {
@@ -218,7 +291,6 @@ TEST_CASE("ReadU32 with a page cache reads what Read<u32> reads", "[memory_manag
     }
 
     Tegra::MemoryManager::ReadPageCache cache{};
-    // In order, back and forth between the pages, across the boundary and into the hole.
     for (const u64 offset : {u64{0}, u64{4}, u64{0xffc}, u64{0x1000}, u64{0x10}, u64{0x1ffc},
                              u64{0xffe}, u64{0x1ffe}, u64{0x2000}, u64{0x8}}) {
         CAPTURE(offset);
@@ -247,12 +319,10 @@ TEST_CASE("MemoryManager: IsMappedContinuouslyTo matches direct check across big
         return memory.IsContinuousRange(gpu, size) && memory.GpuToCpuAddress(gpu) == dev;
     };
 
-    // Unmapped initially
     CHECK_FALSE(memory.IsMappedContinuouslyTo(base, dev_a, small_page));
     CHECK(memory.IsMappedContinuouslyTo(base, dev_a, small_page) ==
           expected(base, dev_a, small_page));
 
-    // Multi-big-page contiguous region
     memory.Map(base, dev_a, 3 * big_page, Tegra::PTEKind::PITCH, true);
     for (const auto& [gpu, dev, size] : {
              std::tuple<GPUVAddr, DAddr, size_t>{base, dev_a, big_page},
@@ -267,10 +337,8 @@ TEST_CASE("MemoryManager: IsMappedContinuouslyTo matches direct check across big
         CHECK(memory.IsMappedContinuouslyTo(gpu, dev, size) == expected(gpu, dev, size));
     }
 
-    // Small-page contiguous, non-contiguous, and mixed big+small contiguous mappings
     constexpr GPUVAddr small_base = base + 5 * big_page;
     memory.Map(small_base, dev_b, 4 * small_page, Tegra::PTEKind::PITCH, false);
-    // Disjoint next small page
     memory.Map(small_base + 4 * small_page, dev_a, small_page, Tegra::PTEKind::PITCH, false);
     CHECK(memory.IsMappedContinuouslyTo(small_base, dev_b, 4 * small_page) ==
           expected(small_base, dev_b, 4 * small_page));
@@ -279,9 +347,6 @@ TEST_CASE("MemoryManager: IsMappedContinuouslyTo matches direct check across big
     CHECK(memory.IsMappedContinuouslyTo(small_base, dev_b, 5 * small_page) ==
           expected(small_base, dev_b, 5 * small_page));
 
-    // Gap at small_base + 5*small_page, then contiguous big page at +big_page? No, small_base is
-    // big-page aligned: map small_base + 16*small_page (= +1 big_page) as big page at dev_c, and fill
-    // [small_base + 4*small_page, small_base + big_page) contiguously from dev_b + 4*small_page.
     memory.Map(small_base + 4 * small_page, dev_b + 4 * small_page, 12 * small_page,
                Tegra::PTEKind::PITCH, false);
     memory.Map(small_base + big_page, dev_c, big_page, Tegra::PTEKind::PITCH, true);
@@ -289,13 +354,11 @@ TEST_CASE("MemoryManager: IsMappedContinuouslyTo matches direct check across big
     CHECK(memory.IsMappedContinuouslyTo(small_base, dev_b, 2 * big_page) ==
           expected(small_base, dev_b, 2 * big_page));
 
-    // Sparse reserved gap inside range
     constexpr GPUVAddr sparse_base = base + 8 * big_page;
     memory.MapSparse(sparse_base, big_page, true);
     CHECK_FALSE(memory.IsMappedContinuouslyTo(sparse_base, 0, big_page));
     CHECK_FALSE(memory.IsMappedContinuouslyTo(sparse_base, 0, 0));
 
-    // Device address outside MaxwellDeviceMemoryManager::AS_BITS
     constexpr DAddr invalid_dev = DAddr{1} << Tegra::MaxwellDeviceMemoryManager::AS_BITS;
     CHECK_FALSE(memory.IsMappedContinuouslyTo(base, invalid_dev, small_page));
 }

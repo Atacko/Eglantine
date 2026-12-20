@@ -35,7 +35,6 @@
 #include "dynarmic/ir/location_descriptor.h"
 #include "dynarmic/ir/opcodes.h"
 
-// Must be declared last for all necessary operator<< to be declared prior to this.
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 
@@ -84,7 +83,6 @@ bool ShouldTestInst(u32 instruction, u32 pc, bool is_thumb, bool is_last_inst, A
         case IR::Opcode::A32CoprocLoadWords:
         case IR::Opcode::A32CoprocStoreWords:
             return false;
-        // Currently unimplemented in Unicorn
         case IR::Opcode::FPVectorRecipEstimate16:
         case IR::Opcode::FPVectorRSqrtEstimate16:
         case IR::Opcode::VectorPolynomialMultiplyLong64:
@@ -113,35 +111,24 @@ u32 GenRandomArmInst(u32 pc, bool is_last_inst) {
         std::vector<InstructionGenerator> generators;
         std::vector<InstructionGenerator> invalid;
 
-        // List of instructions not to test
         static constexpr std::array do_not_test{
-            // Translating load/stores
             "arm_LDRBT", "arm_LDRBT", "arm_LDRHT", "arm_LDRHT", "arm_LDRSBT", "arm_LDRSBT", "arm_LDRSHT", "arm_LDRSHT", "arm_LDRT", "arm_LDRT",
             "arm_STRBT", "arm_STRBT", "arm_STRHT", "arm_STRHT", "arm_STRT", "arm_STRT",
-            // Exclusive load/stores
             "arm_LDREXB", "arm_LDREXD", "arm_LDREXH", "arm_LDREX", "arm_LDAEXB", "arm_LDAEXD", "arm_LDAEXH", "arm_LDAEX",
             "arm_STREXB", "arm_STREXD", "arm_STREXH", "arm_STREX", "arm_STLEXB", "arm_STLEXD", "arm_STLEXH", "arm_STLEX",
             "arm_SWP", "arm_SWPB",
-            // Elevated load/store multiple instructions.
             "arm_LDM_eret", "arm_LDM_usr",
             "arm_STM_usr",
-            // Hint instructions
             "arm_NOP", "arm_PLD_imm", "arm_PLD_reg", "arm_SEV",
             "arm_WFE", "arm_WFI", "arm_YIELD",
-            // E, T, J
             "arm_BLX_reg", "arm_BLX_imm", "arm_BXJ", "arm_SETEND",
-            // Coprocessor
             "arm_CDP", "arm_LDC", "arm_MCR", "arm_MCRR", "arm_MRC", "arm_MRRC", "arm_STC",
-            // System
             "arm_CPS", "arm_RFE", "arm_SRS",
-            // Undefined
             "arm_UDF",
-            // FPSCR is inaccurate
             "vfp_VMRS",
-            // Incorrect Unicorn implementations
-            "asimd_VRECPS",         // Unicorn does not fuse the multiply and subtraction, resulting in being off by 1ULP.
-            "asimd_VRSQRTS",        // Unicorn does not fuse the multiply and subtraction, resulting in being off by 1ULP.
-            "vfp_VCVT_from_fixed",  // Unicorn does not do round-to-nearest-even for this instruction correctly.
+            "asimd_VRECPS",
+            "asimd_VRSQRTS",
+            "vfp_VCVT_from_fixed",
         };
 
         for (const auto& [fn, bitstring] : list) {
@@ -195,13 +182,11 @@ std::vector<u16> GenRandomThumbInst(u32 pc, bool is_last_inst, A32::ITState it_s
         std::vector<InstructionGenerator> generators;
         std::vector<InstructionGenerator> invalid;
 
-        // List of instructions not to test
         static constexpr std::array do_not_test{
             "thumb16_BKPT",
             "thumb16_IT",
             "thumb16_SETEND",
 
-            // Exclusive load/stores
             "thumb32_LDREX",
             "thumb32_LDREXB",
             "thumb32_LDREXD",
@@ -211,20 +196,16 @@ std::vector<u16> GenRandomThumbInst(u32 pc, bool is_last_inst, A32::ITState it_s
             "thumb32_STREXD",
             "thumb32_STREXH",
 
-            // FPSCR is inaccurate
             "vfp_VMRS",
 
-            // Unicorn is incorrect?
             "thumb32_MRS_reg",
             "thumb32_MSR_reg",
 
-            // Unicorn has incorrect implementation (incorrect rounding and unsets CPSR.T??)
             "vfp_VCVT_to_fixed",
             "vfp_VCVT_from_fixed",
-            "asimd_VRECPS",   // Unicorn does not fuse the multiply and subtraction, resulting in being off by 1ULP.
-            "asimd_VRSQRTS",  // Unicorn does not fuse the multiply and subtraction, resulting in being off by 1ULP.
+            "asimd_VRECPS",
+            "asimd_VRSQRTS",
 
-            // Coprocessor
             "thumb32_CDP",
             "thumb32_LDC",
             "thumb32_MCR",
@@ -261,7 +242,7 @@ std::vector<u16> GenRandomThumbInst(u32 pc, bool is_last_inst, A32::ITState it_s
             } else if (bitstring.substr(0, 8) == "11110100") {
                 bitstring.replace(0, 8, "11111001");
             } else {
-                UNREACHABLE(); // "Unhandled ASIMD instruction: {} {}", fn, bs);
+                UNREACHABLE();
             }
             if (std::find(do_not_test.begin(), do_not_test.end(), fn) != do_not_test.end()) {
                 invalid.emplace_back(InstructionGenerator{bitstring.c_str()});
@@ -337,77 +318,20 @@ static void RunTestInstance(Dynarmic::A32::Jit& jit,
     jit_env.ticks_left = ticks_left;
     CheckedRun([&]() { jit.Run(); });
 
-    uni_env.ticks_left = instructions.size();  // Unicorn counts thumb instructions weirdly.
+    uni_env.ticks_left = instructions.size();
     uni.Run();
 
-    // SCOPE_FAIL {
-    //     fmt::print("Instruction Listing:\n");
-    //     fmt::print("{}\n", Common::DisassembleAArch32(std::is_same_v<TestEnv, ThumbTestEnv>, initial_pc, (const u8*)instructions.data(), instructions.size() * sizeof(instructions[0])));
 
-    //     fmt::print("Initial register listing:\n");
-    //     for (size_t i = 0; i < regs.size(); ++i) {
-    //         fmt::print("{:3s}: {:08x}\n", static_cast<A32::Reg>(i), regs[i]);
-    //     }
-    //     for (size_t i = 0; i < vecs.size(); ++i) {
-    //         fmt::print("{:3s}: {:08x}\n", static_cast<A32::ExtReg>(i), vecs[i]);
-    //     }
-    //     fmt::print("cpsr {:08x}\n", cpsr);
-    //     fmt::print("fpcr {:08x}\n", fpscr);
-    //     fmt::print("fpcr.AHP   {}\n", FP::FPCR{fpscr}.AHP());
-    //     fmt::print("fpcr.DN    {}\n", FP::FPCR{fpscr}.DN());
-    //     fmt::print("fpcr.FZ    {}\n", FP::FPCR{fpscr}.FZ());
-    //     fmt::print("fpcr.RMode {}\n", static_cast<size_t>(FP::FPCR{fpscr}.RMode()));
-    //     fmt::print("fpcr.FZ16  {}\n", FP::FPCR{fpscr}.FZ16());
-    //     fmt::print("\n");
 
-    //     fmt::print("Final register listing:\n");
-    //     fmt::print("     unicorn  dynarmic\n");
-    //     const auto uni_regs = uni.GetRegisters();
-    //     for (size_t i = 0; i < regs.size(); ++i) {
-    //         fmt::print("{:3s}: {:08x} {:08x} {}\n", static_cast<A32::Reg>(i), uni_regs[i], jit.Regs()[i], uni_regs[i] != jit.Regs()[i] ? "*" : "");
-    //     }
-    //     const auto uni_ext_regs = uni.GetExtRegs();
-    //     for (size_t i = 0; i < vecs.size(); ++i) {
-    //         fmt::print("s{:2d}: {:08x} {:08x} {}\n", static_cast<size_t>(i), uni_ext_regs[i], jit.ExtRegs()[i], uni_ext_regs[i] != jit.ExtRegs()[i] ? "*" : "");
-    //     }
-    //     fmt::print("cpsr {:08x} {:08x} {}\n", uni.GetCpsr(), jit.Cpsr(), uni.GetCpsr() != jit.Cpsr() ? "*" : "");
-    //     fmt::print("fpsr {:08x} {:08x} {}\n", uni.GetFpscr(), jit.Fpscr(), (uni.GetFpscr() & 0xF0000000) != (jit.Fpscr() & 0xF0000000) ? "*" : "");
-    //     fmt::print("\n");
 
-    //     fmt::print("Modified memory:\n");
-    //     fmt::print("                 uni dyn\n");
-    //     auto uni_iter = uni_env.modified_memory.begin();
-    //     auto jit_iter = jit_env.modified_memory.begin();
-    //     while (uni_iter != uni_env.modified_memory.end() || jit_iter != jit_env.modified_memory.end()) {
-    //         if (uni_iter == uni_env.modified_memory.end() || (jit_iter != jit_env.modified_memory.end() && uni_iter->first > jit_iter->first)) {
-    //             fmt::print("{:08x}:    {:02x} *\n", jit_iter->first, jit_iter->second);
-    //             jit_iter++;
-    //         } else if (jit_iter == jit_env.modified_memory.end() || jit_iter->first > uni_iter->first) {
-    //             fmt::print("{:08x}: {:02x}    *\n", uni_iter->first, uni_iter->second);
-    //             uni_iter++;
-    //         } else if (uni_iter->first == jit_iter->first) {
-    //             fmt::print("{:08x}: {:02x} {:02x} {}\n", uni_iter->first, uni_iter->second, jit_iter->second, uni_iter->second != jit_iter->second ? "*" : "");
-    //             uni_iter++;
-    //             jit_iter++;
-    //         }
-    //     }
-    //     fmt::print("\n");
 
-    //     fmt::print("x86_64:\n");
-    //     fmt::print("{}", jit.Disassemble());
 
-    //     fmt::print("Interrupts:\n");
-    //     for (const auto& i : uni_env.interrupts) {
-    //         std::puts(i.c_str());
-    //     }
-    // };
 
     REQUIRE(uni_env.code_mem_modified_by_guest == jit_env.code_mem_modified_by_guest);
     if (uni_env.code_mem_modified_by_guest) {
         return;
     }
 
-    // Qemu doesn't do Thumb transitions??
     {
         const u32 uni_pc = uni.GetPC();
         const bool is_thumb = (jit.Cpsr() & (1 << 5)) != 0;
@@ -423,7 +347,6 @@ static void RunTestInstance(Dynarmic::A32::Jit& jit,
         }
     }
 
-    // TODO: Why the difference? QEMU what are you doing???
     jit.Regs()[15] = uni.GetRegisters()[15];
 
     REQUIRE(uni.GetRegisters() == jit.Regs());
@@ -433,7 +356,7 @@ static void RunTestInstance(Dynarmic::A32::Jit& jit,
     REQUIRE(uni_env.modified_memory == jit_env.modified_memory);
     REQUIRE(uni_env.interrupts.empty());
 }
-}  // Anonymous namespace
+}
 
 TEST_CASE("A32: Single random arm instruction", "[arm]") {
     ArmTestEnv jit_env{};
@@ -577,7 +500,7 @@ TEST_CASE("A32: Single random thumb instruction (offset)", "[thumb]") {
         const u32 fpcr = RandomFpcr();
 
         instructions.clear();
-        instructions.push_back(0xbf00);  // NOP
+        instructions.push_back(0xbf00);
         const std::vector<u16> inst = GenRandomThumbInst(start_address + 2, true);
         instructions.insert(instructions.end(), inst.begin(), inst.end());
 
@@ -647,7 +570,6 @@ TEST_CASE("A32: Test thumb IT instruction", "[thumb]") {
             instructions.insert(instructions.end(), inst.begin(), inst.end());
         }
 
-        // Emit IT instruction
         A32::ITState it_state = [&] {
             while (true) {
                 const u16 imm8 = RandInt<u16>(0, 0xFF);

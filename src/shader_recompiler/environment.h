@@ -76,23 +76,14 @@ struct ConstBufferAddr {
     IR::U32 dynamic_offset;
     u32 count;
     bool has_secondary;
-    u32 handle_program{~0U}; ///< index in Info::handle_programs for a handle computed per draw
-    /// Set when the dynamic offset is FindUMsb32(mask) * element_stride (+ a constant): the shader
-    /// iterates the set bits of a mask, so it reaches only element_offset + i * element_stride
-    /// for i = element_index in [0, 32). Sampled textures then get a 32-element array.
+    u32 handle_program{~0U};
     IR::U32 element_index{};
     u32 element_offset{};
     u32 element_stride{};
-    bool bindless{};         ///< the handle (`handle`) is only known at run time
-    IR::U32 handle;          ///< with `bindless`: the guest handle word, as the shader computes it
+    bool bindless{};
+    IR::U32 handle;
 };
 
-/// Window of 16-byte {u64 address, u32 size, u32 pad} buffer descriptors in the driver bank (c0)
-/// of an NVN2 compute program: `count` consecutive entries starting at byte `base`. NVN2 lays this
-/// bank out per compute shader (push constants, uniform entries, storage entries, ...), so the
-/// recompiler cannot assume a fixed base for it. `active == false` (every legacy environment)
-/// keeps the fixed per-stage base; an active window with `count == 0` means the program has no
-/// buffer entries at all.
 struct NvnBufferWindow {
     u32 base{};
     u32 count{};
@@ -109,11 +100,8 @@ public:
         return address;
     }
 
-    /// A Switch 2 native Ampere program. Its storage buffer pointers are raw 8-byte arguments in
-    /// constant buffers, without the NVN descriptor layout.
     [[nodiscard]] virtual bool IsNativeProgram() const { return false; }
 
-    /// Native Ampere instruction stream when this environment holds a Switch 2 native program.
     [[nodiscard]] virtual std::optional<Ampere::NativeAmpereView> NativeAmpereProgram() const {
         return std::nullopt;
     }
@@ -122,29 +110,20 @@ public:
         return {};
     }
 
-    /// Native programs: whether the 8-byte constant at (index, offset) is a mapped GPU address.
-    /// Native argument tables mix pointers with scalars (sizes, strides).
     [[nodiscard]] virtual bool IsCbufStorageBufferPointer(u32, u32) { return true; }
 
-    /// Native programs: whether the 8 bytes at `indirect` past the pointer at (index, offset) are
-    /// a mapped GPU address (a pointer table the program loads its buffer pointer from).
     [[nodiscard]] virtual bool IsCbufIndirectStorageBufferPointer(u32, u32, u32) {
         return true;
     }
 
-    /// Native programs: (index, offset) slots classified as non-pointers because they were null.
     [[nodiscard]] virtual std::vector<std::pair<u32, u32>> NullStoragePointerSlots() const {
         return {};
     }
 
-    /// Native programs: pointer-table entries classified as non-pointers because they were not
-    /// mapped, as the keys of their classification.
     [[nodiscard]] virtual std::vector<u64> UnmappedStoragePointerTableKeys() const {
         return {};
     }
 
-    /// Native programs: the classified slots bound as storage buffer pointers, as the sorted keys
-    /// of their classification (direct and pointer-table slots).
     [[nodiscard]] virtual std::vector<u64> MappedStoragePointerKeys() const {
         return {};
     }
@@ -175,15 +154,10 @@ public:
     [[nodiscard]] virtual std::optional<ReplaceConstant> GetReplaceConstBuffer(u32 bank,
                                                                                u32 offset) = 0;
 
-    /// Compute programs of the NVN2 HLE override this; every other environment keeps the fixed
-    /// per-stage storage buffer table.
     [[nodiscard]] virtual NvnBufferWindow NvnComputeBufferWindow() const {
         return {};
     }
 
-    /// A program VTX-HLE (the NVN2 high-level emulation) replays: its driver bank (c0) is laid out
-    /// by the HLE (task and mesh stages have their own storage tables) and its storage buffers are
-    /// collected with the HLE's rules (raw global memory). The emulated GPU never sets it.
     [[nodiscard]] virtual bool IsNvnHleProgram() const {
         return false;
     }
@@ -210,13 +184,10 @@ public:
         return is_proprietary_driver;
     }
 
-    /// Task and mesh programs: SET_MESH_SHADER_A, SET_MESH_SHADER_B and SET_MESH_INIT_SHADER.
     [[nodiscard]] const std::array<u32, 3>& MeshRegisters() const noexcept {
         return mesh_registers;
     }
 
-    /// Mesh programs: the header of the pass-through geometry program bound with them, whose
-    /// output map lists the per-primitive outputs.
     [[nodiscard]] const ProgramHeader& MeshPrimitiveHeader() const noexcept {
         return mesh_primitive_header;
     }
@@ -235,4 +206,4 @@ public:
     ::Common::unordered_map<const IR::Inst*, ConstBufferAddr> track_cache;
 };
 
-} // namespace Shader
+}

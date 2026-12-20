@@ -13,21 +13,6 @@
 #include "core/hle/kernel/svc_types.h"
 #include "video_core/nvn/guest_memory.h"
 
-// AAPCS64 argument and return-value marshaling for HLE'd guest functions. Header only, no JIT
-// dependency: it works on a Kernel::Svc::ThreadContext and a memory callback for stack arguments.
-//
-// Rules implemented (Procedure Call Standard for the Arm 64-bit Architecture, section 6):
-//  - Integers and pointers take x0-x7, then 8-byte stack slots. Sub-32-bit integers are masked to
-//    their width, because Switch callers do not extend them (matters for NVNboolean).
-//  - f32/f64 take the low part of v0-v7, then stack slots. Integer and floating-point register
-//    classes are exhausted independently; the stack pointer slot cursor is shared.
-//  - 16-byte integers take an even x pair (NGRN rounded up) or a 16-aligned stack slot.
-//  - 128-bit vectors take a whole v register or a 16-aligned stack slot.
-//  - Composites up to 16 bytes take ceil(size/8) consecutive x registers (or stack when they do
-//    not fit entirely, which also exhausts the x registers). Larger composites are passed as a
-//    pointer to a caller-made copy.
-//  - Homogeneous float aggregates (1 to 4 members of f32 or f64) take consecutive v registers.
-//  - Large struct returns go through the buffer in x8.
 namespace Core::NvnHle::Aapcs64 {
 
 using MemoryReader = std::function<bool(u64 address, void* destination, size_t size)>;
@@ -35,10 +20,8 @@ using MemoryWriter = std::function<bool(u64 address, const void* source, size_t 
 
 class ArgCursor {
 public:
-    /// Stack and by-reference arguments are read through `reader` (tests).
     ArgCursor(const Kernel::Svc::ThreadContext& context, MemoryReader reader)
         : ctx{context}, read{std::move(reader)} {}
-    /// Production: reads go straight to the guest memory (no callable is built per call).
     ArgCursor(const Kernel::Svc::ThreadContext& context, VideoCommon::Nvn::GuestMemory& guest)
         : ctx{context}, memory{&guest} {}
 
@@ -72,7 +55,6 @@ public:
     [[nodiscard]] s64 NextS64() {
         return static_cast<s64>(NextU64());
     }
-    /// NVNboolean is a one-byte integer the caller does not extend.
     [[nodiscard]] bool NextBool() {
         return NextU8() != 0;
     }
@@ -96,7 +78,6 @@ public:
         return std::bit_cast<double>(bits);
     }
 
-    /// 16-byte integer (__int128): even register pair, or a 16-aligned stack slot.
     [[nodiscard]] u128 NextI128() {
         if (ngrn & 1) {
             ++ngrn;
@@ -110,7 +91,6 @@ public:
         return StackBytes128();
     }
 
-    /// 128-bit vector (Q register) or 16-aligned stack slot.
     [[nodiscard]] u128 NextVector128() {
         if (nsrn < 8) {
             return ctx.v[nsrn++];
@@ -118,10 +98,6 @@ public:
         return StackBytes128();
     }
 
-    /// Composite that is not an HFA. `size` bytes are copied to `destination`. Composites of up to
-    /// 16 bytes come from registers/stack, larger ones through the pointer the caller passed.
-    /// `alignment` is the type alignment (16 forces an even register pair). False if memory could
-    /// not be read.
     [[nodiscard]] bool NextComposite(void* destination, size_t size, size_t alignment = 8) {
         if (size > 16) {
             const u64 pointer = NextU64();
@@ -145,8 +121,6 @@ public:
         return Read(address, destination, size);
     }
 
-    /// Homogeneous float aggregate of `count` (1..4) members of `member_size` (4 or 8) bytes.
-    /// Members are written tightly packed to `destination`.
     [[nodiscard]] bool NextHfa(void* destination, size_t member_size, size_t count) {
         if (nsrn + count <= 8) {
             auto* out = static_cast<u8*>(destination);
@@ -168,7 +142,6 @@ public:
     [[nodiscard]] size_t UsedFloatRegisters() const {
         return nsrn;
     }
-    /// Bytes of stack arguments consumed so far.
     [[nodiscard]] u64 StackBytesUsed() const {
         return nsaa;
     }
@@ -188,7 +161,6 @@ private:
     template <typename T>
     T StackScalar(size_t size) {
         T value{};
-        // A failed read leaves zero; the caller cannot do anything more useful with a bad stack.
         (void)Read(StackAddress(size, 8), &value, sizeof(T));
         return value;
     }
@@ -217,7 +189,6 @@ public:
     void SetU64(u64 value) {
         ctx.r[0] = value;
     }
-    /// Sub-64-bit integer results are zero-extended.
     void SetU32(u32 value) {
         ctx.r[0] = value;
     }
@@ -238,8 +209,6 @@ public:
         ctx.v[0] = value;
     }
 
-    /// Composite that is not an HFA: up to 16 bytes in x0:x1, larger through the buffer in x8.
-    /// False if the x8 buffer could not be written.
     [[nodiscard]] bool SetComposite(const void* source, size_t size) {
         if (size > 16) {
             const u64 buffer = ctx.r[8];
@@ -258,7 +227,6 @@ public:
         return true;
     }
 
-    /// Homogeneous float aggregate returned in v0..v(count-1), each member in the low bits.
     void SetHfa(const void* source, size_t member_size, size_t count) {
         const auto* in = static_cast<const u8*>(source);
         for (size_t i = 0; i < count; ++i) {
@@ -279,4 +247,4 @@ private:
     MemoryWriter write;
 };
 
-} // namespace Core::NvnHle::Aapcs64
+}

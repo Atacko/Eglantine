@@ -10,7 +10,7 @@ namespace Shader::Ampere {
 
 namespace {
 thread_local const std::vector<RegisterTap>* register_taps{};
-} // Anonymous namespace
+}
 
 void SetRegisterTaps(const std::vector<RegisterTap>* taps) {
     register_taps = taps;
@@ -51,14 +51,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
         if (index >= code.size()) {
             break;
         }
-        if (mkw_zero_depth_fallback && index == (0x2d0U / sizeof(Instruction))) {
-            // Workaround for a missing ground-height map in this exact MKW shader: set empty pair flag.
-            const IR::U32 both_zero = visitor.ir.BitwiseOr(visitor.R(8U), visitor.R(9U));
-            const IR::U1 is_empty = visitor.ir.IEqual(both_zero, visitor.ir.Imm32(0U));
-            const IR::U32 fallback = IR::U32{
-                visitor.ir.Select(is_empty, visitor.ir.Imm32(0x3f800000U), visitor.ir.Imm32(0U))};
-            visitor.R(4U, visitor.ir.BitwiseOr(visitor.R(4U), fallback));
-        }
         if (register_taps != nullptr) {
             for (const RegisterTap& tap : *register_taps) {
                 if (tap.pc == index * sizeof(Instruction)) {
@@ -76,16 +68,14 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
         const Instruction& insn = code[index];
         const u32 pred_bits = insn.Bits(12, 4);
         if (pred_bits == 15U) {
-            continue; // @!PT: never executes
+            continue;
         }
         if (pred_bits != 7U && CanIfConvertPredicated(insn)) {
             visitor.SetActiveGuard(visitor.EvalGuard(insn));
         }
         const u32 opcode = insn.Bits(0, 12);
         switch (opcode) {
-        // Control flow handled cleanly by Ampere::Flow::CFG
         case 0x947: case 0x944: case 0x950: case 0x949: case 0x958: case 0x95b:
-        // Reconvergence / NOP / geometry exit no-ops
         case 0x918: case 0x945: case 0x941: case 0x942: case 0x948: case 0x348:
         case 0xf55: case 0xf56: case 0x357: case 0x957:
             break;
@@ -93,7 +83,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.EXIT();
             break;
 
-        // Moves, constant loads, special registers
         case 0x202: case 0x802: case 0xa02: case 0xc02:
             visitor.MOV(insn);
             break;
@@ -119,7 +108,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.LEPC(insn, index);
             break;
 
-        // Integer add, LEA, abs, min/max
         case 0x210: case 0x810: case 0xa10: case 0xc10: case 0x290: case 0x890:
             visitor.IADD3(insn);
             break;
@@ -133,7 +121,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.IMNMX(insn);
             break;
 
-        // Integer multiply & dot product
         case 0x224: case 0x424: case 0x624: case 0x824: case 0xa24: case 0xc24: case 0xe24:
         case 0x2a4: case 0x4a4: case 0x8a4:
             visitor.IMAD(insn);
@@ -146,7 +133,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.IDP2A(insn);
             break;
 
-        // Logic & bit manipulation
         case 0x212: case 0x812: case 0xa12: case 0xc12: case 0x292: case 0x892:
             visitor.LOP3(insn);
             break;
@@ -154,8 +140,11 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
         case 0x299: case 0x499: case 0x899:
             visitor.SHF(insn);
             break;
-        case 0x81a:
+        case 0x21a: case 0x81a:
             visitor.SGXT(insn);
+            break;
+        case 0x21b:
+            visitor.BMSK(insn);
             break;
         case 0x816: case 0x896:
             visitor.PRMT(insn);
@@ -170,7 +159,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.BREV(insn);
             break;
 
-        // Predicate & select
         case 0x20c: case 0x80c: case 0xa0c: case 0xc0c: case 0x28c: case 0x88c:
             visitor.ISETP(insn);
             break;
@@ -193,7 +181,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.CSMTEST(insn);
             break;
 
-        // Warp & uniform
         case 0x806: case 0x886:
             visitor.VOTE(insn);
             break;
@@ -204,7 +191,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.REDUX(insn);
             break;
 
-        // Floating-point ALU & fragment interpolation (Tier 2)
         case 0x223: case 0x423: case 0x623: case 0x823: case 0xa23: case 0xc23: case 0xe23:
             visitor.FFMA(insn);
             break;
@@ -233,9 +219,20 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.FSETP(insn);
             break;
 
-        // FP16 ALU, scalar/packed conversions, and swizzled FP add
         case 0x304:
             visitor.F2F(insn);
+            break;
+        case 0x310:
+            visitor.F2F_64(insn);
+            break;
+        case 0x228: case 0xa28:
+            visitor.DMUL(insn);
+            break;
+        case 0x229: case 0x629:
+            visitor.DADD(insn);
+            break;
+        case 0x22b: case 0x62b: case 0xa2b:
+            visitor.DFMA(insn);
             break;
         case 0x23e:
         case 0xa3e:
@@ -285,7 +282,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.I2FP(insn);
             break;
 
-        // Memory, atomics, barriers, attributes, geometry OUT, stage buffers
         case 0x381: case 0x981:
             visitor.LDG(insn);
             break;
@@ -322,7 +318,7 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.LDGSTS(insn, load_global);
             break;
         }
-        case 0x387: case 0x983:
+        case 0x387: case 0x983: case 0x987:
             visitor.LDL_STL(insn);
             break;
         case 0x91a:
@@ -350,9 +346,78 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.ISBE(insn);
             break;
 
-        // Texture operations (Tier 2)
         case 0xb60: case 0xf60: case 0x361:
             visitor.TEX(insn);
+            if (mkw_zero_depth_fallback && index == 0x190U / sizeof(Instruction)) {
+                const auto empty = [&] {
+                    const auto pair = visitor.ir.BitwiseOr(visitor.R(8), visitor.R(9));
+                    return visitor.ir.IEqual(pair, visitor.ir.Imm32(0U));
+                };
+                const auto lod = visitor.R(3);
+                auto ground = visitor.R(8);
+                auto surface = visitor.R(9);
+                auto offshore = empty();
+                for (u32 level = 0; level < 5; ++level) {
+                    visitor.F(3, visitor.ir.Imm32(static_cast<float>(level)));
+                    visitor.TEX(insn);
+                    ground = IR::U32{visitor.ir.Select(offshore, visitor.R(8), ground)};
+                    surface = IR::U32{visitor.ir.Select(offshore, visitor.R(9), surface)};
+                    offshore = visitor.ir.LogicalAnd(offshore, empty());
+                }
+
+                const auto x = visitor.F(6);
+                const auto y = visitor.F(7);
+                visitor.F(3, visitor.ir.Imm32(4.0f));
+                const auto probe = [&](float dx, float dy) {
+                    visitor.F(6, IR::F32{visitor.ir.FPAdd(x, visitor.ir.Imm32(dx))});
+                    visitor.F(7, IR::F32{visitor.ir.FPAdd(y, visitor.ir.Imm32(dy))});
+                    visitor.TEX(insn);
+                    const auto wet = visitor.ir.FPGreaterThan(visitor.F(9), visitor.F(8));
+                    offshore = visitor.ir.LogicalAnd(offshore, visitor.ir.LogicalOr(empty(), wet));
+                };
+                constexpr float radius = 32.0f / 16000.0f;
+                probe(radius, 0);
+                probe(-radius, 0);
+                probe(0, radius);
+                probe(0, -radius);
+                visitor.F(6, x);
+                visitor.F(7, y);
+                visitor.R(8, IR::U32{visitor.ir.Select(offshore, visitor.ir.Imm32(0xbd4ccccdU),
+                                                       ground)});
+                visitor.R(9, surface);
+                visitor.R(3, lod);
+            }
+            if (mkw_zero_depth_fallback && index == 0x1a0U / sizeof(Instruction)) {
+                const auto synthetic = visitor.ir.FPLessThan(visitor.F(8), visitor.ir.Imm32(0.0f));
+                const auto x = visitor.F(6);
+                const auto y = visitor.F(7);
+                const auto strength = visitor.F(10);
+                const auto foam = visitor.F(11);
+                auto boundary = visitor.ir.Imm1(false);
+                const auto changed = [&](IR::F32 a, IR::F32 b) {
+                    const auto delta = visitor.ir.FPAbs(visitor.ir.FPAdd(a, visitor.ir.FPNeg(b)));
+                    return visitor.ir.FPGreaterThan(delta, visitor.ir.Imm32(0.0625f));
+                };
+                constexpr float step = 3.0f / 2048.0f;
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        if (!dx && !dy) {
+                            continue;
+                        }
+                        visitor.F(6, IR::F32{visitor.ir.FPAdd(x, visitor.ir.Imm32(static_cast<float>(dx) * step))});
+                        visitor.F(7, IR::F32{visitor.ir.FPAdd(y, visitor.ir.Imm32(static_cast<float>(dy) * step))});
+                        visitor.TEX(insn);
+                        boundary = visitor.ir.LogicalOr(boundary, changed(strength, visitor.F(10)));
+                        boundary = visitor.ir.LogicalOr(boundary, changed(foam, visitor.F(11)));
+                    }
+                }
+                visitor.F(6, x);
+                visitor.F(7, y);
+                visitor.F(10, strength);
+                visitor.F(11, foam);
+                const auto shore = visitor.ir.LogicalAnd(synthetic, boundary);
+                visitor.F(8, IR::F32{visitor.ir.Select(shore, visitor.ir.Imm32(0.001f), visitor.F(8))});
+            }
             break;
         case 0x364: case 0xb63: case 0xf63:
             visitor.TLD4(insn, index);
@@ -370,17 +435,16 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.TXQ(insn);
             break;
 
-        // Surface and warp operations (Tier 2)
         case 0xb97:
             visitor.SULD(insn);
             break;
         case 0xb9d:
             visitor.SUST_D(insn);
             break;
-        case 0xb9b:
+        case 0x99c: case 0xb9b:
             visitor.SUST(insn);
             break;
-        case 0x593:
+        case 0x394: case 0x593:
             visitor.SUATOM(insn);
             break;
         case 0x59f:
@@ -393,7 +457,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.MATCH_ALL(insn);
             break;
 
-        // Tensor / matrix operations (Tier 2)
         case 0x23a:
             visitor.MOVM(insn);
             break;
@@ -412,4 +475,4 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
     }
 }
 
-} // namespace Shader::Ampere
+}

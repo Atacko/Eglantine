@@ -27,7 +27,6 @@ Common::UUID GetGUID(SDL_Joystick* joystick) {
     const SDL_GUID guid = SDL_GetJoystickGUID(joystick);
     std::array<u8, 16> data{};
     std::memcpy(data.data(), guid.data, sizeof(data));
-    // Clear controller name crc
     std::memset(data.data() + 2, 0, sizeof(u16));
     return Common::UUID{data};
 }
@@ -81,7 +80,7 @@ SDL_GamepadBinding GetBindingForAxis(const GamepadBindings& bindings, SDL_Gamepa
                current.output.axis.axis == static_cast<SDL_GamepadAxis>(axis);
     });
 }
-} // Anonymous namespace
+}
 
 static bool SDLEventWatcher(void* user_data, SDL_Event* event) {
     auto* const sdl_state = static_cast<SDLDriver*>(user_data);
@@ -93,9 +92,6 @@ static bool SDLEventWatcher(void* user_data, SDL_Event* event) {
 
 class SDLJoystick {
 public:
-    // The RenHDrum pad is created by the caller before it takes the joystick map lock: creating
-    // it calls into SDL, and SDL's controller thread can hold the SDL joystick lock while it waits
-    // for the map lock (raw input).
     SDLJoystick(Common::UUID guid_, int port_, SDL_Joystick* joystick,
                                 SDL_Gamepad* game_controller,
                                 std::shared_ptr<RenHDrumPad> renhdrum_pad = nullptr)
@@ -131,8 +127,6 @@ public:
             }
         }
 
-        // EnableMotion is also called to recover a stalled sensor, so only log when the reported
-        // capabilities actually change instead of on every restart.
         if (!motion_capabilities_logged || logged_accel != has_accel || logged_gyro != has_gyro) {
             LOG_INFO(Input, "Controller motion capabilities: accel={} gyro={}", has_accel,
                      has_gyro);
@@ -160,8 +154,6 @@ public:
             return false;
         }
 
-        // SDL3 reports sensor timestamps in nanoseconds, while the input stack expects
-        // delta timestamps in microseconds.
         const u64 time_difference = (sensor_timestamp - last_motion_update) / 1000;
         last_motion_update = sensor_timestamp;
         switch (event.sensor) {
@@ -179,20 +171,15 @@ public:
         }
         }
 
-        // Ignore duplicated timestamps
         if (time_difference == 0) {
             return false;
         }
 
-        // Motion data is invalid
         if (motion.accel_x == 0 && motion.gyro_x == 0 && motion.accel_y == 0 &&
             motion.gyro_y == 0 && motion.accel_z == 0 && motion.gyro_z == 0) {
             if (motion_error_count++ < motion_restart_threshold) {
                 return false;
             }
-            // Try restarting the sensor. Back off exponentially so a sensor that keeps reporting
-            // zeros (observed on the Steam Deck) isn't toggled several times a
-            // second for the whole session.
             motion_error_count = 0;
             motion_restart_threshold =
                 std::min(motion_restart_threshold * 2, MaxMotionRestartThreshold);
@@ -216,7 +203,6 @@ public:
         constexpr f32 low_width_sensitivity_limit = 400.0f;
         constexpr f32 high_start_sensitivity_limit = 200.0f;
         constexpr f32 high_width_sensitivity_limit = 700.0f;
-        // Try to provide some feeling of the frequency by reducing the amplitude depending on it.
         f32 low_frequency_scale = 1.0f;
         if (vibration.low_frequency > low_start_sensitivity_limit) {
             low_frequency_scale =
@@ -260,8 +246,6 @@ public:
                    type == SDL_GAMEPAD_TYPE_PS5;
         };
 
-        // Valve hardware doesn't have any enums in SDL, so we have to support it manually.
-        // Since they have HD rumble, we can assume that all their hardware supports it, even if we can't detect the exact type.
         if (sdl_controller) {
             if (is_known_hd_type(SDL_GetGamepadType(sdl_controller.get())) ||
                 SDL_GetGamepadVendor(sdl_controller.get()) == valve_vendor_id) {
@@ -291,9 +275,6 @@ public:
         return is_vibration_tested;
     }
 
-    /**
-     * The Pad identifier of the joystick
-     */
     const PadIdentifier GetPadIdentifier() const {
         return {
             .guid = guid,
@@ -302,16 +283,10 @@ public:
         };
     }
 
-    /**
-     * The guid of the joystick
-     */
     const Common::UUID& GetGUID() const {
         return guid;
     }
 
-    /**
-     * The number of joystick from the same type that were connected before this joystick
-     */
     int GetPort() const {
         return port;
     }
@@ -340,7 +315,6 @@ public:
         renhdrum = std::move(new_pad);
     }
 
-    /// RenHDrum for this controller, or nullptr when it uses the standard rumble.
     std::shared_ptr<RenHDrumPad> GetRenHDrum() const {
         std::scoped_lock lock{renhdrum_mutex};
         return renhdrum;
@@ -542,45 +516,29 @@ std::shared_ptr<SDLJoystick> SDLDriver::GetSDLJoystickByGamepadID(SDL_JoystickID
 }
 
 void SDLDriver::InitJoystick(SDL_JoystickID joystick_id) {
-    SDL_Joystick* sdl_joystick = SDL_OpenJoystick(joystick_id);
-    SDL_Gamepad* sdl_gamecontroller = nullptr;
-    int battery_percent = -1;
-    SDL_PowerState battery_state = SDL_POWERSTATE_UNKNOWN;
-
-    if (SDL_IsGamepad(joystick_id)) {
-        sdl_gamecontroller = SDL_OpenGamepad(joystick_id);
+    const auto vendor = SDL_GetJoystickVendorForID(joystick_id);
+    const auto product = SDL_GetJoystickProductForID(joystick_id);
+    if (vendor == 0x057e &&
+        ((Settings::values.enable_joycon_driver && (product == 0x2006 || product == 0x2007)) ||
+         (Settings::values.enable_procon_driver && product == 0x2009))) {
+        LOG_INFO(Input, "Leaving Nintendo device {:04X} to the native driver", product);
+        return;
     }
 
+    SDL_Joystick* sdl_joystick = SDL_OpenJoystick(joystick_id);
     if (!sdl_joystick) {
         LOG_ERROR(Input, "Failed to open joystick {}", joystick_id);
         return;
     }
 
-    battery_state = SDL_GetJoystickPowerInfo(sdl_joystick, &battery_percent);
-
+    SDL_Gamepad* sdl_gamecontroller =
+        SDL_IsGamepad(joystick_id) ? SDL_OpenGamepad(joystick_id) : nullptr;
+    int battery_percent = -1;
+    const auto battery_state = SDL_GetJoystickPowerInfo(sdl_joystick, &battery_percent);
     const auto guid = GetGUID(sdl_joystick);
 
-    if (Settings::values.enable_joycon_driver) {
-        if (guid.uuid[5] == 0x05 && guid.uuid[4] == 0x7e &&
-            (guid.uuid[8] == 0x06 || guid.uuid[8] == 0x07)) {
-            LOG_WARNING(Input, "Preferring joycon driver for device index {}", joystick_id);
-            SDL_CloseJoystick(sdl_joystick);
-            return;
-        }
-    }
-
-    if (Settings::values.enable_procon_driver) {
-        if (guid.uuid[5] == 0x05 && guid.uuid[4] == 0x7e && guid.uuid[8] == 0x09) {
-            LOG_WARNING(Input, "Preferring joycon driver for device index {}", joystick_id);
-            SDL_CloseJoystick(sdl_joystick);
-            return;
-        }
-    }
-
-    // Outside the map lock, see SDLJoystick
     auto renhdrum_pad = RenHDrumPad::Create(sdl_joystick, sdl_gamecontroller);
 
-    // Motion sensors are switched on after the map lock is released, for the same reason
     std::shared_ptr<SDLJoystick> added;
     {
         std::scoped_lock lock{joystick_map_mutex};
@@ -617,7 +575,6 @@ void SDLDriver::CloseJoystick(SDL_Joystick* sdl_joystick) {
     const auto guid = GetGUID(sdl_joystick);
 
     std::scoped_lock lock{joystick_map_mutex};
-    // This call to guid is safe since the joystick is guaranteed to be in the map
     const auto& joystick_guid_list = joystick_map[guid];
     const auto joystick_it = std::find_if(joystick_guid_list.begin(), joystick_guid_list.end(),
                                           [&sdl_joystick](const auto& joystick) {
@@ -635,9 +592,6 @@ void SDLDriver::PumpEvents() const {
     }
     SDL_PumpEvents();
 
-    // RenHDrum paces HD Rumble packets itself; due ones go out here. The pads are ticked after
-    // the map lock is released: a tick calls into SDL, and SDL's controller-added callback can
-    // hold the SDL joystick lock while it waits for the map lock.
     std::vector<std::shared_ptr<RenHDrumPad>> pads;
     {
         std::scoped_lock lock{joystick_map_mutex};
@@ -712,7 +666,9 @@ void SDLDriver::HandleGameControllerEvent(const SDL_Event& event) {
     }
     case SDL_EVENT_JOYSTICK_REMOVED:
         LOG_DEBUG(Input, "Controller removed with Instance_ID {}", event.jdevice.which);
-        CloseJoystick(SDL_GetJoystickFromID(event.jdevice.which));
+        if (auto* joystick = SDL_GetJoystickFromID(event.jdevice.which)) {
+            CloseJoystick(joystick);
+        }
         break;
     case SDL_EVENT_JOYSTICK_ADDED:
         LOG_DEBUG(Input, "Controller connected with device index {}", event.jdevice.which);
@@ -722,9 +678,6 @@ void SDLDriver::HandleGameControllerEvent(const SDL_Event& event) {
 }
 
 void SDLDriver::CloseJoysticks() {
-    // Destroyed after the map lock is released: a RenHDrum pad stops its rumble through SDL on
-    // shutdown, and SDL's controller thread can hold the SDL joystick lock while it waits for
-    // the map lock.
     decltype(joystick_map) closing;
     {
         std::scoped_lock lock{joystick_map_mutex};
@@ -734,11 +687,8 @@ void SDLDriver::CloseJoysticks() {
 }
 
 SDLDriver::SDLDriver(std::string input_engine_) : InputEngine(std::move(input_engine_)) {
-    // Set our application name. Currently passed to DBus by SDL and visible to the user through
-    // their desktop environment.
     SDL_SetHint(SDL_HINT_APP_NAME, "Eglantine");
 
-    // Disable raw input. When enabled this setting causes SDL to die when a web applet opens
     SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, Settings::values.enable_raw_input ? "1" : "0");
 
 #ifdef _WIN32
@@ -748,16 +698,13 @@ SDLDriver::SDLDriver(std::string input_engine_) : InputEngine(std::move(input_en
     }
 #endif
 
-    // SDL3 defaults Steam Controller Bluetooth HIDAPI support to off, which can disable gyro.
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_STEAM, "1");
     SDL_SetHint(SDL_HINT_GAMECONTROLLER_SENSOR_FUSION, "1");
     SDL_SetHint(SDL_HINT_AUTO_UPDATE_SENSORS, "1");
 
-    // Enable HIDAPI rumble. This prevents SDL from disabling motion on PS4 and PS5 controllers
     SDL_SetHint(SDL_HINT_JOYSTICK_ENHANCED_REPORTS, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
 
-    // Disable hidapi drivers for joycon controllers when the custom joycon driver is enabled
     if (Settings::values.enable_joycon_driver) {
         SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_JOY_CONS, "0");
     } else {
@@ -767,7 +714,6 @@ SDLDriver::SDLDriver(std::string input_engine_) : InputEngine(std::move(input_en
         SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_VERTICAL_JOY_CONS, "1");
     }
 
-    // Disable hidapi drivers for pro controllers when the custom joycon driver is enabled
     if (Settings::values.enable_procon_driver) {
         SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_SWITCH, "0");
     } else {
@@ -776,11 +722,8 @@ SDLDriver::SDLDriver(std::string input_engine_) : InputEngine(std::move(input_en
     }
 
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_SWITCH_PLAYER_LED, "1");
-    // Disable hidapi driver for xbox. Already default on Windows, this causes conflict with native
-    // driver on Linux.
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_XBOX, "0");
 
-    // If the frontend is going to manage the event loop, then we don't start one here
     start_thread = SDL_WasInit(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD) == 0;
     if (start_thread && !SDL_Init(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD)) {
         LOG_CRITICAL(Input, "SDL_Init failed with: {}", SDL_GetError());
@@ -790,8 +733,6 @@ SDLDriver::SDLDriver(std::string input_engine_) : InputEngine(std::move(input_en
     SDL_AddEventWatch(&SDLEventWatcher, this);
 
     initialized = true;
-    // Because the events for joystick connection happens before we have our event watcher added, we
-    // can just open all the joysticks right here
     int joystick_count = 0;
     SDL_JoystickID* joysticks = SDL_GetJoysticks(&joystick_count);
     if (joysticks != nullptr) {
@@ -834,7 +775,6 @@ std::vector<Common::ParamPackage> SDLDriver::GetInputDevices() const {
         }
     }
 
-    // Add dual controllers
     for (const auto& [key, value] : joystick_map) {
         for (const auto& joystick : value) {
             if (joystick->IsJoyconRight()) {
@@ -879,15 +819,12 @@ Common::Input::DriverResult SDLDriver::SetVibration(
         return (amplitude + std::pow(amplitude, factor)) * 0.5f * 0xFFFF;
     };
 
-    // Default exponential curve for rumble
     f32 factor = 0.35f;
 
-    // If vibration is set as a linear output use a flatter value
     if (vibration.type == Common::Input::VibrationAmplificationType::Linear) {
         factor = 0.5f;
     }
 
-    // Amplitude for HD rumble needs no modification
     if (joystick->HasHDRumble()) {
         factor = 1.0f;
     }
@@ -933,16 +870,13 @@ bool SDLDriver::IsVibrationEnabled(const PadIdentifier& identifier) {
         return joystick->HasVibration();
     }
 
-    // RenHDrum drives the pad without SDL's rumble, so the test rumble below would prove nothing
     if (joystick->GetRenHDrum()) {
         joystick->EnableVibration(true);
         return true;
     }
 
-    // First vibration might fail
     joystick->RumblePlay(test_vibration);
 
-    // Wait for about 15ms to ensure the controller is ready for the stop command
     std::this_thread::sleep_for(std::chrono::milliseconds(15));
 
     if (!joystick->RumblePlay(zero_vibration)) {
@@ -1034,16 +968,12 @@ ButtonMapping SDLDriver::GetButtonMappingForDevice(const Common::ParamPackage& p
     }
     const auto joystick = GetSDLJoystickByGUID(params.Get("guid", ""), params.Get("port", 0));
 
-    // This list is missing ZL/ZR since those are not considered buttons in SDL GameController.
-    // We will add those afterwards
     ButtonBindings switch_to_sdl_button = GetDefaultButtonBinding(joystick);
-    // Add the missing bindings for ZL/ZR
     static constexpr ZButtonBindings switch_to_sdl_axis{{
         {Settings::NativeButton::ZL, SDL_GAMEPAD_AXIS_LEFT_TRIGGER},
         {Settings::NativeButton::ZR, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER},
     }};
     if (auto* controller = joystick->GetSDLGameController(); controller) {
-        // Parameters contain two joysticks return dual
         if (params.Has("guid2")) {
             const auto joystick2 = GetSDLJoystickByGUID(params.Get("guid2", ""), params.Get("port", 0));
             if (joystick2->GetSDLGameController())
@@ -1051,8 +981,6 @@ ButtonMapping SDLDriver::GetButtonMappingForDevice(const Common::ParamPackage& p
         }
         return GetSingleControllerMapping(joystick, switch_to_sdl_button, switch_to_sdl_axis);
     }
-    // Default mappings for when the controller doesn't have an associated gamepad
-    // This fixes issues where SDL uses a backend which doesn't support gamepad remappings
     ButtonMapping mapping;
     for (const auto& pair : switch_to_sdl_button) {
         SDL_GamepadBinding binding{};
@@ -1071,7 +999,6 @@ ButtonMapping SDLDriver::GetButtonMappingForDevice(const Common::ParamPackage& p
 
 ButtonBindings SDLDriver::GetDefaultButtonBinding(
     const std::shared_ptr<SDLJoystick>& joystick) const {
-    // Default SL/SR mapping for other controllers
     auto sll_button = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER;
     auto srl_button = SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER;
     auto slr_button = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER;
@@ -1281,7 +1208,6 @@ MotionMapping SDLDriver::GetMotionMappingForDevice(const Common::ParamPackage& p
 
 Common::Input::ButtonNames SDLDriver::GetUIName(const Common::ParamPackage& params) const {
     if (params.Has("button")) {
-        // TODO(German77): Find how to substitute the values for real button names
         return Common::Input::ButtonNames::Value;
     }
     if (params.Has("hat")) {
@@ -1361,4 +1287,4 @@ bool SDLDriver::IsStickInverted(const Common::ParamPackage& params) {
     return true;
 }
 
-} // namespace InputCommon
+}

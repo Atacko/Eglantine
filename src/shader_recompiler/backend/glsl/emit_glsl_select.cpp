@@ -51,4 +51,4 @@ void EmitSelectF64(EmitContext& ctx, IR::Inst& inst, std::string_view cond,
     ctx.AddF64("{}={}?{}:{};", inst, cond, true_value, false_value);
 }
 
-} // namespace Shader::Backend::GLSL
+}

@@ -55,7 +55,6 @@ void EventModel::CpuChange(u64 address, EventCpuChange change, u32 value) {
         events.erase(address);
         break;
     case EventCpuChange::Write: {
-        // The word is replaced, so there is no need to read what the guest had there.
         Event& event = events[address];
         event.value = value;
         event.points.clear();
@@ -87,9 +86,6 @@ void StreamScheduler::Push(u32 queue, std::unique_ptr<StreamItem> item, Clock::t
 }
 
 void StreamScheduler::Pump(bool release_old, Clock::time_point now) {
-    // The front of every queue is a candidate; they are tried in (Order(), queue) order without a
-    // per-call container: each step picks the smallest key above the one just tried. The number of
-    // queues is a handful, so the repeated scan is cheaper than sorting.
     struct Front {
         u64 order;
         u32 queue;
@@ -113,8 +109,6 @@ void StreamScheduler::Pump(bool release_old, Clock::time_point now) {
         return found;
     };
 
-    // The next item of the queue starts its own timeout when it becomes the front: it has not
-    // been blocked while the item before it was.
     const auto pop = [this, now](const Front& front) {
         front.entries->pop_front();
         --pending;
@@ -125,7 +119,7 @@ void StreamScheduler::Pump(bool release_old, Clock::time_point now) {
 
     for (;;) {
         bool progress = false;
-        std::optional<Front> oldest_blocked; // lowest-order front past the timeout
+        std::optional<Front> oldest_blocked;
         Front front{};
         Front last{};
         bool have_last = false;
@@ -154,8 +148,6 @@ void StreamScheduler::Pump(bool release_old, Clock::time_point now) {
         if (!oldest_blocked) {
             return;
         }
-        // Nothing can run: pass the oldest wait that nothing satisfied in time. Everything that
-        // could have run before it has run, so the release is the last resort.
         Entry& entry = oldest_blocked->entries->front();
         const StreamItem::Step step = entry.item->Advance(true);
         ++released;
@@ -174,4 +166,4 @@ void StreamScheduler::Clear() {
     pending = 0;
 }
 
-} // namespace VideoCommon::Nvn
+}

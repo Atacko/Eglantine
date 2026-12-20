@@ -105,7 +105,7 @@ Result Decode64BitError(u64 error) {
     return ErrorCode::FromU64(error).ToResult();
 }
 
-} // Anonymous namespace
+}
 
 Error::Error(Core::System& system_, std::shared_ptr<Applet> applet_, LibraryAppletMode applet_mode_,
              const Core::Frontend::ErrorApplet& frontend_)
@@ -219,4 +219,4 @@ Result Error::RequestExit() {
     R_SUCCEED();
 }
 
-} // namespace Service::AM::Frontend
+}

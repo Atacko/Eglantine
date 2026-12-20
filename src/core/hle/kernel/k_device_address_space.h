@@ -55,10 +55,9 @@ private:
 
 private:
     KLightLock m_lock;
-    // KDevicePageTable m_table;
     u64 m_space_address{};
     u64 m_space_size{};
     bool m_is_initialized{};
 };
 
-} // namespace Kernel
+}

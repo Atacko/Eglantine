@@ -15,11 +15,12 @@ namespace VN = VideoCommon::Nvn;
 
 namespace {
 
-// Lines of the upstream names.txt, or empty when it is not available. names.txt is never committed.
 std::vector<std::string> LoadNamesFile() {
     const char* env = std::getenv("EDEN_NVN_NAMES");
-    const std::string path = env != nullptr ? env : "C:\\eg\\results\\nvn\\src\\names.txt";
-    std::ifstream file(path);
+    if (env == nullptr) {
+        return {};
+    }
+    std::ifstream file(env);
     std::vector<std::string> lines;
     std::string line;
     while (file && std::getline(file, line)) {
@@ -31,7 +32,7 @@ std::vector<std::string> LoadNamesFile() {
     return lines;
 }
 
-} // namespace
+}
 
 TEST_CASE("NVN opaque object sizes", "[nvn]") {
     CHECK(sizeof(VN::NVNdevice) == 0x3000);
@@ -85,7 +86,6 @@ TEST_CASE("NVN plain struct sizes and guest-written offsets", "[nvn]") {
 
 TEST_CASE("NVN layout status table", "[nvn]") {
     using VN::LayoutStatus;
-    // 30 opaque objects + 11 plain structs + NVNqueueErrorInfo.
     REQUIRE(VN::LayoutTable.size() == 42);
     CHECK(VN::CountLayoutStatus(LayoutStatus::Verified) == 11);
     CHECK(VN::CountLayoutStatus(LayoutStatus::Nvn1CarryOver) == 27);
@@ -144,8 +144,6 @@ TEST_CASE("NVN function table", "[nvn]") {
     CHECK(with_signature == VN::SignatureTable.size());
     CHECK(with_signature == 477);
 
-    // The bootstrap loader is the game's import, not a table entry; GetProcAddress is the first thing it
-    // hands out after the device builder calls.
     CHECK_FALSE(VN::FindFunctionId("nvnBootstrapLoader").has_value());
     CHECK(VN::FindFunctionId("nvnDeviceBuilderSetDefaults") == 0u);
     CHECK(VN::FindFunctionId("nvnDeviceInitialize") == 3u);
@@ -159,7 +157,6 @@ TEST_CASE("NVN function table", "[nvn]") {
 }
 
 TEST_CASE("NVN function table signatures", "[nvn]") {
-    // Ids ascend, so FindSignature can bisect.
     for (size_t i = 1; i < VN::SignatureTable.size(); ++i) {
         REQUIRE(VN::SignatureTable[i - 1].id < VN::SignatureTable[i].id);
     }
@@ -175,7 +172,6 @@ TEST_CASE("NVN function table signatures", "[nvn]") {
         return sig;
     };
 
-    // Corrected nxnative header bugs.
     CHECK(signature("nvnMemoryPoolBuilderGetMemory")->return_type == "void*");
     CHECK(signature("nvnBufferBuilderGetMemoryPool")->return_type == "NVNmemoryPool*");
     CHECK(signature("nvnTextureBuilderGetMemoryPool")->return_type == "NVNmemoryPool*");
@@ -183,11 +179,9 @@ TEST_CASE("NVN function table signatures", "[nvn]") {
     CHECK(signature("nvnDeviceInstallDebugCallback")->parameters ==
           "NVNdevice*, const PFNNVNDEBUGCALLBACKPROC, void*, NVNboolean");
 
-    // A prototype that was fine upstream.
     CHECK(signature("nvnDeviceInitialize")->return_type == "NVNboolean");
     CHECK(signature("nvnDeviceInitialize")->parameters == "NVNdevice*, const NVNdeviceBuilder*");
 
-    // Newer interfaces (ray tracing, ProgramBuilder, ...) are known by name only.
     const std::optional<u32> primary = VN::FindFunctionId("nvnQueueBuilderSetPrimaryQueue");
     REQUIRE(primary.has_value());
     CHECK(VN::FindSignature(*primary) == nullptr);
@@ -195,7 +189,6 @@ TEST_CASE("NVN function table signatures", "[nvn]") {
 }
 
 TEST_CASE("NVN function table matches names.txt", "[nvn]") {
-    // Only the implicit fixture may be missing: a file named by EDEN_NVN_NAMES must be read.
     const char* const env = std::getenv("EDEN_NVN_NAMES");
     const bool explicit_file = env != nullptr;
     if (explicit_file) {
@@ -204,7 +197,7 @@ TEST_CASE("NVN function table matches names.txt", "[nvn]") {
     }
     const std::vector<std::string> lines = LoadNamesFile();
     if (lines.empty() && !explicit_file) {
-        SKIP("names.txt not found (set EDEN_NVN_NAMES or place it in C:\\eg\\results\\nvn\\src)");
+        SKIP("names.txt not given (set EDEN_NVN_NAMES)");
     }
     REQUIRE(lines.size() == VN::NumFunctions);
     for (size_t i = 0; i < lines.size(); ++i) {

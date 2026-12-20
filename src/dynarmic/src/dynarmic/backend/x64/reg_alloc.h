@@ -12,6 +12,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <functional>
 #include <optional>
 
@@ -33,7 +34,7 @@
 
 namespace Dynarmic::IR {
 enum class AccType;
-}  // namespace Dynarmic::IR
+}
 
 namespace Dynarmic::Backend::X64 {
 
@@ -68,15 +69,12 @@ public:
     }
     void ReleaseOne() noexcept;
     void ReleaseAll() noexcept;
-    /// True when ReleaseAll would change nothing, as for most of the spill slots most of the time.
     inline bool IsReleased() const noexcept {
         return current_references == 0 && is_being_used_count == 0 && !is_scratch && !is_set_last_use &&
                (total_uses != accumulated_uses || (values.empty() && total_uses == 0 && max_bit_width == 0));
     }
     constexpr size_t GetMaxBitWidth() const noexcept { return 1 << max_bit_width; }
     void AddValue(HostLoc loc, IR::Inst* inst) noexcept;
-    /// Checks if the given instruction is in our values set
-    /// SAFETY: Const is casted away, irrelevant since this is only used for checking
     [[nodiscard]] bool ContainsValue(const IR::Inst* inst) const noexcept {
         return std::find(values.begin(), values.end(), inst) != values.end();
     }
@@ -84,25 +82,17 @@ public:
     void EmitVerboseDebuggingOutput(BlockOfCode& code, size_t host_loc_index) const;
 #endif
 private:
-    boost::container::small_vector<IR::Inst*, 3> values; //24
-//non trivial
-    // Block state, the total amount of uses for this particular arg
-    uint16_t total_uses = 0; //2
-    // Sometimes zeroed, accumulated (non referenced) uses
-    uint16_t accumulated_uses = 0; //2
-//always zeroed
-    // Current instruction state
-    uint8_t current_references = 0; //1
-    uint8_t is_being_used_count = 0; //1
-    // Value state, count for LRU selection in registers
-    uint8_t lru_counter : 2 = 0; //1
-    // Log 2 of bit width, valid values: log2(1,2,4,8,16,32,128) = (0, 1, 2, 3, 4, 5, 6)
+    boost::container::small_vector<IR::Inst*, 3> values;
+    uint16_t total_uses = 0;
+    uint16_t accumulated_uses = 0;
+    uint8_t current_references = 0;
+    uint8_t is_being_used_count = 0;
+    uint8_t lru_counter : 2 = 0;
     uint8_t max_bit_width : 4 = 0;
-    bool is_scratch : 1 = false; //1
-    bool is_set_last_use : 1 = false; //1
+    bool is_scratch : 1 = false;
+    bool is_set_last_use : 1 = false;
     friend class RegAlloc;
 };
-//static_assert(sizeof(HostLocInfo) == 64);
 
 struct Argument {
 public:
@@ -130,7 +120,6 @@ public:
     IR::Cond GetImmediateCond() const noexcept;
     IR::AccType GetImmediateAccType() const noexcept;
 
-    /// Is this value currently in a GPR?
     bool IsInGpr(RegAlloc& reg_alloc) const noexcept;
     bool IsInXmm(RegAlloc& reg_alloc) const noexcept;
     bool IsInMemory(RegAlloc& reg_alloc) const noexcept;
@@ -138,9 +127,8 @@ private:
     friend class RegAlloc;
     explicit Argument() {}
 
-//data
-    IR::Value value; //8
-    bool allocated = false; //1
+    IR::Value value;
+    bool allocated = false;
 };
 
 class RegAlloc final {
@@ -204,15 +192,18 @@ public:
         const std::optional<Argument::copyable_reference> arg3 = {}
     );
 
-    // TODO: Values in host flags
     void AllocStackSpace(BlockOfCode& code, const size_t stack_space);
     void ReleaseStackSpace(BlockOfCode& code, const size_t stack_space);
 
     inline void EndOfAllocScope() noexcept {
-        // After every IR instruction: skip the locations it left alone.
-        for (auto& iter : hostloc_info)
-            if (!iter.IsReleased())
-                iter.ReleaseAll();
+        for (size_t i = 0; i < touched.size(); ++i) {
+            for (u64 mask = touched[i]; mask != 0; mask &= mask - 1) {
+                hostloc_info[i * 64 + std::countr_zero(mask)].ReleaseAll();
+            }
+            touched[i] = 0;
+        }
+        DEBUG_ASSERT(std::all_of(hostloc_info.begin(), hostloc_info.end(),
+                                 [](const auto& loc) { return loc.IsReleased(); }));
     }
     inline void AssertNoMoreUses() noexcept {
         ASSERT(std::all_of(hostloc_info.begin(), hostloc_info.end(), [](const auto& i) noexcept { return i.IsEmpty(); }));
@@ -245,6 +236,7 @@ private:
 
     inline HostLocInfo& LocInfo(const HostLoc loc) noexcept {
         DEBUG_ASSERT(loc != HostLoc::RSP && loc != ABI_JIT_PTR);
+        touched[size_t(loc) / 64] |= u64{1} << (size_t(loc) % 64);
         return hostloc_info[size_t(loc)];
     }
     inline const HostLocInfo& LocInfo(const HostLoc loc) const noexcept {
@@ -255,11 +247,12 @@ private:
     void EmitMove(BlockOfCode& code, const size_t bit_width, const HostLoc to, const HostLoc from);
     void EmitExchange(BlockOfCode& code, const HostLoc a, const HostLoc b);
 
-//data
     alignas(64) std::array<HostLocInfo, NonSpillHostLocCount + SpillCount> hostloc_info;
+    std::array<u64, (NonSpillHostLocCount + SpillCount + 63) / 64> touched{};
+    std::array<HostLoc, 128> definition_locations{};
     std::bitset<32> gpr_order;
     std::bitset<32> xmm_order;
     size_t reserved_stack_space = 0;
 };
 
-}  // namespace Dynarmic::Backend::X64
+}

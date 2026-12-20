@@ -59,4 +59,4 @@ private:
     f32 m_compose_speed_scale = 1.0f;
 };
 
-} // namespace Service::VI
+}

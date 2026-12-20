@@ -24,7 +24,6 @@ import sys
 import tempfile
 import time
 
-# Python -I omits the script directory; these modules come from this checkout.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from debug_mcp import BUTTONS, Emulator, EmulatorError
 from benchmark_input import CAMERA, read_input
@@ -34,7 +33,6 @@ import benchmark_mkw as mkw
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_VARIANTS = {"emulated": {"gpu": "emulated"}, "hle": {"gpu": "hle"}}
-# Order matches Settings::ResolutionSetup in src/common/settings_enums.h.
 RESOLUTIONS = {scale: index for index, scale in enumerate(
     ("0.25x", "0.5x", "0.75x", "1x", "1.25x", "1.5x", "2x", "3x", "4x", "5x", "6x", "7x", "8x")
 )}
@@ -131,6 +129,7 @@ def validate_case(case):
                            {"wait_text"}, {"wait_text", "steps"}, {"wait_manual"},
                            {"wait_race_timer"}, {"wait_menu"}, {"wait_menu", "steps"},
                            {"wait_menu_optional"}, {"wait_menu_optional", "steps"},
+                           {"wait_screen", "crop"}, {"wait_screen", "crop", "match"},
                            {"menu_select"}, {"select_course"}, {"calibrate"}),
                 f"invalid boot stage: {stage!r}")
         require(seconds(stage.get("timeout_s", 60)), "invalid boot timeout_s")
@@ -151,6 +150,16 @@ def validate_case(case):
             require(isinstance(stage["wait_menu_optional"], str)
                     and stage["wait_menu_optional"].strip(),
                     "wait_menu_optional must be a nonempty string")
+        elif "wait_screen" in stage:
+            require(isinstance(stage["wait_screen"], str) and stage["wait_screen"].strip(),
+                    "wait_screen must be a nonempty image path")
+            crop = stage["crop"]
+            require(isinstance(crop, list) and len(crop) == 4
+                    and all(type(value) is int for value in crop)
+                    and 0 <= crop[0] < crop[2] <= 640 and 0 <= crop[1] < crop[3] <= 360,
+                    "wait_screen crop must be [left, top, right, bottom] in 640x360 coordinates")
+            if "match" in stage:
+                require(number(stage["match"], 0.01, 1), "wait_screen match must be in 0.01..1")
         elif "menu_select" in stage:
             require(isinstance(stage["menu_select"], str) and stage["menu_select"].strip(),
                     "menu_select must be a nonempty entry name")
@@ -265,6 +274,11 @@ def load_suite(manifest, selected_cases, selected_variants, *, include_disabled=
             cases[name]["measure"] = steps
         elif "measure" not in case:
             cases[name] = {**case, "measure": CAMERA}
+        for stage in cases[name].get("boot", []):
+            if "wait_screen" in stage:
+                path = source_path(manifest.parent, stage["wait_screen"])
+                require(path.is_file(), f"{name}: missing wait_screen image: {path}")
+                stage["wait_screen"] = str(path)
     return suite, cases, variants
 
 
@@ -388,7 +402,6 @@ def wait_for_server(process, log_path, deadline):
 
 
 def replay(client, steps, timeout):
-    # Explicit neutral sticks ensure a connected physical input does not affect a route.
     steps = [{"left_stick": [0, 0], "right_stick": [0, 0], **step} for step in steps]
     return client.call("input_sequence", {"steps": steps, "timeout_s": timeout}, timeout + 1)
 
@@ -503,11 +516,31 @@ def select_course(client, args, name, deadline, out):
         raise RuntimeError(f"course selection timed out: {name!r}")
 
 
+def screen_mask(png, crop=None):
+    filters = []
+    if crop is not None:
+        left, top, right, bottom = crop
+        filters.append(f"crop={right - left}:{bottom - top}:{left}:{top}")
+    filters.append("format=gray")
+    result = subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "image2pipe", "-i", "-", "-vf",
+         ",".join(filters), "-frames:v", "1", "-f", "rawvideo", "-"],
+        input=png, capture_output=True, check=True, timeout=5,
+    )
+    return bytes(value > 150 for value in result.stdout)
+
+
 def wait_for_scene(client, stage, deadline, out):
     text = stage.get("wait_text")
     expected = " ".join(text.casefold().split()) if text else None
     labels = stage.get("wait_manual")
     race_timer = stage.get("wait_race_timer")
+    screen = stage.get("wait_screen")
+    if screen:
+        reference = screen_mask(Path(screen).read_bytes())
+        left, top, right, bottom = stage["crop"]
+        if len(reference) != (right - left) * (bottom - top):
+            raise ValueError(f"wait_screen reference size does not match crop: {screen}")
     if labels:
         print(f"  In the game window, select: {' → '.join(labels)}. Leave the last option highlighted.",
               flush=True)
@@ -533,6 +566,12 @@ def wait_for_scene(client, stage, deadline, out):
         elif race_timer:
             if race_timer_running(png):
                 return
+        elif screen:
+            candidate = screen_mask(png, stage["crop"])
+            union = sum(1 for a, b in zip(candidate, reference) if a or b)
+            overlap = sum(1 for a, b in zip(candidate, reference) if a and b)
+            if union and overlap / union >= stage.get("match", 0.85):
+                return
         else:
             result = subprocess.run(
                 ["ffmpeg", "-v", "error", "-f", "image2pipe", "-i", "-", "-vf",
@@ -545,7 +584,7 @@ def wait_for_scene(client, stage, deadline, out):
                 return
         if "steps" in stage and deadline - time.monotonic() >= 1:
             replay(client, stage["steps"], remaining(deadline, 10))
-        time.sleep(0.75)
+        time.sleep(0.25 if screen else 0.75)
     if png is not None:
         (out / "checkpoint-failed.png").write_bytes(png)
     raise RuntimeError(f"scene checkpoint timed out: {stage}")
@@ -612,7 +651,6 @@ def measure(capture_module, client, pid, out, case, name, variant, args, deadlin
         try:
             metadata["input"] = replay(client, case["measure"], remaining(deadline, timeout))
         except EmulatorError:
-            # A stalled route can still have a usable video for diagnosing where it stopped.
             try:
                 capture.stop()
             except (OSError, RuntimeError):
@@ -652,7 +690,6 @@ def run_trial(args, capture_module, seed, case, name, variant, out, metadata, sh
         isolated_config(args.config, config, profile, variant, args.resolution)
         max_seconds = case.get("max_seconds", 360)
         pid_path = scratch / "emulator.pid"
-        # GNU timeout keeps the process bounded even if the Python runner is killed.
         command = ["timeout", "--kill-after=5s", f"{max_seconds}s", "/bin/sh", "-c",
                    'ulimit -c 0; printf "%s\\n" "$$" > "$1"; shift; exec "$@"',
                    "benchmark", pid_path, args.binary, "-c", config, "-g", case["game"]]

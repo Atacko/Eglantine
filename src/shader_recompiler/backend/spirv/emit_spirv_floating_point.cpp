@@ -14,7 +14,7 @@ namespace Shader::Backend::SPIRV {
 namespace {
 Id Decorate(EmitContext& ctx, IR::Inst* inst, Id op) {
     const auto flags{inst->Flags<IR::FpControl>()};
-    if (flags.no_contraction) {
+    if (flags.no_contraction || ctx.runtime_info.strict_fp_contraction) {
         ctx.Decorate(op, spv::Decoration::NoContraction);
     }
     return op;
@@ -22,8 +22,6 @@ Id Decorate(EmitContext& ctx, IR::Inst* inst, Id op) {
 
 Id Clamp(EmitContext& ctx, Id type, Id value, Id zero, Id one) {
     if (ctx.runtime_info.nan_safe_min_max) {
-        // The guest GPU's .SAT and FMNMX return the operand that isn't NaN (NaN saturates to 0);
-        // FClamp, FMin and FMax leave a NaN operand's result undefined.
         return ctx.OpNMin(type, ctx.OpNMax(type, value, zero), one);
     }
     if (ctx.profile.has_broken_spirv_clamp) {
@@ -54,7 +52,7 @@ Id FPUnordCompare(Id (EmitContext::*comp_func)(Id, Id, Id), EmitContext& ctx, Id
         return (ctx.*comp_func)(ctx.U1, lhs, rhs);
     }
 }
-} // Anonymous namespace
+}
 
 Id EmitFPAbs16(EmitContext& ctx, Id value) {
     return ctx.OpFAbs(ctx.F16[1], value);
@@ -149,8 +147,6 @@ Id EmitFPExp2(EmitContext& ctx, Id value) {
 }
 
 Id EmitFPTanh(EmitContext& ctx, Id value) {
-    // MUFU.TANH (native programs). A series near zero avoids the cancellation of
-    // (1 - e^-2x) / (1 + e^-2x); tiny inputs (subnormals included) return themselves.
     const Id type = ctx.F32[1];
     const Id bits = ctx.OpBitcast(ctx.U32[1], value);
     const Id absolute_bits = ctx.OpBitwiseAnd(ctx.U32[1], bits, ctx.Const(0x7fffffffU));
@@ -433,4 +429,4 @@ Id EmitFPIsNan64(EmitContext& ctx, Id value) {
     return ctx.OpIsNan(ctx.U1, value);
 }
 
-} // namespace Shader::Backend::SPIRV
+}

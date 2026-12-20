@@ -38,6 +38,6 @@ constexpr bool IsUnknownType(CompressionType type) {
     return type >= CompressionType::Unknown;
 }
 
-} // namespace CompressionTypeUtility
+}
 
-} // namespace FileSys
+}

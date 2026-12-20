@@ -12,12 +12,12 @@
 namespace oaknut {
 struct CodeGenerator;
 struct Label;
-}  // namespace oaknut
+}
 
 namespace Dynarmic::IR {
 enum class AccType;
 class Inst;
-}  // namespace Dynarmic::IR
+}
 
 namespace Dynarmic::Backend::Arm64 {
 
@@ -33,4 +33,4 @@ void EmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* in
 template<std::size_t bitsize>
 void EmitExclusiveWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst);
 
-}  // namespace Dynarmic::Backend::Arm64
+}

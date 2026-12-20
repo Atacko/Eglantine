@@ -12,10 +12,13 @@
 #include <charconv>
 #include <chrono>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string_view>
+#include <utility>
+#include "common/alignment.h"
 #include "common/logging.h"
 #include "common/random.h"
 #include "common/settings.h"
@@ -26,6 +29,7 @@
 #include "core/file_sys/patch_manager.h"
 #include "core/file_sys/romfs.h"
 #include "core/file_sys/romfs_factory.h"
+#include "core/hle/kernel/k_address_space_info.h"
 #include "core/hle/kernel/k_page_table.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/service/filesystem/filesystem.h"
@@ -39,7 +43,7 @@
 #ifndef HAS_NCE
 namespace Core::NCE {
 class Patcher {};
-} // namespace Core::NCE
+}
 #endif
 
 namespace Loader {
@@ -132,13 +136,10 @@ std::optional<u64> ParseNumber(std::string_view name, int base) {
     return value;
 }
 
-// Builds a RomFS image from an extracted romfs/ directory.
 FileSys::VirtualFile BuildLooseRomFS(const FileSys::VirtualDir& romfs_dir) {
     if (romfs_dir == nullptr) {
         return nullptr;
     }
-    // Building it walks every file and keeps an object for each (title 1: 206k files, ~150
-    // MiB), so loaders of the same directory share one build while any of them holds it.
     static std::mutex cache_mutex;
     static std::map<std::string, std::weak_ptr<FileSys::VfsFile>> cache;
     std::scoped_lock lk{cache_mutex};
@@ -157,8 +158,6 @@ FileSys::VirtualFile BuildLooseRomFS(const FileSys::VirtualDir& romfs_dir) {
     return built;
 }
 
-// RomFS for a loose ExeFS: the first .romfs file next to main, else a romfs/ directory next to
-// the exefs/ directory (the usual layout of an extracted title).
 FileSys::VirtualFile FindLooseRomFS(const FileSys::VirtualDir& exefs_dir) {
     if (exefs_dir == nullptr) {
         return nullptr;
@@ -175,11 +174,6 @@ FileSys::VirtualFile FindLooseRomFS(const FileSys::VirtualDir& exefs_dir) {
         if (const auto romfs_dir = FindLooseRomFSDirectory(parent)) {
             return build_from(romfs_dir);
         }
-        // Some base dumps carry only the executable and leave every file in an update, so the
-        // base has no romfs at all (Pokemon Pokopia: base/romfs does not exist, the 6.9 GB of
-        // data is in updates/655360/romfs). Handing a null RomFS to the title makes
-        // OpenDataStorageByCurrentProcess fail and the game panics with an opaque 0x3fffff
-        // instead of saying where the data is. Prefer the newest update present.
         if (const auto root = parent->GetParentDirectory()) {
             if (const auto updates = root->GetSubdirectory("updates")) {
                 FileSys::VirtualDir newest{};
@@ -189,9 +183,6 @@ FileSys::VirtualFile FindLooseRomFS(const FileSys::VirtualDir& exefs_dir) {
                     u64 version{0};
                     const auto parsed =
                         std::from_chars(name.data(), name.data() + name.size(), version);
-                    // from_chars stops at the first non digit and still reports success, so a
-                    // directory called "655360_old" or "999999.bak" would be accepted with its
-                    // leading digits. Require the whole name to be the number.
                     if (parsed.ec != std::errc{} || parsed.ptr != name.data() + name.size()) {
                         continue;
                     }
@@ -201,9 +192,6 @@ FileSys::VirtualFile FindLooseRomFS(const FileSys::VirtualDir& exefs_dir) {
                     }
                 }
                 if (const auto romfs_dir = FindLooseRomFSDirectory(newest)) {
-                    // Only safe when the executable is the same build as the update: running a 1.0
-                    // program against 2.0.1 data boots and then writes to unmapped memory in a
-                    // loop (Pokopia: 2012 invalid byte writes), which is worse than refusing.
                     const auto main_size = [](const FileSys::VirtualDir& dir) -> u64 {
                         if (dir == nullptr) {
                             return 0;
@@ -237,7 +225,6 @@ FileSys::VirtualFile FindLooseRomFS(const FileSys::VirtualDir& exefs_dir) {
     return nullptr;
 }
 
-// updates/<version>/ directories of a dump root or add-on folder, newest first.
 std::vector<FileSys::VirtualDir> UpdatesNewestFirst(const FileSys::VirtualDir& parent) {
     std::vector<std::pair<u64, FileSys::VirtualDir>> versions;
     if (const auto updates = FindSubdirectory(parent, "updates")) {
@@ -255,12 +242,9 @@ std::vector<FileSys::VirtualDir> UpdatesNewestFirst(const FileSys::VirtualDir& p
     return out;
 }
 
-// Where a loose ExeFS sits in a dump. Multi-program dumps keep each program of the application
-// in <storage>/program/<index>/ (exefs, romfs, control), with <storage> being base/ or
-// updates/<version>/; older dumps put exefs/ and romfs/ in <storage> directly.
 struct LooseDumpPlace {
-    FileSys::VirtualDir root;    ///< The game folder holding base/, updates/ and dlc/
-    FileSys::VirtualDir storage; ///< base/, updates/<version>/ or the root itself
+    FileSys::VirtualDir root;
+    FileSys::VirtualDir storage;
     bool program_layout{};
 };
 
@@ -295,9 +279,6 @@ LooseDumpPlace LocateInDump(const FileSys::VirtualDir& exefs_dir) {
     return place;
 }
 
-// The other programs of a multi-program dump, for OpenDataStorageWithProgramIndex. Programs come
-// from the launched program's storage, and from base/ when that storage lacks them; dumped
-// updates hold complete trees, so nothing is layered.
 std::vector<std::pair<u64, FileSys::VirtualDir>> FindDumpPrograms(const LooseDumpPlace& place) {
     if (!place.program_layout) {
         return {};
@@ -330,7 +311,6 @@ std::vector<std::pair<u64, FileSys::VirtualDir>> FindDumpPrograms(const LooseDum
     return programs;
 }
 
-// The romfs/ of a dump storage, directly or in its program/0/.
 FileSys::VirtualDir StorageRomFSDirectory(const FileSys::VirtualDir& storage) {
     if (const auto romfs = FindLooseRomFSDirectory(storage)) {
         return romfs;
@@ -339,8 +319,6 @@ FileSys::VirtualDir StorageRomFSDirectory(const FileSys::VirtualDir& storage) {
     return FindLooseRomFSDirectory(programs != nullptr ? programs->GetSubdirectory("0") : nullptr);
 }
 
-// Add-on content of a dump: dlc/<add-on title ID>/<content>/ holds romfs/ directly, or base/
-// and updates/<version>/ (the newest update is a complete tree).
 std::vector<std::pair<u64, FileSys::VirtualFile>> FindDumpAddOns(const FileSys::VirtualDir& root) {
     std::vector<std::pair<u64, FileSys::VirtualFile>> addons;
     const auto dlc = FindSubdirectory(root, "dlc");
@@ -379,7 +357,6 @@ std::vector<std::pair<u64, FileSys::VirtualFile>> FindDumpAddOns(const FileSys::
     return addons;
 }
 
-// The newest three-digit tag in a directory's file names of the form <prefix>NNN.<anything>.
 std::string NewestProductTag(const FileSys::VirtualDir& dir, std::string_view prefix) {
     std::string best;
     if (dir == nullptr) {
@@ -403,11 +380,6 @@ std::string NewestProductTag(const FileSys::VirtualDir& dir, std::string_view pr
     return best;
 }
 
-// The display version of a dump without control data, from its RomFS: Nintendo EPD titles name
-// their resource size tables after it (System/Resource/ResourceSizeTable.Product.180.* in Mario
-// Kart World 1.8.0), and some name their game data list instead
-// (GameData/GameDataList.Product.320.* in Donkey Kong Bananza 3.2.0). A hotfix can keep its minor
-// version's tables (Product.110 in a 1.1.1).
 std::string RomFSProductVersion(const FileSys::VirtualDir& romfs_dir) {
     if (romfs_dir == nullptr) {
         return {};
@@ -427,10 +399,6 @@ std::string RomFSProductVersion(const FileSys::VirtualDir& romfs_dir) {
     return fmt::format("{}.{}.{}", best[0], best[1], best[2]);
 }
 
-// Loose ExeFS dumps carry no control data, but icon/nacp sidecars can be dropped next to the
-// ExeFS or in the game folder above it (<game>/exefs/main, <game>/base/exefs/main,
-// <game>/updates/<title id>/exefs/main and <storage>/program/<index>/exefs/main layouts), or in
-// a control/ folder at any of those levels. The game folder comes last.
 std::vector<FileSys::VirtualDir> FindSidecarDirs(const FileSys::VirtualDir& exefs_dir) {
     std::vector<FileSys::VirtualDir> levels{exefs_dir};
     for (auto dir = exefs_dir; levels.size() < 6;) {
@@ -461,7 +429,7 @@ std::vector<FileSys::VirtualDir> FindSidecarDirs(const FileSys::VirtualDir& exef
     return dirs;
 }
 
-} // namespace
+}
 
 AppLoader_DeconstructedRomDirectory::AppLoader_DeconstructedRomDirectory(FileSys::VirtualFile file_,
                                                                          ExeFSPatching patching_)
@@ -469,7 +437,6 @@ AppLoader_DeconstructedRomDirectory::AppLoader_DeconstructedRomDirectory(FileSys
     const auto file_dir = file->GetContainingDirectory();
     const auto sidecar_dirs = FindSidecarDirs(file_dir);
 
-    // Title ID
     const auto npdm = file_dir->GetFile("main.npdm");
     if (npdm != nullptr) {
         const auto res = metadata.Load(npdm);
@@ -477,7 +444,6 @@ AppLoader_DeconstructedRomDirectory::AppLoader_DeconstructedRomDirectory(FileSys
             title_id = metadata.GetTitleID();
     }
 
-    // Icon
     FileSys::VirtualFile icon_file = nullptr;
     for (const auto& sidecar_dir : sidecar_dirs) {
         for (const auto& language : FileSys::LANGUAGE_NAMES) {
@@ -493,7 +459,6 @@ AppLoader_DeconstructedRomDirectory::AppLoader_DeconstructedRomDirectory(FileSys
     }
 
     if (icon_data.empty()) {
-        // Any png, jpeg, or bmp file
         for (const auto& sidecar_dir : sidecar_dirs) {
             const auto& files = sidecar_dir->GetFiles();
             const auto icon_iter =
@@ -508,7 +473,6 @@ AppLoader_DeconstructedRomDirectory::AppLoader_DeconstructedRomDirectory(FileSys
         }
     }
 
-    // Metadata
     FileSys::VirtualFile nacp_file = nullptr;
     for (const auto& sidecar_dir : sidecar_dirs) {
         nacp_file = sidecar_dir->GetFile("control.nacp");
@@ -529,7 +493,6 @@ AppLoader_DeconstructedRomDirectory::AppLoader_DeconstructedRomDirectory(FileSys
         control.emplace(nacp_file);
         name = control->GetApplicationName();
     } else if (sidecar_dirs.size() > 1 && Common::ToLower(file_dir->GetName()) == "exefs") {
-        // Without control data, name the game after its folder like the game list does
         name = sidecar_dirs.back()->GetName();
     }
 
@@ -550,8 +513,6 @@ AppLoader_DeconstructedRomDirectory::AppLoader_DeconstructedRomDirectory(
     romfs_exefs_dir = dir;
 }
 
-// Loaders made only for metadata (the game list, title lookups) never need the RomFS, and several
-// of them were alive with a whole copy each.
 const FileSys::VirtualFile& AppLoader_DeconstructedRomDirectory::LooseRomFS() {
     if (!romfs_resolved) {
         romfs_resolved = true;
@@ -574,8 +535,6 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
         return {ResultStatus::ErrorAlreadyLoaded, {}};
     }
 
-    // Loaded directly from a loose ExeFS (not wrapped by the NCA/NSP loaders, which register
-    // the process with the filesystem controller themselves).
     const bool standalone = dir == nullptr;
     if (dir == nullptr) {
         if (file == nullptr) {
@@ -585,7 +544,6 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
         dir = file->GetContainingDirectory();
     }
 
-    // Read meta to determine title ID
     FileSys::VirtualFile npdm = dir->GetFile("main.npdm");
     if (npdm == nullptr) {
         return {ResultStatus::ErrorMissingNPDM, {}};
@@ -603,7 +561,6 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
                                                  : patch_manager.PatchExeFS(dir);
     }
 
-    // Reread in case PatchExeFS affected the main.npdm
     npdm = dir->GetFile("main.npdm");
     if (npdm == nullptr) {
         return {ResultStatus::ErrorMissingNPDM, {}};
@@ -615,8 +572,6 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
     }
     metadata.Print();
 
-    // Loose-ExeFS loads bypass the NCA/NSP loaders, which are the ones that normally apply
-    // LayeredFS to the RomFS; apply it here so mods in user/load/<titleid>/ work too.
     if (LooseRomFS() != nullptr) {
         const FileSys::PatchManager patch_manager(
             metadata.GetTitleID(), system.GetFileSystemController(), system.GetContentProvider());
@@ -628,7 +583,6 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
         }
     }
 
-    // Enable NCE only for applications with 39-bit address space.
     const bool is_39bit =
         metadata.GetAddressSpaceType() == FileSys::ProgramAddressSpaceType::Is39Bit;
     const bool is_application = metadata.GetPoolPartition() == FileSys::PoolPartition::Application;
@@ -640,10 +594,8 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
 
     std::size_t code_size{};
 
-    // Define an nce patch context for each potential module.
     PatchCollection patch_ctx{is_application};
 
-    // Use the NSO module loader to figure out the code layout
     for (size_t i = 0; i < static_modules.size(); i++) {
         const auto& module = static_modules[i];
         const FileSys::VirtualFile module_file{dir->GetFile(module)};
@@ -652,18 +604,18 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
         }
 
         const bool should_pass_arguments = std::strcmp(module, "rtld") == 0;
+        ResultStatus module_status = ResultStatus::ErrorLoadingNSO;
         const auto tentative_next_load_addr = AppLoader_NSO::LoadModule(
             process, system, *module_file, code_size, should_pass_arguments, false, {},
-            patch_ctx.GetPatchers(), patch_ctx.GetLastIndex());
+            patch_ctx.GetPatchers(), patch_ctx.GetLastIndex(), &module_status);
         if (!tentative_next_load_addr) {
-            return {ResultStatus::ErrorLoadingNSO, {}};
+            return {module_status, {}};
         }
 
         patch_ctx.SaveIndex(i);
         code_size = *tentative_next_load_addr;
     }
 
-    // Enable direct memory mapping in case of NCE.
     const u64 fastmem_base = [&]() -> size_t {
         if (is_application && Settings::IsNceEnabled()) {
             auto& buffer = system.DeviceMemory().buffer;
@@ -673,23 +625,99 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
         return 0;
     }();
 
-    // Add patch size to the total module size
     code_size += patch_ctx.GetTotalPatchSize();
 
-    // TODO: this is bad form of ASLR, it sucks
     std::uintptr_t aslr_offset =
         ((::Settings::values.rng_seed_enabled.GetValue() ? ::Settings::values.rng_seed.GetValue()
                                                          : Common::Random::Random64(0))
          << 12) &
         0xfff000;
+    if (const auto pinned = system.TakeFreshBootCodeAslrOffset(metadata.GetTitleID())) {
+        struct CodeBounds {
+            u64 code_base{};
+            u64 region_start{};
+            u64 region_end{};
+            bool is_39bit{};
+        };
+        const auto bounds = [&]() -> CodeBounds {
+            using Type = Kernel::KAddressSpaceInfo::Type;
+            const u64 layout_program_id = metadata.GetTitleID();
+            switch (metadata.GetAddressSpaceType()) {
+            case FileSys::ProgramAddressSpaceType::Is39Bit: {
+                const u64 start =
+                    Kernel::KAddressSpaceInfo::GetAddressSpaceStart(39, Type::Map39Bit);
+                const u64 size =
+                    Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::Map39Bit, layout_program_id);
+                return {0x8000'0000ULL, start, start + size, true};
+            }
+            case FileSys::ProgramAddressSpaceType::Is36Bit: {
+                const u64 start =
+                    Kernel::KAddressSpaceInfo::GetAddressSpaceStart(36, Type::MapSmall);
+                const u64 size =
+                    Kernel::KAddressSpaceInfo::GetAddressSpaceSize(36, Type::MapSmall, layout_program_id);
+                return {0x800'0000ULL, start, start + size, false};
+            }
+            case FileSys::ProgramAddressSpaceType::Is32Bit:
+            case FileSys::ProgramAddressSpaceType::Is32BitNoMap: {
+                const u64 start =
+                    Kernel::KAddressSpaceInfo::GetAddressSpaceStart(32, Type::MapSmall);
+                const u64 size =
+                    Kernel::KAddressSpaceInfo::GetAddressSpaceSize(32, Type::MapSmall, layout_program_id);
+                return {0x20'0000ULL, start, start + size, false};
+            }
+            }
+            return {};
+        }();
+        const u64 code_size_u64 = static_cast<u64>(code_size);
+        bool valid_pin = (*pinned & (Kernel::PageSize - 1)) == 0 && code_size_u64 != 0 &&
+                         bounds.code_base >= bounds.region_start &&
+                         bounds.region_end > bounds.code_base &&
+                         code_size_u64 <= bounds.region_end - bounds.code_base &&
+                         *pinned <= bounds.region_end - bounds.code_base - code_size_u64 &&
+                         *pinned <= static_cast<u64>(std::numeric_limits<std::uintptr_t>::max());
+        if (valid_pin && bounds.is_39bit) {
+            using Type = Kernel::KAddressSpaceInfo::Type;
+            const u64 layout_program_id = metadata.GetTitleID();
+            constexpr u64 as_end = 1ULL << 39;
+            const u64 code_address = bounds.code_base + *pinned;
+            const u64 process_code_start =
+                Common::AlignDown(code_address, Kernel::KernelAslrAlignment);
+            const u64 process_code_end =
+                Common::AlignUp(code_address + code_size_u64,
+                                Kernel::KernelAslrAlignment);
+            const u64 alloc_size =
+                process_code_end <= as_end
+                    ? (std::max)(process_code_start - bounds.region_start,
+                                 as_end - process_code_end)
+                    : 0;
+            u64 alias_size =
+                Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::Alias, layout_program_id);
+            if (metadata.IsSwitch2() && alias_size != 0) {
+                alias_size += as_end >> 3;
+            }
+            const u64 needed_size =
+                alias_size +
+                Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::Heap, layout_program_id) +
+                Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::Stack, layout_program_id) +
+                Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::MapSmall, layout_program_id);
+            valid_pin = alloc_size >= needed_size;
+        }
+        if (!valid_pin) {
+            LOG_WARNING(Loader,
+                        "Save state code ASLR offset {:#x} is invalid for this title; booting "
+                        "with a normal offset, so the save state will be refused",
+                        *pinned);
+        } else {
+            LOG_INFO(Loader, "Code ASLR offset {:#x} from the save state being loaded", *pinned);
+            aslr_offset = static_cast<std::uintptr_t>(*pinned);
+        }
+    }
 
-    // Setup the process code layout
     if (process.LoadFromMetadata(system.Kernel(), metadata, code_size, fastmem_base, aslr_offset)
             .IsError()) {
         return {ResultStatus::ErrorUnableToParseKernelMetadata, {}};
     }
 
-    // Load NSO modules
     modules.clear();
     const VAddr base_address{GetInteger(process.GetEntryPoint())};
     VAddr next_load_addr{base_address};
@@ -704,11 +732,12 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
 
         const VAddr load_addr{next_load_addr};
         const bool should_pass_arguments = std::strcmp(module, "rtld") == 0;
+        ResultStatus module_status = ResultStatus::ErrorLoadingNSO;
         const auto tentative_next_load_addr = AppLoader_NSO::LoadModule(
             process, system, *module_file, load_addr, should_pass_arguments, true, pm,
-            patch_ctx.GetPatchers(), patch_ctx.GetIndex(i));
+            patch_ctx.GetPatchers(), patch_ctx.GetIndex(i), &module_status);
         if (!tentative_next_load_addr) {
-            return {ResultStatus::ErrorLoadingNSO, {}};
+            return {module_status, {}};
         }
 
         next_load_addr = *tentative_next_load_addr;
@@ -717,7 +746,6 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
     }
 
     if (standalone) {
-        // The dump's dlc/ folder, published before the guest can enumerate add-on content.
         if (auto addons = FindDumpAddOns(dump_root); !addons.empty()) {
             for (const auto& [id, addon] : addons) {
                 LOG_INFO(Loader, "Loose add-on content {:016X} from the dump", id);
@@ -725,7 +753,6 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
             FileSys::SetLooseAOC(std::move(addons), metadata.GetTitleID());
         }
 
-        // Without this, fsp-srv SetCurrentProcess fails with ResultTargetNotFound.
         system.GetFileSystemController().RegisterProcess(
             process.GetProcessId(), metadata.GetTitleID(),
             std::make_shared<FileSys::RomFSFactory>(*this, system.GetContentProvider(),
@@ -828,4 +855,4 @@ ResultStatus AppLoader_DeconstructedRomDirectory::ReadNSOModules(Modules& out_mo
     return ResultStatus::Success;
 }
 
-} // namespace Loader
+}

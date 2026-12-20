@@ -34,7 +34,6 @@
 
 namespace Service::Account {
 
-// Thumbnails are hard coded to be at least this size
 constexpr std::size_t THUMBNAIL_SIZE = 0x24000;
 
 static std::filesystem::path GetImagePath(const Common::UUID& uuid) {
@@ -57,9 +56,7 @@ static void SanitizeJPEGImageSize(std::vector<u8>& image) {
         stbi_load_from_memory(image.data(), static_cast<int>(image.size()), &original_width,
                               &original_height, &color_channels, STBI_rgb);
 
-    // Resize image to match 256*256
     if (original_width != profile_dimensions || original_height != profile_dimensions) {
-        // Use vector instead of array to avoid overflowing the stack
         std::vector<u8> out_image(profile_dimensions * profile_dimensions * STBI_rgb);
         stbir_resize_uint8_srgb(plain_image, original_width, original_height, 0, out_image.data(),
                                 profile_dimensions, profile_dimensions, 0, STBI_rgb, 0,
@@ -83,32 +80,32 @@ public:
             {0, D<&IManagerForSystemService::CheckAvailability>, "CheckAvailability"},
             {1, D<&IManagerForSystemService::GetAccountId>, "GetAccountId"},
             {2, nullptr, "EnsureIdTokenCacheAsync"},
-            {3, D<&IManagerForSystemService::LoadIdTokenCacheDeprecated>, "LoadIdTokenCacheDeprecated"}, // 19.0.0+
-            {4, D<&IManagerForSystemService::LoadIdTokenCache>, "LoadIdTokenCache"}, // 19.0.0+
+            {3, D<&IManagerForSystemService::LoadIdTokenCacheDeprecated>, "LoadIdTokenCacheDeprecated"},
+            {4, D<&IManagerForSystemService::LoadIdTokenCache>, "LoadIdTokenCache"},
             {100, nullptr, "SetSystemProgramIdentification"},
-            {101, nullptr, "RefreshNotificationTokenAsync"}, // 7.0.0+
-            {110, nullptr, "GetServiceEntryRequirementCache"}, // 4.0.0+
-            {111, nullptr, "InvalidateServiceEntryRequirementCache"}, // 4.0.0+
-            {112, nullptr, "InvalidateTokenCache"}, // 4.0.0 - 6.2.0
-            {113, nullptr, "GetServiceEntryRequirementCacheForOnlinePlay"}, // 6.1.0+
+            {101, nullptr, "RefreshNotificationTokenAsync"},
+            {110, nullptr, "GetServiceEntryRequirementCache"},
+            {111, nullptr, "InvalidateServiceEntryRequirementCache"},
+            {112, nullptr, "InvalidateTokenCache"},
+            {113, nullptr, "GetServiceEntryRequirementCacheForOnlinePlay"},
             {120, nullptr, "GetNintendoAccountId"},
-            {121, nullptr, "CalculateNintendoAccountAuthenticationFingerprint"}, // 9.0.0+
+            {121, nullptr, "CalculateNintendoAccountAuthenticationFingerprint"},
             {130, nullptr, "GetNintendoAccountUserResourceCache"},
             {131, nullptr, "RefreshNintendoAccountUserResourceCacheAsync"},
             {132, nullptr, "RefreshNintendoAccountUserResourceCacheAsyncIfSecondsElapsed"},
-            {133, nullptr, "GetNintendoAccountVerificationUrlCache"}, // 9.0.0+
-            {134, nullptr, "RefreshNintendoAccountVerificationUrlCache"}, // 9.0.0+
-            {135, nullptr, "RefreshNintendoAccountVerificationUrlCacheAsyncIfSecondsElapsed"}, // 9.0.0+
-            {136, nullptr, "GetNintendoAccountUserResourceCache"}, // 19.0.0+
-            {140, nullptr, "GetNetworkServiceLicenseCache"}, // 5.0.0+
-            {141, nullptr, "RefreshNetworkServiceLicenseCacheAsync"}, // 5.0.0+
-            {142, nullptr, "RefreshNetworkServiceLicenseCacheAsyncIfSecondsElapsed"}, // 5.0.0+
-            {143, D<&IManagerForSystemService::GetNetworkServiceLicenseCacheEx>, "GetNetworkServiceLicenseCacheEx"}, // 15.0.0+
+            {133, nullptr, "GetNintendoAccountVerificationUrlCache"},
+            {134, nullptr, "RefreshNintendoAccountVerificationUrlCache"},
+            {135, nullptr, "RefreshNintendoAccountVerificationUrlCacheAsyncIfSecondsElapsed"},
+            {136, nullptr, "GetNintendoAccountUserResourceCache"},
+            {140, nullptr, "GetNetworkServiceLicenseCache"},
+            {141, nullptr, "RefreshNetworkServiceLicenseCacheAsync"},
+            {142, nullptr, "RefreshNetworkServiceLicenseCacheAsyncIfSecondsElapsed"},
+            {143, D<&IManagerForSystemService::GetNetworkServiceLicenseCacheEx>, "GetNetworkServiceLicenseCacheEx"},
             {150, nullptr, "CreateAuthorizationRequest"},
             {160, nullptr, "RequiresUpdateNetworkServiceAccountIdTokenCache"},
             {161, nullptr, "RequireReauthenticationOfNetworkServiceAccount"},
-            {170, nullptr, "CreateDeviceHistoryRequest"}, // 17.0.0+
-            {180, nullptr, "GetRequestForNintendoAccountReauthentication"} // 18.0.0+
+            {170, nullptr, "CreateDeviceHistoryRequest"},
+            {180, nullptr, "GetRequestForNintendoAccountReauthentication"}
         };
         // clang-format on
 
@@ -149,7 +146,6 @@ private:
     Common::UUID account_id;
 };
 
-// 3.0.0+
 class IFloatingRegistrationRequest final : public ServiceFramework<IFloatingRegistrationRequest> {
 public:
     explicit IFloatingRegistrationRequest(Core::System& system_, Common::UUID)
@@ -161,12 +157,12 @@ public:
             {13, nullptr, "GetLinkedNintendoAccountId"},
             {14, nullptr, "GetNickname"},
             {15, nullptr, "GetProfileImage"},
-            {16, nullptr, "GetProfileLargeImage"}, // 18.0.0+
+            {16, nullptr, "GetProfileLargeImage"},
             {21, nullptr, "LoadIdTokenCache"},
-            {100, nullptr, "RegisterUser"}, // [1.0.0-3.0.2] RegisterAsync
-            {101, nullptr, "RegisterUserWithUid"}, // [1.0.0-3.0.2] RegisterWithUidAsync
-            {102, nullptr, "RegisterNetworkServiceAccountAsync"}, // 4.0.0+
-            {103, nullptr, "RegisterNetworkServiceAccountWithUidAsync"}, // 4.0.0+
+            {100, nullptr, "RegisterUser"},
+            {101, nullptr, "RegisterUserWithUid"},
+            {102, nullptr, "RegisterNetworkServiceAccountAsync"},
+            {103, nullptr, "RegisterNetworkServiceAccountWithUidAsync"},
             {110, nullptr, "SetSystemProgramIdentification"},
             {111, nullptr, "EnsureIdTokenCacheAsync"},
         };
@@ -187,28 +183,28 @@ public:
             {2, nullptr, "EnsureIdTokenCacheAsync"},
             {3, nullptr, "LoadIdTokenCache"},
             {100, nullptr, "SetSystemProgramIdentification"},
-            {101, nullptr, "RefreshNotificationTokenAsync"}, // 7.0.0+
-            {110, nullptr, "GetServiceEntryRequirementCache"}, // 4.0.0+
-            {111, nullptr, "InvalidateServiceEntryRequirementCache"}, // 4.0.0+
-            {112, nullptr, "InvalidateTokenCache"}, // 4.0.0 - 6.2.0
-            {113, nullptr, "GetServiceEntryRequirementCacheForOnlinePlay"}, // 6.1.0+
+            {101, nullptr, "RefreshNotificationTokenAsync"},
+            {110, nullptr, "GetServiceEntryRequirementCache"},
+            {111, nullptr, "InvalidateServiceEntryRequirementCache"},
+            {112, nullptr, "InvalidateTokenCache"},
+            {113, nullptr, "GetServiceEntryRequirementCacheForOnlinePlay"},
             {120, nullptr, "GetNintendoAccountId"},
-            {121, nullptr, "CalculateNintendoAccountAuthenticationFingerprint"}, // 9.0.0+
+            {121, nullptr, "CalculateNintendoAccountAuthenticationFingerprint"},
             {130, nullptr, "GetNintendoAccountUserResourceCache"},
             {131, nullptr, "RefreshNintendoAccountUserResourceCacheAsync"},
             {132, nullptr, "RefreshNintendoAccountUserResourceCacheAsyncIfSecondsElapsed"},
-            {133, nullptr, "GetNintendoAccountVerificationUrlCache"}, // 9.0.0+
-            {134, nullptr, "RefreshNintendoAccountVerificationUrlCacheAsync"}, // 9.0.0+
-            {135, nullptr, "RefreshNintendoAccountVerificationUrlCacheAsyncIfSecondsElapsed"}, // 9.0.0+
-            {140, nullptr, "GetNetworkServiceLicenseCache"}, // 5.0.0+
-            {141, nullptr, "RefreshNetworkServiceLicenseCacheAsync"}, // 5.0.0+
-            {142, nullptr, "RefreshNetworkServiceLicenseCacheAsyncIfSecondsElapsed"}, // 5.0.0+
+            {133, nullptr, "GetNintendoAccountVerificationUrlCache"},
+            {134, nullptr, "RefreshNintendoAccountVerificationUrlCacheAsync"},
+            {135, nullptr, "RefreshNintendoAccountVerificationUrlCacheAsyncIfSecondsElapsed"},
+            {140, nullptr, "GetNetworkServiceLicenseCache"},
+            {141, nullptr, "RefreshNetworkServiceLicenseCacheAsync"},
+            {142, nullptr, "RefreshNetworkServiceLicenseCacheAsyncIfSecondsElapsed"},
             {143, nullptr, "GetNetworkServiceLicenseCacheEx"},
             {150, nullptr, "CreateAuthorizationRequest"},
             {160, nullptr, "RequiresUpdateNetworkServiceAccountIdTokenCache"},
             {161, nullptr, "RequireReauthenticationOfNetworkServiceAccount"},
-            {170, nullptr, "CreateDeviceHistoryRequest"}, // 17.0.0+
-            {180, nullptr, "GetRequestForNintendoAccountReauthentication"}, // 18.0.0+
+            {170, nullptr, "CreateDeviceHistoryRequest"},
+            {180, nullptr, "GetRequestForNintendoAccountReauthentication"},
             {200, nullptr, "IsRegistered"},
             {201, nullptr, "RegisterAsync"},
             {202, nullptr, "UnregisterAsync"},
@@ -221,15 +217,15 @@ public:
             {252, nullptr, "ResumeProcedureToLinkWithNintendoAccount"},
             {255, nullptr, "CreateProcedureToUpdateLinkageStateOfNintendoAccount"},
             {256, nullptr, "ResumeProcedureToUpdateLinkageStateOfNintendoAccount"},
-            {260, nullptr, "CreateProcedureToLinkNnidWithNintendoAccount"}, // 3.0.0+
-            {261, nullptr, "ResumeProcedureToLinkNnidWithNintendoAccount"}, // 3.0.0+
+            {260, nullptr, "CreateProcedureToLinkNnidWithNintendoAccount"},
+            {261, nullptr, "ResumeProcedureToLinkNnidWithNintendoAccount"},
             {280, nullptr, "ProxyProcedureToAcquireApplicationAuthorizationForNintendoAccount"},
-            {290, nullptr, "GetRequestForNintendoAccountUserResourceView"}, // 8.0.0+
-            {300, nullptr, "TryRecoverNintendoAccountUserStateAsync"}, // 6.0.0+
-            {400, nullptr, "IsServiceEntryRequirementCacheRefreshRequiredForOnlinePlay"}, // 6.1.0+
-            {401, nullptr, "RefreshServiceEntryRequirementCacheForOnlinePlayAsync"}, // 6.1.0+
-            {900, nullptr, "GetAuthenticationInfoForWin"}, // 9.0.0+
-            {901, nullptr, "ImportAsyncForWin"}, // 9.0.0+
+            {290, nullptr, "GetRequestForNintendoAccountUserResourceView"},
+            {300, nullptr, "TryRecoverNintendoAccountUserStateAsync"},
+            {400, nullptr, "IsServiceEntryRequirementCacheRefreshRequiredForOnlinePlay"},
+            {401, nullptr, "RefreshServiceEntryRequirementCacheForOnlinePlayAsync"},
+            {900, nullptr, "GetAuthenticationInfoForWin"},
+            {901, nullptr, "ImportAsyncForWin"},
             {997, nullptr, "DebugUnlinkNintendoAccountAsync"},
             {998, nullptr, "DebugSetAvailabilityErrorDetail"},
         };
@@ -283,7 +279,6 @@ public:
     }
 };
 
-// 3.0.0+
 class IOAuthProcedureForExternalNsa final : public ServiceFramework<IOAuthProcedureForExternalNsa> {
 public:
     explicit IOAuthProcedureForExternalNsa(Core::System& system_, Common::UUID)
@@ -299,7 +294,7 @@ public:
             {101, nullptr, "GetLinkedNintendoAccountId"},
             {102, nullptr, "GetNickname"},
             {103, nullptr, "GetProfileImage"},
-            {104, nullptr, "GetProfileLargeImage"} // 18.0.0+
+            {104, nullptr, "GetProfileLargeImage"}
         };
         // clang-format on
 
@@ -321,12 +316,12 @@ public:
             {10, nullptr, "Suspend"},
             {100, nullptr, "GetRequestWithTheme"},
             {101, nullptr, "IsNetworkServiceAccountReplaced"},
-            {199, nullptr, "GetUrlForIntroductionOfExtraMembership"}, // 2.0.0 - 5.1.0
+            {199, nullptr, "GetUrlForIntroductionOfExtraMembership"},
             {200, nullptr, "ApplyAsyncWithAuthorizedToken"},
-            {210, nullptr, "IsProfileAvailable"}, // 17.0.0+
-            {220, nullptr, "RegisterUserAsyncWithoutProfile"}, // 17.0.0+
-            {221, nullptr, "RegisterUserWithProfileAsync"}, // 17.0.0+
-            {230, nullptr, "RegisterUserWithLargeImageProfileAsync"}, // 18.0.0+
+            {210, nullptr, "IsProfileAvailable"},
+            {220, nullptr, "RegisterUserAsyncWithoutProfile"},
+            {221, nullptr, "RegisterUserWithProfileAsync"},
+            {230, nullptr, "RegisterUserWithLargeImageProfileAsync"},
         };
         // clang-format on
 
@@ -383,8 +378,6 @@ protected:
     void Unknown20(HLERequestContext& ctx) {
         LOG_DEBUG(Service_ACC, "(STUBBED) called.");
 
-        // TODO (jarrodnorwell)
-        // inbytes: 0x0, outbytes: 0x4
 
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
@@ -393,8 +386,6 @@ protected:
     void Unknown21(HLERequestContext& ctx) {
         LOG_DEBUG(Service_ACC, "(STUBBED) called.");
 
-        // TODO (jarrodnorwell)
-        // buffers: [0x6], inbytes: 0x0, outbytes: 0x4
 
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
@@ -403,8 +394,6 @@ protected:
     void Unknown30(HLERequestContext& ctx) {
         LOG_DEBUG(Service_ACC, "(STUBBED) called.");
 
-        // TODO (jarrodnorwell)
-        // inbytes: 0x0, outbytes: 0x10
 
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
@@ -413,8 +402,6 @@ protected:
     void Unknown110(HLERequestContext& ctx) {
         LOG_DEBUG(Service_ACC, "(STUBBED) called.");
 
-        // TODO (jarrodnorwell)
-        // buffer_entry_sizes: [0x80, 0x0], buffers: [0x19, 0x5], inbytes: 0x38, outbytes: 0x0
 
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
@@ -433,7 +420,7 @@ protected:
             LOG_ERROR(Service_ACC, "Failed to get profile base and data for user=0x{}",
                       user_id.RawString());
             IPC::ResponseBuilder rb{ctx, 2};
-            rb.Push(ResultUnknown); // TODO(ogniK): Get actual error code
+            rb.Push(ResultUnknown);
         }
     }
 
@@ -447,7 +434,7 @@ protected:
         } else {
             LOG_ERROR(Service_ACC, "Failed to get profile base for user=0x{}", user_id.RawString());
             IPC::ResponseBuilder rb{ctx, 2};
-            rb.Push(ResultUnknown); // TODO(ogniK): Get actual error code
+            rb.Push(ResultUnknown);
         }
     }
 
@@ -604,7 +591,7 @@ protected:
     }
 
     ProfileManager& profile_manager;
-    Common::UUID user_id{}; ///< The user id this profile refers to.
+    Common::UUID user_id{};
 };
 
 class IProfile final : public IProfileCommon {
@@ -642,13 +629,13 @@ public:
         // clang-format off
         static const FunctionInfo functions[] = {
             {0, nullptr, "GetSessionId"},
-            {11, nullptr, "Unknown"}, // 1.0.0 - 2.3.0 (the name is blank on Switchbrew)
+            {11, nullptr, "Unknown"},
             {12, nullptr, "GetAccountId"},
             {13, nullptr, "GetLinkedNintendoAccountId"},
             {14, nullptr, "GetNickname"},
             {15, nullptr, "GetProfileImage"},
-            {16, nullptr, "GetProfileLargeImage"}, // 18.0.0+
-            {21, nullptr, "LoadIdTokenCache"}, // 3.0.0+
+            {16, nullptr, "GetProfileLargeImage"},
+            {21, nullptr, "LoadIdTokenCache"},
         };
         // clang-format on
 
@@ -698,7 +685,7 @@ public:
             {3, &IManagerForApplication::LoadIdTokenCacheDeprecated, "LoadIdTokenCacheDeprecated"},
             {4, &IManagerForApplication::LoadIdTokenCache, "LoadIdTokenCache"},
             {130, &IManagerForApplication::GetNintendoAccountUserResourceCacheForApplication, "GetNintendoAccountUserResourceCacheForApplication"},
-            {136, &IManagerForApplication::GetNintendoAccountUserResourceCacheForApplication, "GetNintendoAccountUserResourceCache"}, // 19.0.0+
+            {136, &IManagerForApplication::GetNintendoAccountUserResourceCacheForApplication, "GetNintendoAccountUserResourceCache"},
             {150, &IManagerForApplication::StubReplyInterface, "CreateAuthorizationRequest"},
             {160, &IManagerForApplication::StoreOpenContext, "StoreOpenContext"},
             {170, &IManagerForApplication::StubReplyInterface, "LoadNetworkServiceLicenseKindAsync"},
@@ -779,7 +766,6 @@ private:
     std::shared_ptr<ProfileManager> profile_manager;
 };
 
-// 6.0.0+
 class IAsyncNetworkServiceLicenseKindContext final
     : public ServiceFramework<IAsyncNetworkServiceLicenseKindContext> {
 public:
@@ -799,7 +785,6 @@ public:
     }
 };
 
-// 8.0.0+
 class IOAuthProcedureForUserRegistration final
     : public ServiceFramework<IOAuthProcedureForUserRegistration> {
 public:
@@ -816,15 +801,15 @@ public:
             {101, nullptr, "GetLinkedNintendoAccountId"},
             {102, nullptr, "GetNickname"},
             {103, nullptr, "GetProfileImage"},
-            {104, nullptr, "GetProfileLargeImage"}, // 18.0.0+
+            {104, nullptr, "GetProfileLargeImage"},
             {110, nullptr, "RegisterUserAsync"},
             {111, nullptr, "GetUid"},
-            {200, nullptr, "ApplyResponseForUserCreationAsync"}, // 17.0.0+
-            {205, nullptr, "SuspendAfterApplyResponse"}, // 17.0.0+
-            {210, nullptr, "IsProfileAvailable"}, // 17.0.0+
-            {220, nullptr, "RegisterUserAsyncWithoutProfile"}, // 17.0.0+
-            {221, nullptr, "RegisterUserWithProfileAsync"}, // 17.0.0+
-            {230, nullptr, "RegisterUserWithLargeImageProfileAsync"} // 18.0.0+
+            {200, nullptr, "ApplyResponseForUserCreationAsync"},
+            {205, nullptr, "SuspendAfterApplyResponse"},
+            {210, nullptr, "IsProfileAvailable"},
+            {220, nullptr, "RegisterUserAsyncWithoutProfile"},
+            {221, nullptr, "RegisterUserWithProfileAsync"},
+            {230, nullptr, "RegisterUserWithLargeImageProfileAsync"}
         };
         // clang-format on
 
@@ -857,7 +842,6 @@ public:
     }
 };
 
-// 6.0.0+
 class IAsyncResult final : public ServiceFramework<IAsyncResult> {
 public:
     explicit IAsyncResult(Core::System& system_, Common::UUID)
@@ -939,9 +923,6 @@ void Module::Interface::InitializeApplicationInfo(HLERequestContext& ctx) {
 void Module::Interface::InitializeApplicationInfoRestricted(HLERequestContext& ctx) {
     LOG_WARNING(Service_ACC, "(Partial implementation) called");
 
-    // TODO(ogniK): We require checking if the user actually owns the title and what not. As of
-    // currently, we assume the user owns the title. InitializeApplicationInfoBase SHOULD be called
-    // first then we do extra checks if the game is a digital copy.
 
     IPC::ResponseBuilder rb{ctx, 2};
     rb.Push(InitializeApplicationInfoBase());
@@ -953,9 +934,6 @@ Result Module::Interface::InitializeApplicationInfoBase() {
         return Account::ResultApplicationInfoAlreadyInitialized;
     }
 
-    // TODO(ogniK): This should be changed to reflect the target process for when we have multiple
-    // processes emulated. As we don't actually have pid support we should assume we're just using
-    // our own process
     Glue::ApplicationLaunchProperty launch_property{};
     const auto result = system.GetARPManager().GetLaunchProperty(
         &launch_property, system.GetApplicationProcessProgramID());
@@ -973,7 +951,7 @@ Result Module::Interface::InitializeApplicationInfoBase() {
     case FileSys::StorageId::NandSystem:
     case FileSys::StorageId::NandUser:
     case FileSys::StorageId::SdCard:
-    case FileSys::StorageId::None: // Yuzu specific, differs from hardware
+    case FileSys::StorageId::None:
         application_info.application_type = ApplicationType::Digital;
         break;
     default:
@@ -983,7 +961,6 @@ Result Module::Interface::InitializeApplicationInfoBase() {
     }
 
     LOG_WARNING(Service_ACC, "ApplicationInfo init required");
-    // TODO(ogniK): Actual initialization here
 
     return ResultSuccess;
 }
@@ -1105,9 +1082,6 @@ void Module::Interface::GetBaasAccountAdministrator(HLERequestContext &ctx) {
 void Module::Interface::ListQualifiedUsers(HLERequestContext& ctx) {
     LOG_DEBUG(Service_ACC, "called");
 
-    // All users should be qualified. We don't actually have parental control or anything to do with
-    // nintendo online currently. We're just going to assume the user running the game has access to
-    // the game regardless of parental control settings.
     ctx.WriteBuffer(profile_manager->GetAllUsers());
     IPC::ResponseBuilder rb{ctx, 2};
     rb.Push(ResultSuccess);
@@ -1127,9 +1101,6 @@ void Module::Interface::StoreSaveDataThumbnailApplication(HLERequestContext& ctx
 
     LOG_WARNING(Service_ACC, "(STUBBED) called, uuid=0x{}", uuid.RawString());
 
-    // TODO(ogniK): Check if application ID is zero on acc initialize. As we don't have a reliable
-    // way of confirming things like the TID, we're going to assume a non zero value for the time
-    // being.
     constexpr u64 tid{1};
     StoreSaveDataThumbnail(ctx, uuid, tid);
 }
@@ -1185,14 +1156,11 @@ void Module::Interface::StoreSaveDataThumbnail(HLERequestContext& ctx, const Com
         return;
     }
 
-    // TODO(ogniK): Construct save data thumbnail
     rb.Push(ResultSuccess);
 }
 
 void Module::Interface::TrySelectUserWithoutInteractionDeprecated(HLERequestContext& ctx) {
     LOG_DEBUG(Service_ACC, "called");
-    // A u8 is passed into this function which we can safely ignore. It's to determine if we have
-    // access to use the network or not by the looks of it
     IPC::ResponseBuilder rb{ctx, 6};
     if (profile_manager->GetUserCount() != 1) {
         rb.Push(ResultSuccess);
@@ -1202,20 +1170,17 @@ void Module::Interface::TrySelectUserWithoutInteractionDeprecated(HLERequestCont
 
     const auto user_list = profile_manager->GetAllUsers();
     if (std::ranges::all_of(user_list, [](const auto& user) { return user.IsInvalid(); })) {
-        rb.Push(ResultUnknown); // TODO(ogniK): Find the correct error code
+        rb.Push(ResultUnknown);
         rb.PushRaw(Common::InvalidUUID);
         return;
     }
 
-    // Select the first user we have
     rb.Push(ResultSuccess);
     rb.PushRaw(profile_manager->GetUser(0)->uuid);
 }
 
 void Module::Interface::TrySelectUserWithoutInteraction(HLERequestContext& ctx) {
     LOG_DEBUG(Service_ACC, "called");
-    // A u8 is passed into this function which we can safely ignore. It's to determine if we have
-    // access to use the network or not by the looks of it
     IPC::ResponseBuilder rb{ctx, 6};
     if (profile_manager->GetUserCount() != 1) {
         rb.Push(ResultSuccess);
@@ -1225,12 +1190,11 @@ void Module::Interface::TrySelectUserWithoutInteraction(HLERequestContext& ctx) 
 
     const auto user_list = profile_manager->GetAllUsers();
     if (std::ranges::all_of(user_list, [](const auto& user) { return user.IsInvalid(); })) {
-        rb.Push(ResultUnknown); // TODO(ogniK): Find the correct error code
+        rb.Push(ResultUnknown);
         rb.PushRaw(Common::InvalidUUID);
         return;
     }
 
-    // Select the first user we have
     rb.Push(ResultSuccess);
     rb.PushRaw(profile_manager->GetUser(0)->uuid);
 }
@@ -1252,8 +1216,8 @@ public:
             {0, nullptr, "EnsureCacheAsync"},
             {1, nullptr, "LoadCache"},
             {2, nullptr, "GetDeviceAccountId"},
-            {50, nullptr, "RegisterNotificationTokenAsync"},   // 1.0.0 - 6.2.0
-            {51, nullptr, "UnregisterNotificationTokenAsync"}, // 1.0.0 - 6.2.0
+            {50, nullptr, "RegisterNotificationTokenAsync"},
+            {51, nullptr, "UnregisterNotificationTokenAsync"},
         };
         // clang-format on
         RegisterHandlers(functions);
@@ -1276,7 +1240,7 @@ public:
             {6, nullptr, "GetProfileDigest"},
             {50, &ACC_SU::IsUserRegistrationRequestPermitted, "IsUserRegistrationRequestPermitted"},
             {51, &ACC_SU::TrySelectUserWithoutInteractionDeprecated, "TrySelectUserWithoutInteractionDeprecated"},
-            {52, &ACC_SU::TrySelectUserWithoutInteraction, "TrySelectUserWithoutInteraction"}, // 19.0.0+
+            {52, &ACC_SU::TrySelectUserWithoutInteraction, "TrySelectUserWithoutInteraction"},
             {60, &ACC_SU::ListOpenContextStoredUsers, "ListOpenContextStoredUsers"},
             {99, nullptr, "DebugActivateOpenContextRetention"},
             {100, nullptr, "GetUserRegistrationNotifier"},
@@ -1313,15 +1277,15 @@ public:
             {290, nullptr, "ProxyProcedureForGuestLoginWithNintendoAccount"},
             {291, nullptr, "ProxyProcedureForFloatingRegistrationWithNintendoAccount"},
             {299, nullptr, "SuspendBackgroundDaemon"},
-            {400, nullptr, "SetPinCode"}, // 18.0.0+
-            {401, &ACC_SU::GetPinCodeLength, "GetPinCodeLength"}, // 18.0.0+
-            {402, nullptr, "GetPinCode"}, // 18.0.0+
+            {400, nullptr, "SetPinCode"},
+            {401, &ACC_SU::GetPinCodeLength, "GetPinCodeLength"},
+            {402, nullptr, "GetPinCode"},
             {403, nullptr, "GetPinCodeParity"},
             {404, nullptr, "VerifyPinCode"},
             {405, nullptr, "IsPinCodeVerificationForbidden"},
-            {410, nullptr, "GetPinCodeErrorCount"}, // 18.0.0+
-            {411, nullptr, "ResetPinCodeErrorCount"}, // 18.0.0+
-            {412, nullptr, "IncrementPinCodeErrorCount"}, // 18.0.0+
+            {410, nullptr, "GetPinCodeErrorCount"},
+            {411, nullptr, "ResetPinCodeErrorCount"},
+            {412, nullptr, "IncrementPinCodeErrorCount"},
             {900, nullptr, "SetUserUnqualifiedForDebug"},
             {901, nullptr, "UnsetUserUnqualifiedForDebug"},
             {902, nullptr, "ListUsersUnqualifiedForDebug"},
@@ -1349,24 +1313,24 @@ public:
             {3, &ACC_U0::ListOpenUsers, "ListOpenUsers"},
             {4, &ACC_U0::GetLastOpenedUser, "GetLastOpenedUser"},
             {5, &ACC_U0::GetProfile, "GetProfile"},
-            {6, nullptr, "GetProfileDigest"}, // 3.0.0+
+            {6, nullptr, "GetProfileDigest"},
             {50, &ACC_U0::IsUserRegistrationRequestPermitted, "IsUserRegistrationRequestPermitted"},
             {51, &ACC_U0::TrySelectUserWithoutInteractionDeprecated, "TrySelectUserWithoutInteractionDeprecated"},
             {52, &ACC_U0::TrySelectUserWithoutInteraction, "TrySelectUserWithoutInteraction"},
-            {60, &ACC_U0::ListOpenContextStoredUsers, "ListOpenContextStoredUsers"}, // 5.0.0 - 5.1.0
-            {99, nullptr, "DebugActivateOpenContextRetention"}, // 6.0.0+
+            {60, &ACC_U0::ListOpenContextStoredUsers, "ListOpenContextStoredUsers"},
+            {99, nullptr, "DebugActivateOpenContextRetention"},
             {100, &ACC_U0::InitializeApplicationInfo, "InitializeApplicationInfo"},
             {101, &ACC_U0::GetBaasAccountManagerForApplication, "GetBaasAccountManagerForApplication"},
             {102, nullptr, "AuthenticateApplicationAsync"},
-            {103, nullptr, "CheckNetworkServiceAvailabilityAsync"}, // 4.0.0+
+            {103, nullptr, "CheckNetworkServiceAvailabilityAsync"},
             {110, &ACC_U0::StoreSaveDataThumbnailApplication, "StoreSaveDataThumbnail"},
             {111, nullptr, "ClearSaveDataThumbnail"},
             {120, nullptr, "CreateGuestLoginRequest"},
-            {130, nullptr, "LoadOpenContext"}, // 5.0.0+
-            {131, &ACC_U0::ListOpenContextStoredUsers, "ListOpenContextStoredUsers"}, // 6.0.0+
-            {140, &ACC_U0::InitializeApplicationInfoRestricted, "InitializeApplicationInfoRestricted"}, // 6.0.0+
-            {141, &ACC_U0::ListQualifiedUsers, "ListQualifiedUsers"}, // 6.0.0+
-            {150, &ACC_U0::IsUserAccountSwitchLocked, "IsUserAccountSwitchLocked"}, // 6.0.0+
+            {130, nullptr, "LoadOpenContext"},
+            {131, &ACC_U0::ListOpenContextStoredUsers, "ListOpenContextStoredUsers"},
+            {140, &ACC_U0::InitializeApplicationInfoRestricted, "InitializeApplicationInfoRestricted"},
+            {141, &ACC_U0::ListQualifiedUsers, "ListQualifiedUsers"},
+            {150, &ACC_U0::IsUserAccountSwitchLocked, "IsUserAccountSwitchLocked"},
             {160, &ACC_U0::InitializeApplicationInfoV2, "InitializeApplicationInfoV2"},
         };
         // clang-format on
@@ -1413,8 +1377,8 @@ public:
             {152, nullptr, "LoadSignedDeviceIdentifierCacheForNintendoAccount"},
             {190, nullptr, "GetUserLastOpenedApplication"},
             {191, nullptr, "ActivateOpenContextHolder"},
-            {401, &ACC_U1::GetPinCodeLength, "GetPinCodeLength"}, // 18.0.0+
-            {402, nullptr, "GetPinCode"}, // 18.0.0+
+            {401, &ACC_U1::GetPinCodeLength, "GetPinCodeLength"},
+            {402, nullptr, "GetPinCode"},
             {997, nullptr, "DebugInvalidateTokenCacheForUser"},
             {998, nullptr, "DebugSetUserStateClose"},
             {999, nullptr, "DebugSetUserStateOpen"},
@@ -1657,4 +1621,4 @@ void LoopProcess(Core::System& system) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::Account
+}

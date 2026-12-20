@@ -53,7 +53,7 @@ IR::U32 skewBytes(IR::IREmitter& ir, SZ sizeRead) {
     }
 }
 
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::ISBERD(u64 insn) {
     LOG_DEBUG(Shader, "called with insn={:#x}", insn);
@@ -124,8 +124,7 @@ void TranslatorVisitor::ISBERD(u64 insn) {
         return;
     }
 
-    // Fallback copy
     X(isberd.dest_reg.Value(), X(isberd.src_reg.Value()));
 }
 
-} // namespace Shader::Maxwell
+}

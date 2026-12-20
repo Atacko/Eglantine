@@ -39,4 +39,4 @@ inline bool CanAddWithoutOverflow(T lhs, T rhs) {
 #endif
 }
 
-} // namespace Common
+}

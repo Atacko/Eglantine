@@ -1,0 +1,66 @@
+---
+title: Environment Variables
+sidebar_label: Environment Variables
+---
+
+# Environment variables
+
+This page lists the environment variables that override settings you can also change in the emulator's settings window. Use them for a single launch, a script, or a test; for normal play change the setting instead, so it is saved and easy to undo. See [Basics](./Basics.mdx#environment-variables) for how to set a variable on each platform.
+
+An environment variable takes precedence over the saved setting for that launch and does not change the saved value. Most variables are read when the emulator or game starts, so restart as the equivalent setting requires. Unless a row names a platform, the variable is read by shared code on Windows, Linux, macOS, and Android. Android has no convenient way to set environment variables, so use the in-app setting there where one exists.
+
+The **Performance > GPU** page writes its switches to `nx2_switches.txt` instead of the configuration file. A variable with the same name overrides that file for the launch.
+
+## Settings overrides
+
+| Variable | Value | Overrides | Platforms | Notes |
+| --- | --- | --- | --- | --- |
+| `EDEN_JIT_CODE_CACHE_MB` | `32`–`1024`, MiB per core | Performance > RAM > Cache > JIT code cache size per core | Hosts with configurable cache size (not ARM64, Solaris, NetBSD, DragonFly BSD, OpenBSD) | Clamped to 32–1024. Hosts with a fixed cache always use 128 MiB. |
+| `EDEN_JIT_COMPILE_ORIGIN` | `1` enables; `0` or unset disables | General → Debug → Enable JIT Compile Diagnostics | All platforms using Dynarmic | Takes effect when a game starts. |
+| `EDEN_NX2_AUTO_STUB` | Any value (presence; use `1`) | General → Debug → Enable Auto-Stub | All platforms | Only the variable's presence is checked, so `EDEN_NX2_AUTO_STUB=0` also turns auto-stubbing on. Unset it to turn it off. |
+| `EDEN_NX2_DEBUG_SERVER` | `<port>` or `<host>:<port>` | General → Debug → MCP → Start Debug Session Automatically and Debug server port | Desktop settings; server code is shared | Takes precedence over the saved setting. Only loopback hosts are accepted. See [NX2 Debug MCP](../nx2/debug-mcp.mdx). |
+| `EDEN_NX2_NVN_HLE` | `0` forces off; any other value forces on | Graphics → Graphics path | All platforms; setting exposed on desktop | Takes precedence over the saved graphics path. A value other than `0` selects VTX-HLE (NVN) even when the setting is Emulated GPU. |
+| `EDEN_NX2_TEMPORAL_SHARPEN` | `off` or a numeric sharpness in stops | Graphics → RCAS Sharpness | All platforms with temporal upscaling | Overrides the slider for the temporal upscaler and DLSS replacement paths only. `off` disables sharpening. |
+| `EDEN_TEST_FORCE_LEGACY_VERTEX` | Any value (presence; use `1`) | Graphics → Advanced → Force Maxwell lowering for vertex shaders | All platforms | Test-only alias. Presence enables the force; `=0` also enables it. |
+| `EDEN_NX2_GPL` | `1` forces on; any other value forces off | Performance > Shaders > Link pipelines from shared parts (experimental) | Desktop; driver must support `VK_EXT_graphics_pipeline_library` | Also enables the VTX-HLE fast-linked pipeline path (`nvn_pipeline_library`) while VTX-HLE runs. Unset uses the saved settings. |
+| `EDEN_NX2_NVN_SMART_BC` | `0` turns off; any other value turns on | Graphics → Advanced → Smart BC stand-ins (VTX-HLE only) | VTX-HLE path | Only applies when the ASTC stand-in resolves to BC3. Unset uses the saved checkbox. |
+| `EDEN_NX2_NVN_ASTC_STANDIN` | `rgba8`, `bc1`, `bc3`, or `bc7` | Graphics → Advanced → ASTC Recompression Method | VTX-HLE path | Overrides the stand-in chosen for VTX-HLE when the device lacks optimal ASTC. `bc7` has no dropdown equivalent; an unrecognized value falls back to the setting. |
+| `EDEN_NX2_PRIVATE_DRIVER_CACHE` | `0`, `false`, or `no` disables; otherwise enabled | Performance > Shaders > Separate driver shader cache (Linux only) | Linux only (not Android) | Leaves the driver shader caches shared when disabled. Only checked while the saved private cache option is enabled. |
+| `EDEN_NX2_VCACHE` | `0` turns off; any other value turns on | CPU → Pin Emulation Threads to 3D V-Cache CCD | Windows and Linux (not Android) | Only has an effect on dual-CCD CPUs with asymmetric L3 cache. |
+| `EDEN_NX2_NO_REACTIVE` | `1` (or a value starting with `1`) | Graphics → Advanced → Enable Reactive Flushing | All platforms | Disables reactive flushing for Switch 2 programs only. Other values have no effect. |
+| `EDEN_NX2_COLD_HINT` | `0`/`off`, `low`/`2`, or `1`/`always` | Performance > RAM > Release uploaded guest memory | Linux and Windows; no effect on macOS | On Windows, only paging out is available. |
+
+## Performance > GPU launch arguments
+
+These variables correspond to checkboxes on the **Performance > GPU** page and the lines it writes to `nx2_switches.txt`.
+
+| Variable | Value | Checkbox | Platforms | Notes |
+| --- | --- | --- | --- | --- |
+| `EDEN_NX2_SPLIT` | `2` recommended; `1` also starts; `0` off | Run the GPU commands on a second thread | Desktop | Default is on (`2`). The header character is read, so `2` is the normal saved value. |
+| `EDEN_NX2_FENCE_BATCH` | `1` on; `0` off | Release GPU fences in batches | Desktop | Any value other than `0` enables batching. |
+| `EDEN_NX2_HOST_IMPORT` | `1` on; `0` off | Read uniform banks straight from guest memory | Desktop; driver must support `VK_EXT_external_memory_host` | Unset uses the runtime default (on by default with the NVIDIA proprietary driver on Linux). Falls back to copying when the driver refuses the import. Debug knob bit 10 inverts the result. |
+| `EDEN_NX2_OOT_AA` | `0` enables the replacement; unset or any other value leaves the game's anti-aliasing alone | Replace Ocarina of Time's anti-aliasing | Desktop; Ocarina of Time only | The value is inverted relative to the checkbox: the saved line is `EDEN_NX2_OOT_AA=0`. Has no effect while DLSS is active. |
+| `EDEN_NX2_FENCE_WAIT` | `host` waits on the host; unset or any other value waits in the guest | Wait for the frame fence on the host | Desktop; checkbox offered on AMD only | Workaround for AMD freezes and deadlocks. |
+| `EDEN_NX2_BANK_REUPLOAD` | `0` skips the re-upload; `1` or unset re-uploads | Skip the once-per-frame bank re-upload | Desktop; optional on NVIDIA | May bring back occasional one-frame white flashes. |
+
+## Debug knob bits
+
+`Debug Knobs` is the 16-bit mask under **General → Debug**. A set bit normally inverts the matching environment variable's starting value, or forces a fixed value. These bits correspond to environment variables listed on this page:
+
+| Bit | Variable | Effect |
+| --- | --- | --- |
+| 1 | `EDEN_NX2_FRAMES_AHEAD` | Toggles the ahead/current-frame present choice. Values starting with `1` run a frame ahead; unset uses per-title defaults described in [Performance](./Performance.mdx#performance-tab-and-nx2-switches). |
+| 3 | `EDEN_NX2_INLINE_DEFER` | Inline writes defer invalidation; on by default, and `EDEN_NX2_INLINE_DEFER=0` turns it off. The bit inverts that value. |
+| 5 | `EDEN_NX2_FLUSH_DRAWS` | Forces submission every 32 native draws, overriding the variable and bit 6. |
+| 6 | `EDEN_NX2_FLUSH_DRAWS` | Forces submission every 512 native draws; ignored when bit 5 is set. The variable itself accepts a number from 32 to 1,048,576. |
+| 9 | `EDEN_NX2_BACK_WAIT` | Present waits for the back thread to finish the frame; off by default, `EDEN_NX2_BACK_WAIT=1` turns it on. The bit inverts that value. |
+| 10 | `EDEN_NX2_HOST_IMPORT` | Inverts the host-import default described above. |
+| 11 | `EDEN_NX2_NAN_SAFE_MIN_MAX` | NaN-safe saturate, clamp, and FMNMX; on by default, and `EDEN_NX2_NAN_SAFE_MIN_MAX=0` turns it off. The bit inverts that value. |
+| 13 | `EDEN_NX2_TERRAIN_TRACE` | Records the bounded terrain resource trace when the variable is non-empty or the bit is set. |
+| 15 | `EDEN_NX2_STRICT_FP_CONTRACT` | Adds strict floating-point contraction and vertex position invariance when the variable starts with `1` or the bit is set. |
+
+Bits not listed here are set through `Debug Knobs` only. See [Debug Knobs](../Settings.mdx#adding-debug-knobs) for the bitmask itself.
+
+## Other variables
+
+Variables that are not tied to a settings-window control — diagnostics, dumps, tuning experiments, and test switches — are documented where they apply: [Debug Guidelines](../Debug.mdx), [NX2 Debug MCP](../nx2/debug-mcp.mdx), [GPU Troubleshooting](./GpuTroubleshooting.mdx), [Performance](./Performance.mdx), [NX2 Benchmarks](../nx2/benchmarks.mdx), and [NVN Verification](../developer/nvn-verification.mdx).

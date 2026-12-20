@@ -30,7 +30,6 @@ MultiplayerState::MultiplayerState(QWidget* parent, QStandardItemModel* game_lis
     : QWidget(parent), game_list_model(game_list_model_), leave_room(leave_room_),
       show_room(show_room_), system{system_} {
     if (auto member = Network::GetRoomMember().lock()) {
-        // register the network structs to use in slots and signals
         state_callback_handle = member->BindOnStateChanged(
             [this](const Network::RoomMember::State& state) { emit NetworkStateChanged(state); });
         connect(this, &MultiplayerState::NetworkStateChanged, this,
@@ -55,7 +54,7 @@ MultiplayerState::MultiplayerState(QWidget* parent, QStandardItemModel* game_lis
     connect(status_icon, &ClickableLabel::clicked, this, &MultiplayerState::OnOpenNetworkRoom);
 
     connect(static_cast<QApplication*>(QApplication::instance()), &QApplication::focusChanged, this,
-            [this](QWidget* /*old*/, QWidget* now) {
+            [this](QWidget* , QWidget* now) {
                 if (client_room && client_room->isAncestorOf(now)) {
                     HideNotification();
                 }
@@ -145,7 +144,6 @@ void MultiplayerState::UpdateNotificationStatus() {
         break;
     }
 
-    // Clean up status bar if game is running
     if (system.IsPoweredOn()) {
         status_text->clear();
     }
@@ -267,17 +265,14 @@ bool MultiplayerState::OnCloseRoom() {
     if (!NetworkMessage::WarnCloseRoom())
         return false;
     if (auto room = Network::GetRoom().lock()) {
-        // if you are in a room, leave it
         if (auto member = Network::GetRoomMember().lock()) {
             member->Leave();
             LOG_DEBUG(Frontend, "Left the room (as a client)");
         }
 
-        // if you are hosting a room, also stop hosting
         if (room->GetState() != Network::Room::State::Open) {
             return true;
         }
-        // Save ban list
         UISettings::values.multiplayer_ban_list = room->GetBanList();
 
         room->Destroy();
@@ -289,7 +284,7 @@ bool MultiplayerState::OnCloseRoom() {
 
 void MultiplayerState::ShowNotification() {
     if (client_room && client_room->isAncestorOf(QApplication::focusWidget()))
-        return; // Do not show notification if the chat window currently has focus
+        return;
     show_notification = true;
     QApplication::alert(nullptr);
     QApplication::beep();
@@ -313,8 +308,6 @@ void MultiplayerState::OnOpenNetworkRoom() {
             return;
         }
     }
-    // If the user is not a member of a room, show the lobby instead.
-    // This is currently only used on the clickable label in the status bar
     OnViewLobby();
 }
 

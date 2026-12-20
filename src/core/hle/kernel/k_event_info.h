@@ -62,4 +62,4 @@ public:
     KThread* debug_thread{};
 };
 
-} // namespace Kernel
+}

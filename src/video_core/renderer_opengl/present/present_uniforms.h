@@ -28,23 +28,15 @@ struct ScreenRectVertex {
     std::array<GLfloat, 2> tex_coord{};
 };
 
-/**
- * Defines a 1:1 pixel orthographic projection matrix with (0,0) on the top-left
- * corner and (width, height) on the lower-bottom.
- *
- * The projection part of the matrix is trivial, hence these operations are represented
- * by a 3x2 matrix.
- */
 static inline std::array<GLfloat, 3 * 2> MakeOrthographicMatrix(float width, float height) {
-    std::array<GLfloat, 3 * 2> matrix; // Laid out in column-major order
+    std::array<GLfloat, 3 * 2> matrix;
 
     // clang-format off
     matrix[0] = 2.f / width; matrix[2] =  0.f;          matrix[4] = -1.f;
     matrix[1] = 0.f;         matrix[3] = -2.f / height; matrix[5] =  1.f;
-    // Last matrix row is implicitly assumed to be [0, 0, 1].
     // clang-format on
 
     return matrix;
 }
 
-} // namespace OpenGL
+}

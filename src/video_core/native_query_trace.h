@@ -25,13 +25,8 @@ inline State& GetState() {
     static State state;
     return state;
 }
-} // namespace NativeQueryDiagnostics
+}
 
-// Events: 0=request, 1=written, 2=invalidated, 3=unsynchronized,
-// 4=channel suspended, 5=channel resumed, 6=buffer readback,
-// 7/8=QMD release slots observed, 9=PCAS request,
-// 10=DMA destination (value=source, flags=line bytes), 11=inline write.
-// Keep this opt-in and bounded.
 inline bool NativeQueryTraceEnabled() {
     static const bool diagnostics = std::getenv("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr;
     return diagnostics;
@@ -47,4 +42,4 @@ inline void TraceNativeQuery(u32 event, u64 asid, u64 gpu, u64 cpu, u32 type, u6
     }
     if (event == 4 || event == 5) state.file.flush();
 }
-} // namespace VideoCommon
+}

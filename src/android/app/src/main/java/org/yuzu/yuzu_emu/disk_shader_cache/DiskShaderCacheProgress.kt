@@ -44,7 +44,6 @@ object DiskShaderCacheProgress {
         }
     }
 
-    // Equivalent to VideoCore::LoadCallbackStage
     enum class LoadCallbackStage {
         Prepare, Build, Complete
     }

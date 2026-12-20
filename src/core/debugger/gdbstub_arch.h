@@ -66,4 +66,4 @@ private:
     static constexpr u32 FPSCR_REGISTER = 80;
 };
 
-} // namespace Core
+}

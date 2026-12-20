@@ -28,9 +28,6 @@ struct Fiber::FiberImpl {
     FiberImpl() {}
 
     u32 canary_1 = CANARY_VALUE;
-    // Left uninitialized: the host gives a stack's pages memory only as they are used. Zero-filled
-    // std::arrays (and a second stack nothing switched to) made every fiber, one per guest thread,
-    // hold 4 MiB: ~750 MiB for title 1's ~190 threads.
     std::unique_ptr<u8[]> stack;
     u32 canary_2 = CANARY_VALUE;
 
@@ -73,7 +70,6 @@ Fiber::Fiber() : impl{std::make_unique<FiberImpl>()} {}
 
 Fiber::~Fiber() {
     if (!impl->released) {
-        // Make sure the Fiber is not being used
         const bool locked = impl->guard.try_lock();
         ASSERT_MSG(locked, "Destroying a fiber that's still running");
         if (locked) {
@@ -93,10 +89,11 @@ void Fiber::Exit() {
 void Fiber::YieldTo(std::weak_ptr<Fiber> weak_from, Fiber& to) {
     to.impl->guard.lock();
     to.impl->previous_fiber = weak_from.lock();
+    Fiber* const from = to.impl->previous_fiber.get();
+    weak_from.reset();
 
     auto transfer = boost::context::detail::jump_fcontext(to.impl->context, &to);
-    // "from" might no longer be valid if the thread was killed
-    if (auto from = weak_from.lock()) {
+    if (from != nullptr) {
         if (from->impl->previous_fiber == nullptr) {
             ASSERT(false && "previous_fiber is nullptr!");
         } else {
@@ -114,4 +111,4 @@ std::shared_ptr<Fiber> Fiber::ThreadToFiber() {
     return fiber;
 }
 
-} // namespace Common
+}

@@ -18,7 +18,6 @@
 namespace InputCommon {
 
 Joycons::Joycons(const std::string& input_engine_) : InputEngine(input_engine_) {
-    // Avoid conflicting with SDL driver
     if (!Settings::values.enable_joycon_driver && !Settings::values.enable_procon_driver) {
         return;
     }
@@ -83,7 +82,16 @@ void Joycons::ScanThread(std::stop_token stop_token) {
     constexpr u16 nintendo_vendor_id = 0x057e;
     Common::SetCurrentThreadName("JoyconScanThread");
 
+    u32 previous_change{};
+    auto next_scan = std::chrono::steady_clock::now();
     do {
+        const u32 change = SDL_hid_device_change_count();
+        const auto now = std::chrono::steady_clock::now();
+        if (change == previous_change && now < next_scan) {
+            continue;
+        }
+        previous_change = change;
+        next_scan = now + std::chrono::seconds{5};
         SDL_hid_device_info* devs = SDL_hid_enumerate(nintendo_vendor_id, 0x0);
         SDL_hid_device_info* cur_dev = devs;
 
@@ -97,37 +105,25 @@ void Joycons::ScanThread(std::stop_token stop_token) {
         }
 
         SDL_hid_free_enumeration(devs);
-    } while (Common::StoppableTimedWait(stop_token, std::chrono::seconds{5}));
+    } while (Common::StoppableTimedWait(stop_token, std::chrono::milliseconds{250}));
 }
 
 bool Joycons::IsDeviceNew(SDL_hid_device_info* device_info) const {
     Joycon::ControllerType type{};
-    Joycon::SerialNumber serial_number{};
 
     const auto result = Joycon::JoyconDriver::GetDeviceType(device_info, type);
     if (result != Common::Input::DriverResult::Success) {
         return false;
     }
 
-    const auto result2 = Joycon::JoyconDriver::GetSerialNumber(device_info, serial_number);
-    if (result2 != Common::Input::DriverResult::Success) {
+    if (!device_info->path) {
         return false;
     }
 
-    auto is_handle_identical = [serial_number](std::shared_ptr<Joycon::JoyconDriver> device) {
-        if (!device) {
-            return false;
-        }
-        if (!device->IsConnected()) {
-            return false;
-        }
-        if (device->GetHandleSerialNumber() != serial_number) {
-            return false;
-        }
-        return true;
+    const auto is_handle_identical = [device_info](const auto& device) {
+        return device && device->IsConnectedAt(device_info->path);
     };
 
-    // Check if device already exist
     switch (type) {
     case Joycon::ControllerType::Left:
         if (!Settings::values.enable_joycon_driver) {
@@ -207,8 +203,7 @@ void Joycons::RegisterNewDevice(SDL_hid_device_info* device_info) {
             }},
         };
 
-        handle->InitializeDevice();
-        handle->SetCallbacks(callbacks);
+        handle->InitializeDevice(callbacks);
     }
 }
 
@@ -486,8 +481,6 @@ void Joycons::OnMotionUpdate(std::size_t port, Joycon::ControllerType type, int 
 }
 
 void Joycons::OnRingConUpdate(f32 ring_data) {
-    // To simplify ring detection it will always be mapped to an empty identifier for all
-    // controllers
     static constexpr PadIdentifier identifier = {
         .guid = Common::UUID{},
         .port = 0,
@@ -611,7 +604,6 @@ std::vector<Common::ParamPackage> Joycons::GetInputDevices() const {
         add_entry(controller);
     }
 
-    // List dual joycon pairs
     for (std::size_t i = 0; i < MaxSupportedControllers; i++) {
         if (!left_joycons[i] || !right_joycons[i]) {
             continue;
@@ -674,7 +666,6 @@ ButtonMapping Joycons::GetButtonMappingForDevice(const Common::ParamPackage& par
         mapping.insert_or_assign(switch_button, std::move(button_params));
     }
 
-    // Map SL and SR buttons for left joycons
     if (params.Get("pad", 0) == static_cast<int>(Joycon::ControllerType::Left)) {
         const std::size_t port = static_cast<std::size_t>(params.Get("port", 0));
         Common::ParamPackage button_params = GetParamPackage(port, Joycon::ControllerType::Left);
@@ -687,7 +678,6 @@ ButtonMapping Joycons::GetButtonMappingForDevice(const Common::ParamPackage& par
         mapping.insert_or_assign(Settings::NativeButton::SRLeft, std::move(sr_button_params));
     }
 
-    // Map SL and SR buttons for right joycons
     if (params.Get("pad", 0) == static_cast<int>(Joycon::ControllerType::Right)) {
         const std::size_t port = static_cast<std::size_t>(params.Get("port", 0));
         Common::ParamPackage button_params = GetParamPackage(port, Joycon::ControllerType::Right);
@@ -843,4 +833,4 @@ Common::Input::NfcState Joycons::TranslateDriverResult(Common::Input::DriverResu
     }
 }
 
-} // namespace InputCommon
+}

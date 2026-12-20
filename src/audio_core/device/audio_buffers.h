@@ -6,6 +6,10 @@
 
 #pragma once
 
+#include <type_traits>
+
+#include "common/savestate/archive.h"
+
 #include <array>
 #include <mutex>
 #include <span>
@@ -19,27 +23,81 @@
 namespace AudioCore {
 
 constexpr s32 BufferAppendLimit = 4;
+inline constexpr u64 MaxSaveStateBufferSize = u64{64} * 1024 * 1024;
 
-/**
- * A ringbuffer of N audio buffers.
- * The buffer contains 3 sections:
- *     Appended   - Buffers added to the ring, but have yet to be sent to the audio backend.
- *     Registered - Buffers sent to the backend and queued for playback.
- *     Released   - Buffers which have been played, and can now be recycled.
- * Any others are free/untracked.
- *
- * @tparam N - Maximum number of buffers in the ring.
- */
+template <size_t N>
+[[nodiscard]] inline bool ActiveAudioBufferSizesFit(const std::array<AudioBuffer, N>& ring,
+                                                    s32 limit, s32 end_index, s32 count) {
+    for (s32 i = count; i > 0; --i) {
+        s32 index = end_index - i;
+        if (index < 0) {
+            index += limit;
+        }
+        if (ring[index].size > MaxSaveStateBufferSize) {
+            return false;
+        }
+    }
+    return true;
+}
+
+template <size_t N>
+[[nodiscard]] inline bool ValidateAudioBufferRingState(const std::array<AudioBuffer, N>& ring,
+                                                       s32 released_index, s32 released_count,
+                                                       s32 registered_index, s32 registered_count,
+                                                       s32 appended_index, s32 appended_count,
+                                                       u32 saved_limit, u32 expected_limit,
+                                                       Common::SaveState::Archive& ar) {
+    if (saved_limit == 0 || saved_limit > N || saved_limit != expected_limit) {
+        ar.Fail("audio buffer ring append_limit is out of range");
+        return false;
+    }
+    const auto limit = static_cast<s32>(saved_limit);
+    const auto valid_index = [limit](s32 index) { return index >= 0 && index < limit; };
+    if (!valid_index(released_index) || !valid_index(registered_index) ||
+        !valid_index(appended_index)) {
+        ar.Fail("audio buffer ring index is out of range");
+        return false;
+    }
+    if (released_count < 0 || registered_count < 0 || appended_count < 0) {
+        ar.Fail("audio buffer ring count is negative");
+        return false;
+    }
+    const u64 total_count = static_cast<u64>(released_count) +
+                            static_cast<u64>(registered_count) +
+                            static_cast<u64>(appended_count);
+    if (total_count > saved_limit) {
+        ar.Fail("audio buffer ring total count exceeds append_limit");
+        return false;
+    }
+    const auto rewind = [limit](s32 index, s32 count) {
+        s32 start = index - count;
+        if (start < 0) {
+            start += limit;
+        }
+        return start;
+    };
+    const bool cursors_valid =
+        registered_count > 0
+            ? (released_index == rewind(registered_index, registered_count) &&
+               registered_index == rewind(appended_index, appended_count))
+            : (released_index == rewind(appended_index, appended_count));
+    if (!cursors_valid) {
+        ar.Fail("audio buffer ring cursors are inconsistent");
+        return false;
+    }
+    if (!ActiveAudioBufferSizesFit(ring, limit, registered_index, registered_count) ||
+        !ActiveAudioBufferSizesFit(ring, limit, appended_index, appended_count)) {
+        ar.Fail("audio buffer size exceeds the supported bound");
+        return false;
+    }
+    return true;
+}
+
 template <size_t N>
 class AudioBuffers {
 public:
     explicit AudioBuffers(size_t limit) : append_limit{static_cast<u32>(limit)} {}
 
-    /**
-     * Append a new audio buffer to the ring.
-     *
-     * @param buffer - The new buffer.
-     */
     void AppendBuffer(const AudioBuffer& buffer) {
         std::scoped_lock l{lock};
         buffers[appended_index] = buffer;
@@ -47,11 +105,6 @@ public:
         appended_index = (appended_index + 1) % append_limit;
     }
 
-    /**
-     * Register waiting buffers, up to a maximum of BufferAppendLimit.
-     *
-     * @param out_buffers - The buffers which were registered.
-     */
     void RegisterBuffers(boost::container::static_vector<AudioBuffer, N>& out_buffers) {
         std::scoped_lock l{lock};
         const s32 to_register{(std::min)((std::min)(appended_count, BufferAppendLimit),
@@ -74,12 +127,6 @@ public:
         }
     }
 
-    /**
-     * Release a single buffer. Must be already registered.
-     *
-     * @param index     - The buffer index to release.
-     * @param timestamp - The released timestamp for this buffer.
-     */
     void ReleaseBuffer(s32 index, s64 timestamp) {
         std::scoped_lock l{lock};
         buffers[index].played_timestamp = timestamp;
@@ -89,14 +136,6 @@ public:
         released_index = (released_index + 1) % append_limit;
     }
 
-    /**
-     * Release all registered buffers.
-     *
-     * @param core_timing - The CoreTiming instance
-     * @param session     - The device session
-     *
-     * @return If any buffer was released.
-     */
     bool ReleaseBuffers(const Core::Timing::CoreTiming& core_timing, const DeviceSession& session,
                         bool force) {
         std::scoped_lock l{lock};
@@ -107,8 +146,6 @@ public:
                 index += N;
             }
 
-            // Check with the backend if this buffer can be released yet.
-            // If we're shutting down, we don't care if it's been played or not.
             if (!force && !session.IsBufferConsumed(buffers[index])) {
                 break;
             }
@@ -122,12 +159,6 @@ public:
         return buffer_released || registered_count == 0;
     }
 
-    /**
-     * Get all released buffers.
-     *
-     * @param tags - Container to be filled with the released buffers' tags.
-     * @return The number of buffers released.
-     */
     u32 GetReleasedBuffers(std::span<u64> tags) {
         std::scoped_lock l{lock};
         u32 released{0};
@@ -165,15 +196,9 @@ public:
         return released;
     }
 
-    /**
-     * Get all appended and registered buffers.
-     *
-     * @param buffers_flushed - Output vector for the buffers which are released.
-     * @param max_buffers     - Maximum number of buffers to released.
-     * @return The number of buffers released.
-     */
     u32 GetRegisteredAppendedBuffers(
-        boost::container::static_vector<AudioBuffer, N>& buffers_flushed, u32 max_buffers) {
+        boost::container::static_vector<AudioBuffer, N>& buffers_flushed, u32 max_buffers,
+        u64* unregistered_frames = nullptr) {
         std::scoped_lock l{lock};
         if (registered_count + appended_count == 0) {
             return 0;
@@ -209,6 +234,10 @@ public:
             }
 
             buffers_flushed.push_back(buffers[index]);
+            if (unregistered_frames != nullptr) {
+                *unregistered_frames +=
+                    buffers[index].end_timestamp - buffers[index].start_timestamp;
+            }
 
             appended_count--;
             released_count++;
@@ -222,12 +251,6 @@ public:
         return static_cast<u32>(buffers_flushed.size());
     }
 
-    /**
-     * Check if the given tag is in the buffers.
-     *
-     * @param tag - Unique tag of the buffer to search for.
-     * @return True if the buffer is still in the ring, otherwise false.
-     */
     bool ContainsBuffer(const u64 tag) const {
         std::scoped_lock l{lock};
         const auto registered_buffers{appended_count + registered_count + released_count};
@@ -251,39 +274,23 @@ public:
         return false;
     }
 
-    /**
-     * Get the number of active buffers in the ring.
-     * That is, appended, registered and released buffers.
-     *
-     * @return Number of active buffers.
-     */
     u32 GetAppendedRegisteredCount() const {
         std::scoped_lock l{lock};
         return appended_count + registered_count;
     }
 
-    /**
-     * Get the total number of active buffers in the ring.
-     * That is, appended, registered and released buffers.
-     *
-     * @return Number of active buffers.
-     */
     u32 GetTotalBufferCount() const {
         std::scoped_lock l{lock};
         return static_cast<u32>(appended_count + registered_count + released_count);
     }
 
-    /**
-     * Flush all of the currently appended and registered buffers
-     *
-     * @param buffers_released - Output count for the number of buffers released.
-     * @return True if buffers were successfully flushed, otherwise false.
-     */
-    bool FlushBuffers(u32& buffers_released) {
+    bool FlushBuffers(u32& buffers_released, u64& unregistered_frames) {
         std::scoped_lock l{lock};
         boost::container::static_vector<AudioBuffer, N> buffers_flushed{};
 
-        buffers_released = GetRegisteredAppendedBuffers(buffers_flushed, append_limit);
+        unregistered_frames = 0;
+        buffers_released =
+            GetRegisteredAppendedBuffers(buffers_flushed, append_limit, &unregistered_frames);
 
         if (registered_count > 0) {
             return false;
@@ -297,7 +304,6 @@ public:
     }
 
     u64 GetNextTimestamp() const {
-        // Iterate backwards through the buffer queue, and take the most recent buffer's end
         std::scoped_lock l{lock};
         auto index{appended_index - 1};
         if (index < 0) {
@@ -306,25 +312,95 @@ public:
         return buffers[index].end_timestamp;
     }
 
+    void DoSaveState(Common::SaveState::Archive& ar) {
+        static_assert(std::is_trivially_copyable_v<AudioBuffer>);
+        std::scoped_lock l{lock};
+        if (!ar.IsReading()) {
+            if (!ValidateAudioBufferRingState(buffers, released_index, released_count,
+                                              registered_index, registered_count, appended_index,
+                                              appended_count, append_limit, append_limit, ar)) {
+                return;
+            }
+            ar.DoBytes(buffers.data(), sizeof(buffers));
+            ar.Do(released_index);
+            ar.Do(released_count);
+            ar.Do(registered_index);
+            ar.Do(registered_count);
+            ar.Do(appended_index);
+            ar.Do(appended_count);
+            ar.Do(append_limit);
+            return;
+        }
+        SaveStateData data{};
+        if (!ReadAndValidateSaveState(ar, data)) {
+            return;
+        }
+        buffers = data.buffers;
+        released_index = data.released_index;
+        released_count = data.released_count;
+        registered_index = data.registered_index;
+        registered_count = data.registered_count;
+        appended_index = data.appended_index;
+        appended_count = data.appended_count;
+        append_limit = data.append_limit;
+    }
+
+    bool ValidateSaveState(Common::SaveState::Archive& ar) const {
+        std::scoped_lock l{lock};
+        SaveStateData data{};
+        return ReadAndValidateSaveState(ar, data);
+    }
+
+    void GetRegisteredBuffers(boost::container::static_vector<AudioBuffer, N>& out_buffers) const {
+        std::scoped_lock l{lock};
+        for (s32 i = registered_count; i > 0; --i) {
+            s32 index{registered_index - i};
+            if (index < 0) {
+                index += N;
+            }
+            out_buffers.push_back(buffers[index]);
+        }
+    }
+
 private:
-    /// Buffer lock
+    struct SaveStateData {
+        std::array<AudioBuffer, N> buffers{};
+        s32 released_index{};
+        s32 released_count{};
+        s32 registered_index{};
+        s32 registered_count{};
+        s32 appended_index{};
+        s32 appended_count{};
+        u32 append_limit{};
+    };
+
+    bool ReadAndValidateSaveState(Common::SaveState::Archive& ar, SaveStateData& out) const {
+        static_assert(std::is_trivially_copyable_v<AudioBuffer>);
+        ar.DoBytes(out.buffers.data(), sizeof(out.buffers));
+        ar.Do(out.released_index);
+        ar.Do(out.released_count);
+        ar.Do(out.registered_index);
+        ar.Do(out.registered_count);
+        ar.Do(out.appended_index);
+        ar.Do(out.appended_count);
+        ar.Do(out.append_limit);
+        if (!ar.Ok()) {
+            return false;
+        }
+        return ValidateAudioBufferRingState(out.buffers, out.released_index, out.released_count,
+                                            out.registered_index, out.registered_count,
+                                            out.appended_index, out.appended_count,
+                                            out.append_limit, append_limit, ar);
+    }
     mutable std::recursive_mutex lock{};
-    /// The audio buffers
     std::array<AudioBuffer, N> buffers{};
-    /// Current released index
     s32 released_index{};
-    /// Number of released buffers
     s32 released_count{};
-    /// Current registered index
     s32 registered_index{};
-    /// Number of registered buffers
     s32 registered_count{};
-    /// Current appended index
     s32 appended_index{};
-    /// Number of appended buffers
     s32 appended_count{};
-    /// Maximum number of buffers (default 32)
     u32 append_limit{};
 };
 
-} // namespace AudioCore
+}

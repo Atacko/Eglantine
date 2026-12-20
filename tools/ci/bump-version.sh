@@ -2,10 +2,6 @@
 
 # SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
-# usage: bump-version.sh major|minor|patch|rc|release
-# major/minor/patch: start a new X.Y.Z-rc1 after a stable release (moves [Unreleased]).
-# rc:                increment X.Y.Z-rcN.
-# release:           promote X.Y.Z-rcN to X.Y.Z and date its changelog heading.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -60,7 +56,6 @@ case "$bump" in
       echo "CHANGELOG.md already contains a [$core] section" >&2
       exit 1
     }
-    # Move the Unreleased body below the new version heading and leave a fresh empty Unreleased.
     awk -v ver="$core" '
       $0 == "## [Unreleased]" && !done {
         print "## [Unreleased]"
@@ -95,7 +90,6 @@ case "$bump" in
       exit 1
     }
     new="$core"
-    # A release date belongs to the stable release, not to each RC iteration.
     awk -v ver="$core" -v date="$today" '
       $0 == "## [" ver "]" || index($0, "## [" ver "] - ") == 1 {
         if (!done) { print "## [" ver "] - " date; done = 1; next }

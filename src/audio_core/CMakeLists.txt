@@ -205,6 +205,7 @@ add_library(audio_core STATIC
     renderer/voice/voice_info.h
     renderer/voice/voice_state.h
     sink/null_sink.h
+    sink/output_underrun.h
     sink/sink.h
     sink/sink_details.cpp
     sink/sink_details.h
@@ -214,11 +215,11 @@ add_library(audio_core STATIC
 
 if (MSVC)
     target_compile_options(audio_core PRIVATE
-        /we4242 # 'identifier': conversion from 'type1' to 'type2', possible loss of data
-        /we4244 # 'conversion': conversion from 'type1' to 'type2', possible loss of data
-        /we4245 # 'conversion': conversion from 'type1' to 'type2', signed/unsigned mismatch
-        /we4254 # 'operator': conversion from 'type1:field_bits' to 'type2:field_bits', possible loss of data
-        /we4800 # Implicit conversion from 'type' to bool. Possible information loss
+        /we4242
+        /we4244
+        /we4245
+        /we4254
+        /we4800
     )
 else()
     target_compile_options(audio_core PRIVATE

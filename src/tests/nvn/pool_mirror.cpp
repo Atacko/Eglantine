@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Pool mirror page bookkeeping (nvn_pool_mirror.h) and the vertex coverage line (nvn_vtxcov.h).
-// The GPU paths are in compute_vulkan.cpp ("NVN pool mirror", "NVN vertex coverage").
 
+#include <bit>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -18,13 +18,12 @@ using Vulkan::Nvn::MirrorPages;
 using Runs = std::vector<std::pair<u64, u64>>;
 constexpr u64 PAGE = MirrorPages::PAGE;
 
-} // namespace
+}
 
 TEST_CASE("NVN pool mirror pages: the first use takes every page it touches, once", "[nvn]") {
     MirrorPages pages{16 * PAGE};
     REQUIRE_FALSE(pages.AllValid(0, 1));
     Runs runs;
-    // An unaligned range touches pages 1-3.
     pages.TakeInvalid(PAGE + 8, 2 * PAGE, runs);
     REQUIRE(runs == Runs{{PAGE, 4 * PAGE}});
     REQUIRE(pages.AllValid(PAGE, 3 * PAGE));
@@ -41,7 +40,6 @@ TEST_CASE("NVN pool mirror pages: invalidated pages come back as separate runs",
     Runs runs;
     pages.TakeInvalid(0, 200 * PAGE, runs);
     REQUIRE(runs == Runs{{0, 200 * PAGE}});
-    // Single pages across the first 64-page word, a stretch over a word boundary.
     pages.Invalidate(3 * PAGE, 1);
     pages.Invalidate(5 * PAGE + 10, PAGE);
     pages.Invalidate(60 * PAGE, 10 * PAGE);
@@ -55,20 +53,18 @@ TEST_CASE("NVN pool mirror pages: invalidated pages come back as separate runs",
 }
 
 TEST_CASE("NVN pool mirror pages: the pool end clamps ranges and runs", "[nvn]") {
-    // 2.5 pages: the last run stops at the pool size.
     MirrorPages pages{2 * PAGE + PAGE / 2};
     Runs runs;
     pages.TakeInvalid(PAGE, 100 * PAGE, runs);
     REQUIRE(runs == Runs{{PAGE, 2 * PAGE + PAGE / 2}});
     REQUIRE(pages.AllValid(2 * PAGE, PAGE));
-    // Empty and outside ranges take and test nothing.
     runs.clear();
     pages.TakeInvalid(3 * PAGE, PAGE, runs);
     pages.TakeInvalid(0, 0, runs);
     REQUIRE(runs.empty());
     REQUIRE_FALSE(pages.AllValid(3 * PAGE, 1));
     REQUIRE_FALSE(pages.AllValid(PAGE, 0));
-    pages.Invalidate(5 * PAGE, PAGE); // outside: ignored
+    pages.Invalidate(5 * PAGE, PAGE);
     REQUIRE(pages.ValidPages() == 2);
 }
 
@@ -90,18 +86,15 @@ TEST_CASE("NVN pool mirror pages: Set marks pages and TakeInvalidWithin takes on
     MirrorPages wanted{256 * PAGE};
     std::vector<std::pair<u64, u64>> runs;
 
-    // Nothing wanted: nothing taken, whatever is invalid.
     pages.TakeInvalidWithin(wanted, runs);
     CHECK(runs.empty());
     CHECK(pages.ValidPages() == 0);
 
-    // The working set is a few ranges of a big pool (one crosses a 64-page word): the first copy
-    // is those pages, not the pool.
-    CHECK(wanted.Set(5 * PAGE + 17, 100));      // page 5
-    CHECK(wanted.Set(62 * PAGE, 4 * PAGE));     // pages 62..65
-    CHECK(wanted.Set(200 * PAGE, 2 * PAGE));    // pages 200..201
-    CHECK(wanted.Set(255 * PAGE + 4000, 5000)); // page 255, clamped at the pool end
-    CHECK_FALSE(wanted.Set(62 * PAGE, 4 * PAGE)); // already set: no bit changed
+    CHECK(wanted.Set(5 * PAGE + 17, 100));
+    CHECK(wanted.Set(62 * PAGE, 4 * PAGE));
+    CHECK(wanted.Set(200 * PAGE, 2 * PAGE));
+    CHECK(wanted.Set(255 * PAGE + 4000, 5000));
+    CHECK_FALSE(wanted.Set(62 * PAGE, 4 * PAGE));
     CHECK_FALSE(wanted.Set(0, 0));
     pages.TakeInvalidWithin(wanted, runs);
     const std::vector<std::pair<u64, u64>> first{
@@ -112,18 +105,15 @@ TEST_CASE("NVN pool mirror pages: Set marks pages and TakeInvalidWithin takes on
     CHECK(pages.AllValid(62 * PAGE, 4 * PAGE));
     CHECK_FALSE(pages.AllValid(0, 100 * PAGE));
 
-    // Current: a second take finds nothing. A page of the set that goes stale comes back alone;
-    // stale pages outside the set stay stale.
     runs.clear();
     pages.TakeInvalidWithin(wanted, runs);
     CHECK(runs.empty());
     pages.Invalidate(63 * PAGE, 1);
-    pages.Invalidate(100 * PAGE, 1); // not wanted
+    pages.Invalidate(100 * PAGE, 1);
     pages.TakeInvalidWithin(wanted, runs);
     CHECK(runs == std::vector<std::pair<u64, u64>>{{63 * PAGE, 64 * PAGE}});
     CHECK_FALSE(pages.AllValid(100 * PAGE, 1));
 
-    // Invalidating everything brings back exactly the working set, merged across words.
     pages.InvalidateAll();
     runs.clear();
     pages.TakeInvalidWithin(wanted, runs);
@@ -168,6 +158,29 @@ TEST_CASE("NVN vertex coverage: the vtxcov line is per present, vertex/index, re
     CHECK_FALSE(Vulkan::Nvn::VtxCovServed(VtxCov::StageOff));
 }
 
+TEST_CASE("NVN pool mirror: read-only prefetch consumes only copied pages",
+          "[nvn][pool_mirror][mirror-prefetch]") {
+    MirrorPages pages{70 * PAGE};
+    MirrorPages wanted{70 * PAGE};
+    pages.Set(63 * PAGE, PAGE);
+    wanted.Set(62 * PAGE, 4 * PAGE);
+    Runs runs;
+    pages.TakeInvalidWithin(wanted, runs, true);
+    REQUIRE(runs == Runs{{62 * PAGE, 63 * PAGE}, {64 * PAGE, 66 * PAGE}});
+    CHECK(pages.AllValid(62 * PAGE, 4 * PAGE));
+    CHECK(wanted.AllValid(63 * PAGE, PAGE));
+    CHECK_FALSE(wanted.AllValid(62 * PAGE, PAGE));
+    CHECK_FALSE(wanted.AllValid(64 * PAGE, PAGE));
+
+    pages.InvalidateAll();
+    wanted.Set(65 * PAGE, PAGE);
+    runs.clear();
+    pages.TakeInvalidWithin(wanted, runs);
+    REQUIRE(runs == Runs{{63 * PAGE, 64 * PAGE}, {65 * PAGE, 66 * PAGE}});
+    CHECK(wanted.AllValid(63 * PAGE, PAGE));
+    CHECK(wanted.AllValid(65 * PAGE, PAGE));
+}
+
 TEST_CASE("NVN pool mirror: MarkWanted tracks wanted_dirty cleanly", "[nvn][pool_mirror]") {
     Vulkan::Nvn::PoolMirror mirror;
     mirror.pages = MirrorPages{16 * PAGE};
@@ -177,16 +190,109 @@ TEST_CASE("NVN pool mirror: MarkWanted tracks wanted_dirty cleanly", "[nvn][pool
     REQUIRE(mirror.wanted != nullptr);
     CHECK(mirror.wanted_dirty);
 
-    // Repeating an already-wanted & valid range leaves wanted_dirty clear.
     Runs runs;
     mirror.pages.TakeInvalidWithin(*mirror.wanted, runs);
     REQUIRE(runs == Runs{{2 * PAGE, 3 * PAGE}});
     mirror.wanted_dirty = false;
     mirror.MarkWanted(16 * PAGE, 2 * PAGE, PAGE);
     CHECK_FALSE(mirror.wanted_dirty);
+    mirror.MarkWanted(16 * PAGE, 2 * PAGE, PAGE, true);
+    CHECK_FALSE(mirror.wanted_dirty);
+    mirror.pages.Set(3 * PAGE, PAGE);
+    mirror.MarkWanted(16 * PAGE, 3 * PAGE, PAGE, true);
+    CHECK(mirror.wanted_dirty);
+    CHECK(mirror.wanted->AllValid(3 * PAGE, PAGE));
+    mirror.wanted_dirty = false;
 
-    // If a valid page is invalidated again, MarkWanted marks wanted_dirty even though `wanted` bit is unchanged.
     mirror.pages.Invalidate(2 * PAGE, PAGE);
     mirror.MarkWanted(16 * PAGE, 2 * PAGE, PAGE);
     CHECK(mirror.wanted_dirty);
+}
+
+TEST_CASE("NVN mirror prefetch selects only pending and unwatched owners",
+          "[nvn][pool_mirror][mirror-prefetch]") {
+    Vulkan::Nvn::MirrorPrefetchMask group;
+    Vulkan::Nvn::PoolMirror mirror;
+    group.Add(true);
+    group.Add(true);
+    group.Add(false);
+    mirror.prefetch_mask = &group;
+    mirror.prefetch_slot = 1;
+    mirror.pages = MirrorPages{16 * PAGE};
+    CHECK(group.Drain(true) == 0b111);
+    CHECK(group.Drain(true) == 0b100);
+
+    group.guest->fetch_or(0b001, std::memory_order_release);
+    CHECK(group.Drain(true) == 0b101);
+    group.guest->fetch_or(0b010, std::memory_order_release);
+    CHECK(group.Drain(true) == 0b110);
+    CHECK(group.Drain(true) == 0b100);
+
+    mirror.MarkWanted(16 * PAGE, PAGE, PAGE);
+    CHECK(group.Drain(true) == 0b110);
+    mirror.InvalidateWanted();
+    CHECK(group.Drain(true) == 0b110);
+    CHECK(group.Drain(false) == 0b111);
+    CHECK(group.Drain(true) == 0b100);
+}
+
+TEST_CASE("NVN mirror prefetch keeps registration order across removal and group boundaries",
+          "[nvn][pool_mirror][mirror-prefetch]") {
+    using Vulkan::Nvn::MirrorPrefetchMask;
+    MirrorPrefetchMask first;
+    MirrorPrefetchMask second;
+    for (size_t slot = 0; slot < MirrorPrefetchMask::Capacity; ++slot) {
+        first.Add(true);
+    }
+    second.Add(true);
+    CHECK(first.Drain(true) == ~u64{0});
+    CHECK(second.Drain(true) == 1);
+    first.Remove(15);
+    REQUIRE(first.next_slot == MirrorPrefetchMask::Capacity);
+    first.guest->fetch_or((u64{1} << 15) | (u64{1} << 63), std::memory_order_release);
+    first.MarkReplayWrite(3);
+    second.MarkReplayWrite(0);
+    std::vector<size_t> visited;
+    const auto visit = [&](MirrorPrefetchMask& group, size_t offset) {
+        for (u64 bits = group.Drain(true); bits != 0; bits &= bits - 1) {
+            visited.push_back(offset + std::countr_zero(bits));
+        }
+    };
+    visit(first, 0);
+    visit(second, MirrorPrefetchMask::Capacity);
+    CHECK(visited == std::vector<size_t>{3, 63, 64});
+    CHECK(first.Drain(true) == 0);
+    CHECK(second.Drain(true) == 0);
+}
+
+TEST_CASE("NVN mirror prefetch consumes writes published during repeated drains",
+          "[nvn][pool_mirror][mirror-prefetch]") {
+    Vulkan::Nvn::MirrorPrefetchMask group;
+    for (size_t slot = 0; slot < group.Capacity; ++slot) {
+        group.Add(true);
+    }
+    REQUIRE(group.Drain(true) == ~u64{0});
+    std::atomic<bool> finished{};
+    std::jthread guest([&] {
+        for (size_t slot = 0; slot < group.Capacity; ++slot) {
+            group.guest->fetch_or(u64{1} << slot, std::memory_order_release);
+        }
+        finished.store(true, std::memory_order_release);
+    });
+    u64 observed = 0;
+    while (!finished.load(std::memory_order_acquire)) {
+        observed |= group.Drain(true);
+    }
+    observed |= group.Drain(true);
+    CHECK(observed == ~u64{0});
+    CHECK(group.Drain(true) == 0);
+}
+
+TEST_CASE("NVN Mario Kart World uses exact writes for small CPU-cached mirrors", "[nvn]") {
+    using Vulkan::Nvn::PreferExactMirrorWrites;
+    CHECK(PreferExactMirrorWrites(true, true, 4 * PAGE));
+    CHECK(PreferExactMirrorWrites(true, true, 16 * PAGE));
+    CHECK_FALSE(PreferExactMirrorWrites(true, true, 16 * PAGE + 1));
+    CHECK_FALSE(PreferExactMirrorWrites(false, true, 4 * PAGE));
+    CHECK_FALSE(PreferExactMirrorWrites(true, false, 4 * PAGE));
 }

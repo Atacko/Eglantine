@@ -1,0 +1,64 @@
+# Save States
+
+Save states capture the running game's memory, CPU, kernel, GPU, and service state to an `.egss` file so you can return to that point later.
+
+Save states are off by default. Enable them in **Settings → System → Core** (**Enable save states (experimental)**); changes take effect on the next game start. Each save is roughly 0.7 to 2 GB.
+
+## Using save states
+
+All save state controls are in the **Emulation** menu:
+
+- **Save State** (`Shift+F5`): saves the running game to the active slot. Emulation pauses while writing and resumes once the save finishes. If the save fails or is refused, a dialog says so and the slot keeps its previous state.
+- **Load State** (`Shift+F7`): loads the active slot into the running game.
+- **Save State Slot**: choose slots **1** through **9**, or cycle with **Previous Slot** (`Shift+F1`) and **Next Slot** (`Shift+F2`). The active slot (`Slot 1`–`Slot 9`) is shown in the status bar.
+- **Delete State in Current Slot** (under **Save State Slot**): deletes the save state file in the active slot after confirming the slot number and file size.
+- **Save State As...**: saves the running game's state to a `.egss` file you choose.
+- **Load State From File...**: loads a `.egss` file you choose, either into the running game or by starting its game from the game list.
+
+If a state cannot be loaded directly into the already-running session (for example, because GPU objects, memory layout, or service state changed since the save), or if you pick a `.egss` file while no game is running, Eglantine offers to restart the game and apply the state during boot.
+
+## File locations
+
+Slot saves are stored under your [user data directory](./Storage.mdx):
+
+```text
+<user dir>/savestates/<16-hex-digit program ID>/slot<N>.egss
+```
+
+The folder is created on demand when you save.
+
+## Hotkeys
+
+Default hotkeys can be changed in **Emulation → Configure → Hotkeys** under **Main Window**:
+
+| Action | Default hotkey |
+| --- | --- |
+| **Save State** | `Shift+F5` |
+| **Load State** | `Shift+F7` |
+| **Previous Save Slot** | `Shift+F1` |
+| **Next Save Slot** | `Shift+F2` |
+
+## Command-line and environment controls
+
+The SDL command-line app (`eden-cli`) supports save-state workflows through environment variables. Setting any of the first four enables save states for that run without changing your saved configuration:
+
+- `EDEN_NX2_SAVESTATE_LOAD=<file>`: boots the title and loads `<file>` into the fresh application process right before its main thread starts. The desktop app does the same when it is started with a game path on the command line. Stops emulation whenever the state cannot be loaded (including missing or invalid files, build mismatches, validation failures, and failures while applying). It applies to the first launch only: when the game restarts itself (for example to switch applets), the new launch boots normally.
+- `EDEN_NX2_SAVESTATE_TEST=<present>:<file>`: once `<present>` presents have been shown, pauses, saves to `<file>`, loads the state back into the running session, logs both results, and resumes. If the save fails, no load is attempted and the load is logged as skipped. If the load fails during Apply, `eden-cli` stops with an error instead of resuming.
+- `EDEN_NX2_SAVESTATE_REWIND=<save present>:<load present>:<file>`: saves at `<save present>`, keeps running, and loads that state at `<load present>`.
+- `EDEN_NX2_SAVESTATE_RETRY=<presents>`: when a rewind save is refused (`save state contains unsupported objects or state`), retries every `<presents>` presents (up to 30 times) and shifts the load target by the same delay.
+
+Additional testing and diagnostic variables:
+
+- `EDEN_NX2_SS_THREAD_DUMP=<secs>[,<secs>...]`: in `eden-cli`, pauses at the given elapsed times in seconds and logs each guest thread's state, PC, and wait.
+- `EDEN_NX2_GUI_SS_TEST=<save present>:<load present>`: in the desktop app, runs the menu **Save State** action for the current slot at `<save present>`, then loads that same file at `<load present>`, even if another slot was selected in between (save states must already be enabled). Omit `:<load present>` for a save-only test.
+- `EDEN_NX2_SAVESTATE_SAME_BUILD=1`: refuses states written by any other build (the strict check), in either the desktop app or `eden-cli`.
+- `EDEN_NX2_SS_AUDIOOUT_KEEP`: when defined with any value (including `0`), preserves the live `IAudioOut` state on a same-boot load instead of restoring the saved audio-out state; fresh-boot loads still restore saved audio-out state. Unset the variable to restore the default behavior.
+
+## Requirements and limitations
+
+- **VTX-HLE (NVN) graphics path**: save states are supported on **VTX-HLE** through the optional `NVNH` section (currently v3), and states must be loaded with the same **Graphics Path** they were saved with (loading an **Emulated GPU** state on **VTX-HLE**, or an `NVNH` state on **Emulated GPU**, fails with `save state contains unsupported objects or state`). Same-boot loads require matching NVN SDK, thunk slots, objects, and memory pool table entries; fresh-boot loads require `NVNH` v3 on Vulkan before the game's first NVN call, and reject older v1/v2 `NVNH` states and CPU-no-access pools. Virtual memory pools are refused on save and load because their `MapVirtual` mappings are not saved. GPU-written image contents (render targets, depth buffers, compute outputs) and CPU-no-access pool bytes are not saved: same-boot loads keep the GPU's current contents, while fresh-boot loads start Vulkan images from guest memory (so textures rendered once and not redrawn remain wrong; DLSS networks restart their history).
+- **Other builds**: a state written by another build is loaded with a warning in the log. The file format version and every section's version still have to match, and the load still validates everything before changing anything, so an incompatible state is normally refused and the game keeps running. If saved structures changed between builds without a version bump, the state can misload or fail during Apply, which stops emulation. Set `EDEN_NX2_SAVESTATE_SAME_BUILD=1` to refuse other builds' states.
+- **Native wall clock (x86-64 invariant TSC, multicore emulation)**: in multicore emulation, holding the guest clock steady across a save or load requires a native wall clock (on x86-64, an invariant Time Stamp Counter). Without a native wall clock, saving still succeeds, logs a warning, and the guest clock advances by the time spent saving; loading is refused only when the saved wall time is ahead of the host clock and the wall clock is not native. In single-core emulation the guest clock follows emulated ticks, so neither the warning nor the refusal applies.
+- **Video playback and busy GPU/kernel moments**: saving can succeed during video playback when the decoder goes idle and the codec supports keyframe detection (H.264, VP8, or VP9). Saves are refused (`save state contains unsupported objects or state`) for codecs without keyframe detection (such as AV1), when the decoder remains busy or has an undelivered end-of-stream frame, or when the GPU or kernel is at a moment that cannot be serialized. Restored video resumes decoding at the next keyframe, and decoded frames not yet written to an output image are lost.
+- **Exit and program-switch requests during a save or load**: if the game asks to exit or to start another program of the same title while a save or load is running, the request is held and carried out as soon as the task finishes (it is dropped if emulation stopped in the meantime). A load that succeeds drops it too: the request came from the session the load replaced.
+- **Save duration and size**: writing a state can take 10–25 seconds and produce a 1–2 GB file; do not close the emulator while a save is in progress.

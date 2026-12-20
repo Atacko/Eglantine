@@ -11,7 +11,6 @@
 #include "core/hle/service/set/system_settings_server.h"
 
 namespace Service::NS {
-/// This is nn::ns::detail::ApplicationLanguage
 enum class ApplicationLanguage : u8 {
     AmericanEnglish = 0,
     BritishEnglish,
@@ -43,4 +42,4 @@ constexpr u32 GetSupportedLanguageFlag(const ApplicationLanguage lang) {
 const ApplicationLanguagePriorityList* GetApplicationLanguagePriorityList(ApplicationLanguage lang);
 std::optional<ApplicationLanguage> ConvertToApplicationLanguage(Set::LanguageCode language_code);
 std::optional<Set::LanguageCode> ConvertToLanguageCode(ApplicationLanguage lang);
-} // namespace Service::NS
+}

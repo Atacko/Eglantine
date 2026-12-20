@@ -434,7 +434,6 @@ namespace Common::Android {
             return;
         }
 
-        // UnInitialize Android Storage
         Common::FS::Android::UnRegisterCallbacks();
         env->DeleteGlobalRef(s_native_library_class);
         env->DeleteGlobalRef(s_disk_cache_progress_class);
@@ -451,7 +450,6 @@ namespace Common::Android {
         env->DeleteGlobalRef(s_player_input_class);
         env->DeleteGlobalRef(s_yuzu_input_device_interface);
 
-        // UnInitialize applets
         SoftwareKeyboard::CleanupJNI(env);
         WebBrowser::CleanupJNI(env);
 
@@ -470,7 +468,6 @@ void Initialize(JavaVM* vm, JNIEnv *env) {
         env->ExceptionClear();
     }
 
-    // Initialize Java classes
     const jclass native_library_class = env->FindClass("org/yuzu/yuzu_emu/NativeLibrary");
     s_native_library_class = reinterpret_cast<jclass>(env->NewGlobalRef(native_library_class));
     s_disk_cache_progress_class = reinterpret_cast<jclass>(env->NewGlobalRef(
@@ -484,7 +481,6 @@ void Initialize(JavaVM* vm, JNIEnv *env) {
                                               "(Ljava/lang/String;Z)V");
     env->DeleteLocalRef(game_dir_class);
 
-    // Initialize methods
     s_exit_emulation_activity =
         env->GetStaticMethodID(s_native_library_class, "exitEmulationActivity", "(I)V");
     s_disk_cache_load_progress =
@@ -633,12 +629,10 @@ void Initialize(JavaVM* vm, JNIEnv *env) {
                                                    "(ILjava/lang/String;)V");
     s_clear_chat = env->GetStaticMethodID(s_native_library_class, "clearChat", "()V");
 
-    // Initialize Android Storage
     Common::FS::Android::RegisterCallbacks(env, s_native_library_class);
 
-    // Initialize applets
     Common::Android::SoftwareKeyboard::InitJNI(env);
     Common::Android::WebBrowser::InitJNI(env);
 }
 
-} // namespace Common::Android
+}

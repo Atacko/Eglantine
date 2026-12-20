@@ -15,8 +15,6 @@ namespace Service::FileSystem {
 
 namespace {
 
-// A default size for normal/journal save data size if application control metadata cannot be found.
-// This should be large enough to satisfy even the most extreme requirements (~4.2GB)
 constexpr u64 SufficientSaveDataSize = 0xF0000000;
 
 FileSys::SaveDataSize GetDefaultSaveDataSize(Core::System& system, u64 program_id) {
@@ -32,7 +30,7 @@ FileSys::SaveDataSize GetDefaultSaveDataSize(Core::System& system, u64 program_i
     return {SufficientSaveDataSize, SufficientSaveDataSize};
 }
 
-} // namespace
+}
 
 SaveDataController::SaveDataController(Core::System& system_,
                                        std::shared_ptr<FileSys::SaveDataFactory> factory_)
@@ -99,4 +97,4 @@ void SaveDataController::SetAutoCreate(bool state) {
     factory->SetAutoCreate(state);
 }
 
-} // namespace Service::FileSystem
+}

@@ -132,4 +132,4 @@ Result IBtmSystemCore::CancelAudioDeviceConnectionRejection(ClientAppletResource
     R_SUCCEED();
 }
 
-} // namespace Service::BTM
+}

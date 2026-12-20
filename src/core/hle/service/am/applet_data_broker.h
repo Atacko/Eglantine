@@ -67,4 +67,4 @@ private:
     AppletStorageChannel interactive_out_data;
 };
 
-} // namespace Service::AM
+}

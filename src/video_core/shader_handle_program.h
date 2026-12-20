@@ -7,6 +7,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <vector>
 
@@ -16,15 +17,28 @@
 
 namespace VideoCommon {
 
-/// The texture handle a shader reads from a storage buffer, computed from the current constant
-/// buffer and storage buffer words (Shader::Info::handle_programs). cbuf_address(index) is the
-/// bound constant buffer's address, 0 when none is bound. storage_alignment is the host storage
-/// buffer offset alignment: storage offsets in the program are relative to the buffer address
-/// aligned down to it (StorageOffset), which is also where the buffer cache binds the buffer.
+
+template <typename Memory, typename CbufAddress>
+GPUVAddr StorageBufferBase(const Shader::Info& info, u32 binding, Memory& gpu_memory,
+                           CbufAddress& cbuf_address, u64 storage_alignment) {
+    if (binding >= info.storage_buffers_descriptors.size()) {
+        return 0;
+    }
+    const auto& descriptor{info.storage_buffers_descriptors[binding]};
+    const GPUVAddr cbuf{cbuf_address(descriptor.cbuf_index)};
+    if (cbuf == 0) {
+        return 0;
+    }
+    GPUVAddr base{gpu_memory.template Read<u64>(cbuf + descriptor.cbuf_offset)};
+    if (base != 0 && descriptor.indirect_offset != ~0U) {
+        base = gpu_memory.template Read<u64>(base + descriptor.indirect_offset);
+    }
+    return base & ~(GPUVAddr{(std::max)(storage_alignment, u64{1})} - 1);
+}
+
 template <typename Memory, typename CbufAddress>
 u32 EvaluateTextureHandle(const Shader::Info& info, u32 program, Memory& gpu_memory,
-                          CbufAddress&& cbuf_address, u64 storage_alignment) {
-    const GPUVAddr storage_mask{~(GPUVAddr{(std::max)(storage_alignment, u64{1})} - 1)};
+                          CbufAddress&& cbuf_address, u64 storage_alignment, u32 element = 0) {
     return Shader::EvaluateHandleProgram(
                info.handle_programs[program],
                [&](u32 index, u32 offset) -> u32 {
@@ -32,27 +46,58 @@ u32 EvaluateTextureHandle(const Shader::Info& info, u32 program, Memory& gpu_mem
                    return base != 0 ? gpu_memory.template Read<u32>(base + offset) : 0U;
                },
                [&](u32 binding, u32 offset) -> u32 {
-                   if (binding >= info.storage_buffers_descriptors.size()) {
-                       return 0U;
-                   }
-                   const auto& descriptor{info.storage_buffers_descriptors[binding]};
-                   const GPUVAddr cbuf{cbuf_address(descriptor.cbuf_index)};
-                   if (cbuf == 0) {
-                       return 0U;
-                   }
-                   GPUVAddr base{gpu_memory.template Read<u64>(cbuf + descriptor.cbuf_offset)};
-                   if (base != 0 && descriptor.indirect_offset != ~0U) {
-                       // The table entry is read at its exact address. Only the buffer address
-                       // it holds is aligned down, as the shader does.
-                       base = gpu_memory.template Read<u64>(base + descriptor.indirect_offset);
-                   }
-                   base &= storage_mask;
+                   const GPUVAddr base{StorageBufferBase(info, binding, gpu_memory, cbuf_address,
+                                                         storage_alignment)};
                    return base != 0 ? gpu_memory.template Read<u32>(base + offset) : 0U;
-               })
+               },
+               element)
         .value_or(0U);
 }
 
-// Cached arithmetic is reused only after all of its input words have been read again.
+template <typename Memory, typename CbufAddress, typename Output>
+void EvaluateTextureHandles(const Shader::Info& info, u32 program, Memory& gpu_memory,
+                            CbufAddress&& cbuf_address, u64 storage_alignment, u32 count,
+                            Output&& output) {
+    struct CbufWord {
+        u32 index;
+        u32 offset;
+        u32 value;
+    };
+    std::array<CbufWord, 16> words;
+    size_t num_words{};
+    std::array<GPUVAddr, Shader::Info::MAX_SSBOS> bases{};
+    u64 known_bases{};
+    const auto read_cbuf = [&](u32 index, u32 offset) -> u32 {
+        for (size_t word = 0; word < num_words; ++word) {
+            if (words[word].index == index && words[word].offset == offset) {
+                return words[word].value;
+            }
+        }
+        const GPUVAddr base{cbuf_address(index)};
+        const u32 value{base != 0 ? gpu_memory.template Read<u32>(base + offset) : 0U};
+        if (num_words < words.size()) {
+            words[num_words++] = {index, offset, value};
+        }
+        return value;
+    };
+    const auto read_storage = [&](u32 binding, u32 offset) -> u32 {
+        if (binding >= bases.size()) {
+            return 0U;
+        }
+        if ((known_bases & (u64{1} << binding)) == 0) {
+            bases[binding] =
+                StorageBufferBase(info, binding, gpu_memory, cbuf_address, storage_alignment);
+            known_bases |= u64{1} << binding;
+        }
+        return bases[binding] != 0 ? gpu_memory.template Read<u32>(bases[binding] + offset) : 0U;
+    };
+    for (u32 element = 0; element < count; ++element) {
+        output(element, Shader::EvaluateHandleProgram(info.handle_programs[program], read_cbuf,
+                                                      read_storage, element)
+                            .value_or(0U));
+    }
+}
+
 class TextureHandleCache {
 public:
     static bool Enabled() {
@@ -62,12 +107,13 @@ public:
 
     template <typename Memory, typename CbufAddress>
     u32 Evaluate(const Shader::Info& info, u32 program, Memory& memory,
-                 CbufAddress&& cbuf_address, u64 storage_alignment) {
+                 CbufAddress&& cbuf_address, u64 storage_alignment, u32 element = 0) {
         if (!Enabled()) {
-            return EvaluateTextureHandle(info, program, memory, cbuf_address, storage_alignment);
+            return EvaluateTextureHandle(info, program, memory, cbuf_address, storage_alignment,
+                                         element);
         }
         bool unchanged = valid && last_info == &info && last_program == program &&
-                         last_alignment == storage_alignment;
+                         last_alignment == storage_alignment && last_element == element;
         if (unchanged) {
             for (const auto& input : cbuf_inputs) {
                 if (cbuf_address(input.index) != input.address) {
@@ -101,10 +147,11 @@ public:
                 cbuf_inputs.push_back({index, address});
                 return address;
             },
-            storage_alignment);
+            storage_alignment, element);
         last_info = &info;
         last_program = program;
         last_alignment = storage_alignment;
+        last_element = element;
         valid = true;
         return result;
     }
@@ -136,8 +183,9 @@ private:
     const Shader::Info* last_info{};
     u64 last_alignment{};
     u32 last_program{};
+    u32 last_element{};
     u32 result{};
     bool valid{};
 };
 
-} // namespace VideoCommon
+}

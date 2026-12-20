@@ -16,7 +16,6 @@
 namespace VideoCommon::ShaderWarm {
 namespace {
 
-/// The shader header a compute environment holds in front of its code (all zero).
 constexpr size_t ComputeHeaderWords = 10;
 constexpr size_t EnvHeaderSize = 6 * 8 + 7 * 4;
 constexpr u32 ComputeStage = 5;
@@ -39,25 +38,24 @@ T Get(std::span<const u8> data, size_t offset) {
     return value;
 }
 
-/// The GenericEnvironment::Serialize header: six u64 counts and seven u32 fields.
 void PutEnvHeader(std::vector<u8>& out, u64 code_size, u64 cbuf_count, u32 local_memory,
                   u32 texture_bound, u32 start_address, u32 stage) {
     Put<u64>(out, code_size);
-    Put<u64>(out, 0); // texture types
-    Put<u64>(out, 0); // texture pixel formats
+    Put<u64>(out, 0);
+    Put<u64>(out, 0);
     Put<u64>(out, cbuf_count);
-    Put<u64>(out, 0); // storage pointer types
-    Put<u64>(out, 0); // cbuf replacements
+    Put<u64>(out, 0);
+    Put<u64>(out, 0);
     Put<u32>(out, local_memory);
     Put<u32>(out, texture_bound);
     Put<u32>(out, start_address);
-    Put<u32>(out, 0);                                  // read lowest
-    Put<u32>(out, static_cast<u32>(code_size - 8));    // read highest
-    Put<u32>(out, 1);                                  // viewport transform state
+    Put<u32>(out, 0);
+    Put<u32>(out, static_cast<u32>(code_size - 8));
+    Put<u32>(out, 1);
     Put<u32>(out, stage);
 }
 
-} // Anonymous namespace
+}
 
 std::optional<std::string> LowerProgram(std::span<const u8> program, LoweredCode& out) {
     using Shader::Ampere::Instruction;
@@ -73,7 +71,6 @@ std::optional<std::string> LowerProgram(std::span<const u8> program, LoweredCode
         const auto result = capture.Observe(native[index], index);
         if (result == Shader::Ampere::ProgramCaptureState::Result::InvalidTarget &&
             capture.FallbackEnd() != 0) {
-            // As LowerNativeCode: the program ended at its closing self-branch.
             native.resize(capture.FallbackEnd());
             complete = true;
             break;
@@ -87,15 +84,12 @@ std::optional<std::string> LowerProgram(std::span<const u8> program, LoweredCode
             break;
         }
     }
-    // A runtime capture LowerNativeCode cut at the closing self-branch ends there without a
-    // Complete result.
     if (!complete && capture.FallbackEnd() == native.size()) {
         complete = true;
     }
     if (!complete) {
         return "Native allocation lacks a complete runtime capture";
     }
-    // As GenericEnvironment::LowerNativeCode for a compute dispatch, without the tensor forms.
     auto analysis = Shader::Ampere::AnalyzeProgram(native, {});
     if (!analysis) {
         return std::string(analysis.error);
@@ -140,7 +134,6 @@ std::vector<u8> ComputeEntry(const LoweredCode& lowered, const ComputeControl& c
     std::vector<u8> out;
     out.reserve(4 + EnvHeaderSize + lowered.code.size() + 16 + key.size());
     Put<u32>(out, 1);
-    // Like InitializeNativeCode: the program's own bank when it names one.
     const u32 texture_bound = lowered.texture_buffer != ~0U ? lowered.texture_buffer : 0;
     PutEnvHeader(out, lowered.code.size(), 0, control.local_memory, texture_bound, 80,
                  ComputeStage);
@@ -160,4 +153,4 @@ std::vector<u8> ComputeEntry(const LoweredCode& lowered, const ComputeControl& c
     return out;
 }
 
-} // namespace VideoCommon::ShaderWarm
+}

@@ -29,7 +29,6 @@ RenderdocAPI::RenderdocAPI() {
         }
     }
 #elif defined(__HAIKU__)
-    // no rtld on haiku
 #else
 #ifdef __ANDROID__
     static constexpr const char RENDERDOC_LIB[] = "libVkLayer_GLES_RenderDoc.so";
@@ -61,4 +60,4 @@ void RenderdocAPI::ToggleCapture() {
     is_capturing = !is_capturing;
 }
 
-} // namespace Tools
+}

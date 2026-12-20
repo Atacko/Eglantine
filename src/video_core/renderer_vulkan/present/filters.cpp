@@ -20,6 +20,7 @@
 #include "video_core/host_shaders/present_bspline_frag_spv.h"
 #include "video_core/host_shaders/present_zero_tangent_frag_spv.h"
 #include "video_core/host_shaders/present_mmpx_frag_spv.h"
+#include "video_core/host_shaders/vulkan_present_area_aligned_frag_spv.h"
 #include "video_core/host_shaders/vulkan_present_frag_spv.h"
 #include "video_core/host_shaders/vulkan_present_scaleforce_fp16_frag_spv.h"
 #include "video_core/host_shaders/vulkan_present_scaleforce_fp32_frag_spv.h"
@@ -46,8 +47,6 @@ std::unique_ptr<WindowAdaptPass> MakeSpline1(const Device& device, VkFormat fram
 }
 
 std::unique_ptr<WindowAdaptPass> MakeBicubic(const Device& device, VkFormat frame_format, VkCubicFilterWeightsQCOM qcom_weights, bool push_descriptor) {
-    // No need for handrolled shader -- if the VK impl can do it for us ;)
-    // Catmull-Rom is default bicubic for all implementations...
     if (device.IsExtFilterCubicSupported() && (device.IsQcomFilterCubicWeightsSupported() || qcom_weights == VK_CUBIC_FILTER_WEIGHTS_CATMULL_ROM_QCOM)) {
         return std::make_unique<WindowAdaptPass>(device, frame_format, CreateCubicSampler(device,
             qcom_weights), BuildShader(device, VULKAN_PRESENT_FRAG_SPV), push_descriptor);
@@ -95,6 +94,13 @@ std::unique_ptr<WindowAdaptPass> MakeArea(const Device& device, VkFormat frame_f
         BuildShader(device, PRESENT_AREA_FRAG_SPV), push_descriptor);
 }
 
+std::unique_ptr<WindowAdaptPass> MakeAlignedArea(const Device& device, VkFormat frame_format,
+                                                bool push_descriptor) {
+    return std::make_unique<WindowAdaptPass>(
+        device, frame_format, CreateBilinearSampler(device),
+        BuildShader(device, VULKAN_PRESENT_AREA_ALIGNED_FRAG_SPV), push_descriptor);
+}
+
 std::unique_ptr<WindowAdaptPass> MakeMmpx(const Device& device, VkFormat frame_format, bool push_descriptor) {
     return std::make_unique<WindowAdaptPass>(device, frame_format, CreateNearestNeighborSampler(device),
                                              BuildShader(device, PRESENT_MMPX_FRAG_SPV), push_descriptor);
@@ -119,4 +125,4 @@ std::unique_ptr<WindowAdaptPass> MakeWindowAdaptPass(
     }
 }
 
-} // namespace Vulkan
+}

@@ -12,27 +12,22 @@
 
 namespace Kernel::Svc {
 
-/// Sets the thread activity
 Result SetThreadActivity(Core::System& system, Handle thread_handle,
                          ThreadActivity thread_activity) {
     LOG_DEBUG(Kernel_SVC, "called, handle={:#08x}, activity={:#08x}", thread_handle,
               thread_activity);
 
-    // Validate the activity.
     static constexpr auto IsValidThreadActivity = [](ThreadActivity activity) {
         return activity == ThreadActivity::Runnable || activity == ThreadActivity::Paused;
     };
     R_UNLESS(IsValidThreadActivity(thread_activity), ResultInvalidEnumValue);
 
-    // Get the thread from its handle.
     KScopedAutoObject thread = GetCurrentProcess(system.Kernel()).GetHandleTable().GetObject<KThread>(system.Kernel(), thread_handle);
     R_UNLESS(thread.IsNotNull(), ResultInvalidHandle);
 
-    // Check that the activity is being set on a non-current thread for the current process.
     R_UNLESS(thread->GetOwnerProcess() == GetCurrentProcessPointer(system.Kernel()), ResultInvalidHandle);
     R_UNLESS(thread.GetPointerUnsafe() != GetCurrentThreadPointer(system.Kernel()), ResultBusy);
 
-    // Set the activity.
     R_TRY(thread->SetActivity(system.Kernel(), thread_activity));
 
     return ResultSuccess;
@@ -64,4 +59,4 @@ Result SetProcessActivity64From32(Core::System& system, Handle process_handle,
     return SetProcessActivity(system, process_handle, process_activity);
 }
 
-} // namespace Kernel::Svc
+}

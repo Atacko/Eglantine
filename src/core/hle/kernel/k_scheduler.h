@@ -66,6 +66,12 @@ public:
         return m_current_thread.load() == m_idle_thread;
     }
 
+    bool HasWork() {
+        const KThread* next = m_state.highest_priority_thread.load();
+        return !IsIdle() || m_state.needs_scheduling.load() ||
+               (next != nullptr && next != m_idle_thread);
+    }
+
     KThread* GetPreviousThread() const {
         return m_state.prev_thread;
     }
@@ -78,7 +84,6 @@ public:
         return m_last_context_switch_time;
     }
 
-    // Static public API.
     static bool CanSchedule(KernelCore& kernel) {
         return GetCurrentThread(kernel).GetDisableDispatchCount() == 0;
     }
@@ -116,7 +121,6 @@ public:
     static void YieldToAnyThread(KernelCore& kernel);
 
 private:
-    // Static private API.
     static KSchedulerPriorityQueue& GetPriorityQueue(KernelCore& kernel) {
         return kernel.GlobalSchedulerContext().m_priority_queue;
     }
@@ -124,7 +128,6 @@ private:
 
     static void RescheduleCurrentHLEThread(KernelCore& kernel);
 
-    // Instanced private API.
     void ScheduleImpl(KernelCore& kernel);
     void ScheduleImplFiber(KernelCore& kernel);
     void SwitchThread(KernelCore& kernel, KThread* next_thread);
@@ -146,7 +149,7 @@ private:
         bool interrupt_task_runnable{false};
         bool should_count_idle{false};
         u64 idle_count{0};
-        KThread* highest_priority_thread{nullptr};
+        std::atomic<KThread*> highest_priority_thread{nullptr};
         void* idle_thread_stack{nullptr};
         std::atomic<KThread*> prev_thread{nullptr};
         KInterruptTaskManager* interrupt_task_manager{nullptr};
@@ -171,4 +174,4 @@ public:
     ~KScopedSchedulerLock() = default;
 };
 
-} // namespace Kernel
+}

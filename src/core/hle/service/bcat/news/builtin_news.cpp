@@ -26,7 +26,6 @@
 namespace Service::News {
 namespace {
 
-// Cached logo data
 std::vector<u8> default_logo_small;
 std::vector<u8> default_logo_large;
 bool default_logos_loaded = false;
@@ -68,8 +67,6 @@ std::vector<u8> TryLoadFromDisk(const std::filesystem::path& path) {
     return data;
 }
 
-// Images are only read from the cache that earlier builds downloaded from eden-emu.dev; that site
-// has none for this project's releases.
 std::vector<u8> LoadDefaultLogo(bool large) {
     return TryLoadFromDisk(GetDefaultLogoPath(large));
 }
@@ -128,10 +125,8 @@ std::string FormatBody(std::string body, const std::string_view &title) {
         return std::string(title);
     }
 
-    // Sanitize markdown
     body = SanitizeMarkdown(body);
 
-    // Limit body length - News app has character limits
     size_t max_body_length = 4000;
     if (body.size() > max_body_length) {
         size_t cut_pos = body.rfind('\n', max_body_length);
@@ -143,7 +138,6 @@ std::string FormatBody(std::string body, const std::string_view &title) {
         }
         body = body.substr(0, cut_pos);
 
-        // Trim trailing whitespace
         while (!body.empty() && (body.back() == '\n' || body.back() == ' ')) {
             body.pop_back();
         }
@@ -156,7 +150,6 @@ std::string FormatBody(std::string body, const std::string_view &title) {
 
 void ImportReleases(const std::vector<Common::Net::Release> &releases) {
     for (const auto& rel : releases) {
-        // Only tagged releases are news; daily and branch builds are not.
         if (!UpdateChecker::ParseTag(rel.tag)) {
             continue;
         }
@@ -198,14 +191,14 @@ void ImportReleases(const std::vector<Common::Net::Release> &releases) {
     }
 }
 
-} // anonymous namespace
+}
 
 std::vector<u8> BuildMsgpack(std::string_view title, std::string_view body,
                              std::string_view topic_name, u64 published_at,
                              u64 pickup_limit, u32 priority,
                              const std::vector<std::string>& languages,
                              const std::string& author,
-                             const std::vector<std::pair<std::string, std::string>>& /*assets*/,
+                             const std::vector<std::pair<std::string, std::string>>& ,
                              const std::string& html_url,
                              std::optional<u32> override_id) {
     MsgPack::Writer w;
@@ -218,7 +211,6 @@ std::vector<u8> BuildMsgpack(std::string_view title, std::string_view body,
 
     w.WriteFixMap(23);
 
-    // Version infos, could exist a 2?
     w.WriteKey("version");
     w.WriteFixMap(2);
     w.WriteKey("format");
@@ -226,7 +218,6 @@ std::vector<u8> BuildMsgpack(std::string_view title, std::string_view body,
     w.WriteKey("semantics");
     w.WriteUInt(1);
 
-    // Metadata
     w.WriteKey("news_id");
     w.WriteUInt(news_id);
     w.WriteKey("published_at");
@@ -238,29 +229,26 @@ std::vector<u8> BuildMsgpack(std::string_view title, std::string_view body,
     w.WriteKey("deletion_priority");
     w.WriteUInt(100);
 
-    // Language
     w.WriteKey("language");
     w.WriteString(languages.empty() ? "en" : languages.front());
     w.WriteKey("supported_languages");
     w.WriteFixArray(languages.size());
     for (const auto& lang : languages) w.WriteString(lang);
 
-    // Display settings
     w.WriteKey("display_type");
     w.WriteString("NORMAL");
     w.WriteKey("topic_id");
     w.WriteString("eden");
 
-    w.WriteKey("no_photography"); // still show image
+    w.WriteKey("no_photography");
     w.WriteUInt(0);
-    w.WriteKey("surprise"); // no idea
+    w.WriteKey("surprise");
     w.WriteUInt(0);
-    w.WriteKey("bashotorya"); // no idea
+    w.WriteKey("bashotorya");
     w.WriteUInt(0);
     w.WriteKey("movie");
-    w.WriteUInt(0); // 1 = has video, movie_url must be set but we don't support it yet
+    w.WriteUInt(0);
 
-    // News Subject (Title)
     w.WriteKey("subject");
     w.WriteFixMap(2);
     w.WriteKey("caption");
@@ -268,14 +256,12 @@ std::vector<u8> BuildMsgpack(std::string_view title, std::string_view body,
     w.WriteKey("text");
     w.WriteString(title.empty() ? "No title" : title);
 
-    // Topic name = who wrote it
     w.WriteKey("topic_name");
     w.WriteString("Eden");
 
     w.WriteKey("list_image");
     w.WriteBinary(img_small);
 
-    // Footer
     w.WriteKey("footer");
     w.WriteFixMap(1);
     w.WriteKey("text");
@@ -284,7 +270,6 @@ std::vector<u8> BuildMsgpack(std::string_view title, std::string_view body,
     w.WriteKey("allow_domains");
     w.WriteString("^https?://github\\.com(/|$)");
 
-    // More link
     w.WriteKey("more");
     w.WriteFixMap(1);
     w.WriteKey("browser");
@@ -294,7 +279,6 @@ std::vector<u8> BuildMsgpack(std::string_view title, std::string_view body,
     w.WriteKey("text");
     w.WriteString("Open GitHub");
 
-    // Body
     w.WriteKey("body");
     w.WriteFixMap(4);
     w.WriteKey("text");
@@ -306,7 +290,6 @@ std::vector<u8> BuildMsgpack(std::string_view title, std::string_view body,
     w.WriteKey("main_image");
     w.WriteBinary(img_large);
 
-    // no clue
     w.WriteKey("contents_descriptors");
     w.WriteString("");
     w.WriteKey("interactive_elements");
@@ -341,4 +324,4 @@ void EnsureBuiltinNewsLoaded() {
     });
 }
 
-} // namespace Service::News
+}

@@ -19,11 +19,10 @@ constexpr std::size_t SpillCount = 64;
 
 #ifdef _MSC_VER
 #    pragma warning(push)
-#    pragma warning(disable : 4324)  // Structure was padded due to alignment specifier
+#    pragma warning(disable : 4324)
 #endif
 
 struct alignas(16) StackLayout {
-    // Needs alignment for VMOV and XMM spills
     alignas(16) std::array<std::array<u64, 2>, SpillCount> spill;
     s64 cycles_remaining;
     s64 cycles_to_run;
@@ -38,4 +37,4 @@ struct alignas(16) StackLayout {
 
 static_assert(sizeof(StackLayout) % 16 == 0);
 
-}  // namespace Dynarmic::Backend::X64
+}

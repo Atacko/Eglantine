@@ -5,12 +5,12 @@
 #include <cmath>
 #include <cstring>
 
+#include "video_core/renderer_vulkan/nvn/nvn_rescale.h"
 #include "video_core/renderer_vulkan/nvn/nvn_screenshot.h"
 
 namespace Vulkan::Nvn {
 namespace {
 
-/// IEEE binary16 at `bytes` (little endian) as a float.
 f32 HalfToFloat(const u8* bytes) {
     u16 bits;
     std::memcpy(&bits, bytes, sizeof(bits));
@@ -18,13 +18,13 @@ f32 HalfToFloat(const u8* bytes) {
     const u32 exponent = (bits >> 10) & 0x1f;
     const u32 mantissa = bits & 0x3ff;
     u32 result;
-    if (exponent == 0x1f) { // infinity / NaN
+    if (exponent == 0x1f) {
         result = sign | 0x7f800000u | (mantissa << 13);
     } else if (exponent != 0) {
         result = sign | ((exponent + 112) << 23) | (mantissa << 13);
     } else if (mantissa == 0) {
         result = sign;
-    } else { // subnormal
+    } else {
         const f32 magnitude = std::ldexp(static_cast<f32>(mantissa), -24);
         return sign != 0 ? -magnitude : magnitude;
     }
@@ -40,7 +40,7 @@ u8 QuantizeUnorm8(f32 value) {
     return static_cast<u8>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
 }
 
-} // Anonymous namespace
+}
 
 PixelRect CropRectOf(s32 x, s32 y, s32 width, s32 height, u32 source_width, u32 source_height) {
     const s64 left = std::max<s64>(x, 0);
@@ -52,6 +52,27 @@ PixelRect CropRectOf(s32 x, s32 y, s32 width, s32 height, u32 source_width, u32 
     }
     return {static_cast<u32>(left), static_cast<u32>(top), static_cast<u32>(right - left),
             static_cast<u32>(bottom - top)};
+}
+
+PixelRect ScalePresentCrop(const PixelRect& guest_crop, const Rescale::Factor& scale,
+                           u32 source_width, u32 source_height) {
+    const Rescale::Rect scaled = Rescale::ScaleRect(
+        scale, {static_cast<s32>(guest_crop.x), static_cast<s32>(guest_crop.y), guest_crop.width,
+                guest_crop.height});
+    const u32 x = std::min(static_cast<u32>(scaled.x), source_width - 1);
+    const u32 y = std::min(static_cast<u32>(scaled.y), source_height - 1);
+    return {x, y, std::min(scaled.width, source_width - x),
+            std::min(scaled.height, source_height - y)};
+}
+
+Common::Rectangle<f32> NormalizePresentCrop(const PixelRect& crop, u32 source_width,
+                                           u32 source_height) {
+    return {
+        static_cast<f32>(crop.x) / static_cast<f32>(source_width),
+        static_cast<f32>(crop.y) / static_cast<f32>(source_height),
+        static_cast<f32>(crop.x + crop.width) / static_cast<f32>(source_width),
+        static_cast<f32>(crop.y + crop.height) / static_cast<f32>(source_height),
+    };
 }
 
 PixelRect FitPresentRect(u32 source_width, u32 source_height, u32 frame_width, u32 frame_height) {
@@ -144,4 +165,4 @@ bool ConvertPicture(std::span<const u8> pixels, const Picture& picture, bool opa
     return true;
 }
 
-} // namespace Vulkan::Nvn
+}

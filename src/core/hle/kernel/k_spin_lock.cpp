@@ -14,7 +14,6 @@ namespace Kernel {
 
 namespace {
 
-// Spins of about 30-140 cycles each before a contended Lock sleeps (a few microseconds).
 constexpr int SpinCount = 128;
 
 void Pause() {
@@ -25,7 +24,7 @@ void Pause() {
 #endif
 }
 
-} // Anonymous namespace
+}
 
 void KSpinLock::Lock() {
     u32 expected = 0;
@@ -43,8 +42,6 @@ void KSpinLock::Lock() {
             }
         }
     }
-    // Mark the lock contended and sleep until it is released; taken this way it stays marked,
-    // so its Unlock wakes the next sleeper.
     while (m_state.exchange(2, std::memory_order_acquire) != 0) {
         m_state.wait(2, std::memory_order_relaxed);
     }
@@ -62,4 +59,4 @@ bool KSpinLock::TryLock() {
                                            std::memory_order_relaxed);
 }
 
-} // namespace Kernel
+}

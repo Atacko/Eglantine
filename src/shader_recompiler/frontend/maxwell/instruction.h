@@ -58,4 +58,4 @@ private:
 };
 static_assert(std::is_trivially_copyable_v<Instruction>);
 
-} // namespace Shader::Maxwell
+}

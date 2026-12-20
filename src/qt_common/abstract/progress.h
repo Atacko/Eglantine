@@ -42,4 +42,4 @@ QtProgressDialog* newProgressDialogPtr(const QString& labelText, const QString& 
                                        int minimum, int maximum,
                                        Qt::WindowFlags f = Qt::WindowFlags());
 
-} // namespace QtCommon::Frontend
+}

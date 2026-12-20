@@ -15,7 +15,6 @@
 typedef struct evp_mac_ctx_st EVP_MAC_CTX;
 
 namespace Service::NFP::AmiiboCrypto {
-// Byte locations in Service::NFP::NTAG215File
 constexpr std::size_t HMAC_DATA_START = 0x8;
 constexpr std::size_t SETTINGS_START = 0x2c;
 constexpr std::size_t WRITE_COUNTER_START = 0x29;
@@ -60,47 +59,33 @@ struct DerivedKeys {
 };
 static_assert(sizeof(DerivedKeys) == 0x30, "DerivedKeys is an invalid size");
 
-/// Validates that the amiibo file is not corrupted
 bool IsAmiiboValid(const EncryptedNTAG215File& ntag_file);
 
-/// Validates that the amiibo file is not corrupted
 bool IsAmiiboValid(const NTAG215File& ntag_file);
 
-/// Converts from encrypted file format to encoded file format
 NTAG215File NfcDataToEncodedData(const EncryptedNTAG215File& nfc_data);
 
-/// Converts from encoded file format to encrypted file format
 EncryptedNTAG215File EncodedDataToNfcData(const NTAG215File& encoded_data);
 
-// Generates Seed needed for key derivation
 HashSeed GetSeed(const NTAG215File& data);
 
-// Middle step on the generation of derived keys
 std::vector<u8> GenerateInternalKey(const InternalKey& key, const HashSeed& seed);
 
-// Initializes OpenSSL HMAC context
 void CryptoInit(CryptoCtx& ctx, EVP_MAC_CTX* hmac_ctx, const HmacKey& hmac_key,
                 std::span<const u8> seed);
 
-// Feeds data to OpenSSL context to generate the derived key
 void CryptoStep(CryptoCtx& ctx, EVP_MAC_CTX* hmac_ctx, DrgbOutput& output);
 
-// Generates the derived key from amiibo data
 DerivedKeys GenerateKey(const InternalKey& key, const NTAG215File& data);
 
-// Encodes or decodes amiibo data
 void Cipher(const DerivedKeys& keys, const NTAG215File& in_data, NTAG215File& out_data);
 
-/// Loads both amiibo keys from key_retail.bin
 bool LoadKeys(InternalKey& locked_secret, InternalKey& unfixed_info);
 
-/// Returns true if key_retail.bin exist
 bool IsKeyAvailable();
 
-/// Decodes encrypted amiibo data returns true if output is valid
 bool DecodeAmiibo(const EncryptedNTAG215File& encrypted_tag_data, NTAG215File& tag_data);
 
-/// Encodes plain amiibo data returns true if output is valid
 bool EncodeAmiibo(const NTAG215File& tag_data, EncryptedNTAG215File& encrypted_tag_data);
 
-} // namespace Service::NFP::AmiiboCrypto
+}

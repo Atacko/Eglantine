@@ -49,4 +49,4 @@ void FpsrManager::GetFpsr(oaknut::WReg dest) {
     }
 }
 
-}  // namespace Dynarmic::Backend::Arm64
+}

@@ -25,4 +25,4 @@ private:
     Result GetCore(OutInterface<IBtmSystemCore> out_interface);
 };
 
-} // namespace Service::BTM
+}

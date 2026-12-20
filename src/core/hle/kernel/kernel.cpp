@@ -27,6 +27,7 @@
 #include "core/core.h"
 #include "core/device_memory.h"
 #include "core/core_timing.h"
+#include "core/det_mode.h"
 #include "core/cpu_manager.h"
 #include "core/hardware_properties.h"
 #include "core/hle/kernel/init/init_slab_setup.h"
@@ -34,6 +35,7 @@
 #include "core/hle/kernel/k_dynamic_resource_manager.h"
 #include "core/hle/kernel/k_handle_table.h"
 #include "core/hle/kernel/k_hardware_timer.h"
+#include "core/savestate/enabled.h"
 #include "core/hle/kernel/k_memory_layout.h"
 #include "core/hle/kernel/k_memory_manager.h"
 #include "core/hle/kernel/k_object_name.h"
@@ -55,7 +57,6 @@
 
 namespace Kernel {
 
-// Can only be used by a single implementation PER THREAD
 struct ThreadLocalData {
     std::optional<KThread> raw_thread;
     KThread* current_thread = nullptr;
@@ -70,18 +71,6 @@ struct KernelCore::Impl {
     static constexpr size_t SystemMemoryBlockSlabHeapSize = 10000;
     static constexpr size_t BlockInfoSlabHeapSize = 4000;
     static constexpr size_t ReservedDynamicPageCount = 64;
-    // Be very careful when handling TLS data
-    // We do not want to concern ourselves with the appropriate way to manage them
-    // across **all** threads, we just need these for a few spare threads (+host/guest threads)
-    //
-    // Do not just read straight from here, use a reference beforehand, the cost of reading
-    // from TLS is greater than the cost of reading normal variables.
-    // But account that this Impl() is instanced once per program, and shared across threads
-    // so we can't use a reference for now.
-    //
-    // And we have the guarantee that the data won't move out of the way so we can safely
-    // take a reference to it. This isn't always universally true but this is "global" data
-    // so it will be statically given a TLS slot anyways.
     static thread_local ThreadLocalData tls_data;
 
     explicit Impl(Core::System& system_, KernelCore& kernel_) : system{system_} {
@@ -99,12 +88,10 @@ struct KernelCore::Impl {
         global_object_list_container.emplace(kernel);
         global_scheduler_context.emplace(kernel);
 
-        // Derive the initial memory layout from the emulated board
         Init::InitializeSlabResourceCounts(kernel);
         DeriveInitialMemoryLayout();
         Init::InitializeSlabHeaps(system, *memory_layout);
 
-        // Initialize kernel memory and resources.
         InitializeSystemResourceLimit(kernel, system.CoreTiming());
         InitializeMemoryLayout();
         InitializeShutdownThreads();
@@ -112,7 +99,6 @@ struct KernelCore::Impl {
         InitializePreemption(kernel);
         InitializeGlobalData(kernel);
 
-        // Initialize the Dynamic Slab Heaps.
         {
             const auto& pt_heap_region = memory_layout->GetPageTableHeapRegion();
             ASSERT(pt_heap_region.GetEndAddress() != 0);
@@ -142,11 +128,6 @@ struct KernelCore::Impl {
         CloseServices();
 
         if (application_process) {
-            // A process still referenced here is never finalized, so its memory stays mapped in
-            // the fastmem arena, and the next game's mappings at the same addresses failed: it ran
-            // on the old game's memory and crashed or hung at boot (a Switch 2 game left its
-            // process with 55-60 references). Detach the process from the arena, so a late
-            // finalize can't unmap the next game's memory, and clear the arena.
             const u32 references = application_process->GetReferenceCount();
             application_process->GetPageTable().GetImpl().fastmem_arena = nullptr;
             application_process->Close(system.Kernel());
@@ -166,7 +147,6 @@ struct KernelCore::Impl {
 
         preemption_event = nullptr;
 
-        // Cleanup persistent kernel objects
         auto CleanupObject = [&kernel](KAutoObject* obj) {
             if (obj) {
                 obj->Close(kernel);
@@ -184,14 +164,18 @@ struct KernelCore::Impl {
                 shutdown_threads[core_id]->Close(kernel);
                 shutdown_threads[core_id] = nullptr;
             }
+            for (auto* threads : {&main_threads, &idle_threads}) {
+                if (KThread*& thread = (*threads)[core_id]; thread != nullptr) {
+                    thread->Close(kernel);
+                    thread = nullptr;
+                }
+            }
 
             schedulers[core_id].reset();
         }
 
-        // Next host thead ID to use, IDs below NUM_CPU_CORES represent core threads, the rest others
         next_host_thread_id = Core::Hardware::NUM_CPU_CORES;
 
-        // Close kernel objects that were not freed on shutdown
         {
             std::scoped_lock lk{registered_in_use_objects_lock};
             if (registered_in_use_objects.size()) {
@@ -202,7 +186,6 @@ struct KernelCore::Impl {
             }
         }
 
-        // Track kernel objects that were not freed on shutdown
         {
             std::scoped_lock lk{registered_objects_lock};
             if (registered_objects.size()) {
@@ -211,10 +194,13 @@ struct KernelCore::Impl {
                 registered_objects.clear();
             }
         }
+        {
+            std::scoped_lock lk{creation_nodes_lock};
+            object_creation_nodes.clear();
+        }
 
         object_name_global_data.reset();
 
-        // Ensure that the object list container is finalized and properly shutdown.
         global_object_list_container->Finalize();
         global_object_list_container.reset();
 
@@ -223,9 +209,24 @@ struct KernelCore::Impl {
     }
 
     void CloseServices() {
-        // Ensures all servers gracefully shutdown.
-        std::scoped_lock lk{server_lock};
-        server_managers.clear();
+        std::vector<std::unique_ptr<Service::ServerManager>> closing;
+        {
+            std::scoped_lock lk{server_lock};
+            if (is_shutting_down.load(std::memory_order_relaxed)) {
+                closing.swap(server_managers);
+            } else {
+                for (auto it = server_managers.begin(); it != server_managers.end();) {
+                    if (!(*it)->HasGuestWorkers()) {
+                        closing.push_back(std::move(*it));
+                        it = server_managers.erase(it);
+                    } else {
+                        (*it)->RequestStop();
+                        ++it;
+                    }
+                }
+            }
+        }
+        closing.clear();
     }
 
     void InitializePhysicalCores() {
@@ -238,17 +239,18 @@ struct KernelCore::Impl {
             main_thread->SetCurrentCore(core);
             ASSERT(Kernel::KThread::InitializeMainThread(system, main_thread, core).IsSuccess());
             KThread::Register(system.Kernel(), main_thread);
+            main_threads[i] = main_thread;
 
             auto* idle_thread{Kernel::KThread::Create(system.Kernel())};
             idle_thread->SetCurrentCore(core);
             ASSERT(Kernel::KThread::InitializeIdleThread(system, idle_thread, core).IsSuccess());
             KThread::Register(system.Kernel(), idle_thread);
+            idle_threads[i] = idle_thread;
 
             schedulers[i]->Initialize(system.Kernel(), main_thread, idle_thread, core);
         }
     }
 
-    // Creates the default system resource limit
     void InitializeSystemResourceLimit(KernelCore& kernel,
                                        const Core::Timing::CoreTiming& core_timing) {
         system_resource_limit = KResourceLimit::Create(system.Kernel());
@@ -259,7 +261,6 @@ struct KernelCore::Impl {
         const auto total_size{sizes.first};
         const auto kernel_size{sizes.second};
 
-        // If setting the default system values fails, then something seriously wrong has occurred.
         ASSERT(system_resource_limit->SetLimitValue(LimitableResource::PhysicalMemoryMax, total_size).IsSuccess());
         ASSERT(system_resource_limit->SetLimitValue(LimitableResource::ThreadCountMax, 800).IsSuccess());
         ASSERT(system_resource_limit->SetLimitValue(LimitableResource::EventCountMax, 900).IsSuccess());
@@ -267,7 +268,6 @@ struct KernelCore::Impl {
         ASSERT(system_resource_limit->SetLimitValue(LimitableResource::SessionCountMax, 1133).IsSuccess());
         system_resource_limit->Reserve(kernel, LimitableResource::PhysicalMemoryMax, kernel_size);
 
-        // Reserve secure applet memory, introduced in firmware 5.0.0
         constexpr u64 secure_applet_memory_size{4_MiB};
         ASSERT(system_resource_limit->Reserve(kernel, LimitableResource::PhysicalMemoryMax, secure_applet_memory_size));
     }
@@ -286,23 +286,18 @@ struct KernelCore::Impl {
     }
 
     void InitializeResourceManagers(KernelCore& kernel, KVirtualAddress address, size_t size) {
-        // Ensure that the buffer is suitable for our use.
         ASSERT(Common::IsAligned(GetInteger(address), PageSize));
         ASSERT(Common::IsAligned(size, PageSize));
 
-        // Ensure that we have space for our reference counts.
         const size_t rc_size = Common::AlignUp(KPageTableSlabHeap::CalculateReferenceCountSize(size), PageSize);
         ASSERT(rc_size < size);
         size -= rc_size;
 
-        // Initialize the resource managers' shared page manager.
         resource_manager_page_manager.emplace();
         resource_manager_page_manager->Initialize(address, size, std::max<size_t>(PageSize, KPageBufferSlabHeap::BufferSize));
 
-        // Initialize the KPageBuffer slab heap.
         page_buffer_slab_heap.Initialize(system);
 
-        // Initialize the fixed-size slabheaps.
         app_memory_block_heap.emplace();
         sys_memory_block_heap.emplace();
         block_info_heap.emplace();
@@ -310,19 +305,16 @@ struct KernelCore::Impl {
         sys_memory_block_heap->Initialize(std::addressof(*resource_manager_page_manager), SystemMemoryBlockSlabHeapSize);
         block_info_heap->Initialize(std::addressof(*resource_manager_page_manager), BlockInfoSlabHeapSize);
 
-        // Reserve all but a fixed number of remaining pages for the page table heap.
         const size_t num_pt_pages = resource_manager_page_manager->GetCount() - resource_manager_page_manager->GetUsed() - ReservedDynamicPageCount;
         page_table_heap.emplace();
 
-        // TODO(bunnei): Pass in address once we support kernel virtual memory allocations.
         page_table_heap->Initialize(
             std::addressof(*resource_manager_page_manager), num_pt_pages,
-            /*GetPointer<KPageTableManager::RefCount>(address + size)*/ nullptr);
+             nullptr);
 
-        // Setup the slab managers.
         KDynamicPageManager* const app_dynamic_page_manager = nullptr;
         KDynamicPageManager* const sys_dynamic_page_manager =
-            /*KTargetSystem::IsDynamicResourceLimitsEnabled()*/ true
+             true
             ? std::addressof(*resource_manager_page_manager) : nullptr;
         app_memory_block_manager.emplace();
         sys_memory_block_manager.emplace();
@@ -340,16 +332,13 @@ struct KernelCore::Impl {
         app_page_table_manager->Initialize(app_dynamic_page_manager, std::addressof(*page_table_heap));
         sys_page_table_manager->Initialize(sys_dynamic_page_manager, std::addressof(*page_table_heap));
 
-        // Check that we have the correct number of dynamic pages available.
         ASSERT(resource_manager_page_manager->GetCount() - resource_manager_page_manager->GetUsed() == ReservedDynamicPageCount);
 
-        // Create the system page table managers.
         app_system_resource.emplace(kernel);
         sys_system_resource.emplace(kernel);
         KAutoObject::Create(std::addressof(*app_system_resource));
         KAutoObject::Create(std::addressof(*sys_system_resource));
 
-        // Set the managers for the system resources.
         app_system_resource->SetManagers(*app_memory_block_manager, *app_block_info_manager, *app_page_table_manager);
         sys_system_resource->SetManagers(*sys_memory_block_manager, *sys_block_info_manager, *sys_page_table_manager);
     }
@@ -381,23 +370,18 @@ struct KernelCore::Impl {
             previous->Close(kernel);
     }
 
-    /// Sets the host thread ID for the caller.
     u32 SetHostThreadId(std::size_t core_id) {
-        // This should only be called during core init.
         ASSERT(tls_data.host_thread_id == UINT8_MAX);
 
-        // The first four slots are reserved for CPU core threads
         ASSERT(core_id < Core::Hardware::NUM_CPU_CORES);
         tls_data.host_thread_id = u8(core_id);
         return tls_data.host_thread_id;
     }
 
-    /// Gets the host thread ID for the caller
     u32 GetHostThreadId() const {
         return tls_data.host_thread_id;
     }
 
-    // Gets the dummy KThread for the caller, allocating a new one if this is the first time
     KThread* GetHostDummyThread(ThreadLocalData& t, KThread* existing_thread) {
         if (t.thread == nullptr) {
             auto const initialize = [this](KThread* thread) {
@@ -411,7 +395,6 @@ struct KernelCore::Impl {
         return t.thread;
     }
 
-    /// Registers a CPU core thread by allocating a host thread ID for it
     void RegisterCoreThread(std::size_t core_id) {
         ASSERT(core_id < Core::Hardware::NUM_CPU_CORES);
         const auto this_id = SetHostThreadId(core_id);
@@ -419,7 +402,6 @@ struct KernelCore::Impl {
             single_core_thread_id = this_id;
     }
 
-    /// Registers a new host thread by allocating a host thread ID for it
     void RegisterHostThread(KThread* existing_thread) {
         (void)GetHostDummyThread(tls_data, existing_thread);
     }
@@ -431,7 +413,6 @@ struct KernelCore::Impl {
         return this_id;
     }
 
-    // Forces singlecore
     bool IsPhantomModeForSingleCore() const {
         return tls_data.is_phantom_mode_for_singlecore;
     }
@@ -455,23 +436,17 @@ struct KernelCore::Impl {
     void DeriveInitialMemoryLayout() {
         memory_layout.emplace();
 
-        // Insert the root region for the virtual memory tree, from which all other regions will
-        // derive.
         memory_layout->GetVirtualMemoryRegionTree().InsertDirectly(
             KernelVirtualAddressSpaceBase,
             KernelVirtualAddressSpaceBase + KernelVirtualAddressSpaceSize - 1);
 
-        // Insert the root region for the physical memory tree, from which all other regions will
-        // derive.
         memory_layout->GetPhysicalMemoryRegionTree().InsertDirectly(
             KernelPhysicalAddressSpaceBase,
             KernelPhysicalAddressSpaceBase + KernelPhysicalAddressSpaceSize - 1);
 
-        // Save start and end for ease of use.
         constexpr KVirtualAddress code_start_virt_addr = KernelVirtualAddressCodeBase;
         constexpr KVirtualAddress code_end_virt_addr = KernelVirtualAddressCodeEnd;
 
-        // Setup the containing kernel region.
         constexpr size_t KernelRegionSize = 1_GiB;
         constexpr size_t KernelRegionAlign = 1_GiB;
         constexpr KVirtualAddress kernel_region_start =
@@ -483,7 +458,6 @@ struct KernelCore::Impl {
         ASSERT(memory_layout->GetVirtualMemoryRegionTree().Insert(
             GetInteger(kernel_region_start), kernel_region_size, KMemoryRegionType_Kernel));
 
-        // Setup the code region.
         constexpr size_t CodeRegionAlign = PageSize;
         constexpr KVirtualAddress code_region_start =
             Common::AlignDown(GetInteger(code_start_virt_addr), CodeRegionAlign);
@@ -493,50 +467,39 @@ struct KernelCore::Impl {
         ASSERT(memory_layout->GetVirtualMemoryRegionTree().Insert(
             GetInteger(code_region_start), code_region_size, KMemoryRegionType_KernelCode));
 
-        // Setup board-specific device physical regions.
         Init::SetupDevicePhysicalMemoryRegions(*memory_layout);
 
-        // Determine the amount of space needed for the misc region.
         size_t misc_region_needed_size;
         {
-            // Each core has a one page stack for all three stack types (Main, Idle, Exception).
             misc_region_needed_size = Core::Hardware::NUM_CPU_CORES * (3 * (PageSize + PageSize));
 
-            // Account for each auto-map device.
             for (const auto& region : memory_layout->GetPhysicalMemoryRegionTree()) {
                 if (region.HasTypeAttribute(KMemoryRegionAttr_ShouldKernelMap)) {
-                    // Check that the region is valid.
                     ASSERT(region.GetEndAddress() != 0);
 
-                    // Account for the region.
                     misc_region_needed_size +=
                         PageSize + (Common::AlignUp(region.GetLastAddress(), PageSize) -
                                     Common::AlignDown(region.GetAddress(), PageSize));
                 }
             }
 
-            // Multiply the needed size by three, to account for the need for guard space.
             misc_region_needed_size *= 3;
         }
 
-        // Decide on the actual size for the misc region.
         constexpr size_t MiscRegionAlign = KernelAslrAlignment;
         constexpr size_t MiscRegionMinimumSize = 32_MiB;
         const size_t misc_region_size = Common::AlignUp(
             (std::max)(misc_region_needed_size, MiscRegionMinimumSize), MiscRegionAlign);
         ASSERT(misc_region_size > 0);
 
-        // Setup the misc region.
         const KVirtualAddress misc_region_start =
             memory_layout->GetVirtualMemoryRegionTree().GetRandomAlignedRegion(
                 misc_region_size, MiscRegionAlign, KMemoryRegionType_Kernel);
         ASSERT(memory_layout->GetVirtualMemoryRegionTree().Insert(
             GetInteger(misc_region_start), misc_region_size, KMemoryRegionType_KernelMisc));
 
-        // Determine if we'll use extra thread resources.
         const bool use_extra_resources = KSystemControl::Init::ShouldIncreaseThreadResourceLimit();
 
-        // Setup the stack region.
         constexpr size_t StackRegionSize = 14_MiB;
         constexpr size_t StackRegionAlign = KernelAslrAlignment;
         const KVirtualAddress stack_region_start =
@@ -545,16 +508,13 @@ struct KernelCore::Impl {
         ASSERT(memory_layout->GetVirtualMemoryRegionTree().Insert(
             GetInteger(stack_region_start), StackRegionSize, KMemoryRegionType_KernelStack));
 
-        // Determine the size of the resource region.
         const size_t resource_region_size =
             memory_layout->GetResourceRegionSizeForInit(use_extra_resources);
 
-        // Determine the size of the slab region.
         const size_t slab_region_size =
             Common::AlignUp(Init::CalculateTotalSlabHeapSize(system.Kernel()), PageSize);
         ASSERT(slab_region_size <= resource_region_size);
 
-        // Setup the slab region.
         const KPhysicalAddress code_start_phys_addr = KernelPhysicalAddressCodeBase;
         const KPhysicalAddress code_end_phys_addr = code_start_phys_addr + code_region_size;
         const KPhysicalAddress slab_start_phys_addr = code_end_phys_addr;
@@ -570,7 +530,6 @@ struct KernelCore::Impl {
         ASSERT(memory_layout->GetVirtualMemoryRegionTree().Insert(
             GetInteger(slab_region_start), slab_region_size, KMemoryRegionType_KernelSlab));
 
-        // Setup the temp region.
         constexpr size_t TempRegionSize = 128_MiB;
         constexpr size_t TempRegionAlign = KernelAslrAlignment;
         const KVirtualAddress temp_region_start =
@@ -579,30 +538,23 @@ struct KernelCore::Impl {
         ASSERT(memory_layout->GetVirtualMemoryRegionTree().Insert(
             GetInteger(temp_region_start), TempRegionSize, KMemoryRegionType_KernelTemp));
 
-        // Automatically map in devices that have auto-map attributes.
         for (auto& region : memory_layout->GetPhysicalMemoryRegionTree()) {
-            // We only care about kernel regions.
             if (!region.IsDerivedFrom(KMemoryRegionType_Kernel)) {
                 continue;
             }
 
-            // Check whether we should map the region.
             if (!region.HasTypeAttribute(KMemoryRegionAttr_ShouldKernelMap)) {
                 continue;
             }
 
-            // If this region has already been mapped, no need to consider it.
             if (region.HasTypeAttribute(KMemoryRegionAttr_DidKernelMap)) {
                 continue;
             }
 
-            // Check that the region is valid.
             ASSERT(region.GetEndAddress() != 0);
 
-            // Set the attribute to note we've mapped this region.
             region.SetTypeAttribute(KMemoryRegionAttr_DidKernelMap);
 
-            // Create a virtual pair region and insert it into the tree.
             const KPhysicalAddress map_phys_addr = Common::AlignDown(region.GetAddress(), PageSize);
             const size_t map_size =
                 Common::AlignUp(region.GetEndAddress(), PageSize) - GetInteger(map_phys_addr);
@@ -617,15 +569,12 @@ struct KernelCore::Impl {
 
         Init::SetupDramPhysicalMemoryRegions(*memory_layout);
 
-        // Insert a physical region for the kernel code region.
         ASSERT(memory_layout->GetPhysicalMemoryRegionTree().Insert(
             GetInteger(code_start_phys_addr), code_region_size, KMemoryRegionType_DramKernelCode));
 
-        // Insert a physical region for the kernel slab region.
         ASSERT(memory_layout->GetPhysicalMemoryRegionTree().Insert(
             GetInteger(slab_start_phys_addr), slab_region_size, KMemoryRegionType_DramKernelSlab));
 
-        // Insert a physical region for the secure applet memory.
         const auto secure_applet_end_phys_addr =
             slab_end_phys_addr + KSystemControl::SecureAppletMemorySize;
         if constexpr (KSystemControl::SecureAppletMemorySize > 0) {
@@ -634,7 +583,6 @@ struct KernelCore::Impl {
                 KMemoryRegionType_DramKernelSecureAppletMemory));
         }
 
-        // Insert a physical region for the unknown debug2 region.
         constexpr size_t SecureUnknownRegionSize = 0;
         const size_t secure_unknown_size = SecureUnknownRegionSize;
         const auto secure_unknown_end_phys_addr = secure_applet_end_phys_addr + secure_unknown_size;
@@ -644,35 +592,27 @@ struct KernelCore::Impl {
                 KMemoryRegionType_DramKernelSecureUnknown));
         }
 
-        // Determine size available for kernel page table heaps, requiring > 8 MB.
         const KPhysicalAddress resource_end_phys_addr = slab_start_phys_addr + resource_region_size;
         const size_t page_table_heap_size = resource_end_phys_addr - secure_unknown_end_phys_addr;
         ASSERT(page_table_heap_size / 4_MiB > 2);
 
-        // Insert a physical region for the kernel page table heap region
         ASSERT(memory_layout->GetPhysicalMemoryRegionTree().Insert(
             GetInteger(secure_unknown_end_phys_addr), page_table_heap_size,
             KMemoryRegionType_DramKernelPtHeap));
 
-        // All DRAM regions that we haven't tagged by this point will be mapped under the linear
-        // mapping. Tag them.
         for (auto& region : memory_layout->GetPhysicalMemoryRegionTree()) {
             if (region.GetType() == KMemoryRegionType_Dram) {
-                // Check that the region is valid.
                 ASSERT(region.GetEndAddress() != 0);
 
-                // Set the linear map attribute.
                 region.SetTypeAttribute(KMemoryRegionAttr_LinearMapped);
             }
         }
 
-        // Get the linear region extents.
         const auto linear_extents =
             memory_layout->GetPhysicalMemoryRegionTree().GetDerivedRegionExtents(
                 KMemoryRegionAttr_LinearMapped);
         ASSERT(linear_extents.GetEndAddress() != 0);
 
-        // Setup the linear mapping region.
         constexpr size_t LinearRegionAlign = 1_GiB;
         const KPhysicalAddress aligned_linear_phys_start =
             Common::AlignDown(linear_extents.GetAddress(), LinearRegionAlign);
@@ -686,7 +626,6 @@ struct KernelCore::Impl {
         const u64 linear_region_phys_to_virt_diff =
             GetInteger(linear_region_start) - GetInteger(aligned_linear_phys_start);
 
-        // Map and create regions for all the linearly-mapped data.
         {
             KPhysicalAddress cur_phys_addr = 0;
             u64 cur_size = 0;
@@ -722,7 +661,6 @@ struct KernelCore::Impl {
             }
         }
 
-        // Insert regions for the initial page table region.
         ASSERT(memory_layout->GetPhysicalMemoryRegionTree().Insert(
             GetInteger(resource_end_phys_addr), KernelPageTableHeapSize,
             KMemoryRegionType_DramKernelInitPt));
@@ -730,24 +668,19 @@ struct KernelCore::Impl {
             GetInteger(resource_end_phys_addr) + linear_region_phys_to_virt_diff,
             KernelPageTableHeapSize, KMemoryRegionType_VirtualDramKernelInitPt));
 
-        // All linear-mapped DRAM regions that we haven't tagged by this point will be allocated to
-        // some pool partition. Tag them.
         for (auto& region : memory_layout->GetPhysicalMemoryRegionTree()) {
             if (region.GetType() == (KMemoryRegionType_Dram | KMemoryRegionAttr_LinearMapped)) {
                 region.SetType(KMemoryRegionType_DramPoolPartition);
             }
         }
 
-        // Setup all other memory regions needed to arrange the pool partitions.
         Init::SetupPoolPartitionMemoryRegions(*memory_layout);
 
-        // Cache all linear regions in their own trees for faster access, later.
         memory_layout->InitializeLinearMemoryRegionTrees(aligned_linear_phys_start,
                                                          linear_region_start);
     }
 
     void InitializeMemoryLayout() {
-        // Initialize the memory manager.
         memory_manager.emplace(system);
         const auto& management_region = memory_layout->GetPoolManagementRegion();
         ASSERT(management_region.GetEndAddress() != 0);
@@ -755,8 +688,6 @@ struct KernelCore::Impl {
     }
 
     void InitializeHackSharedMemory(KernelCore& kernel) {
-        // Setup memory regions for emulated processes
-        // TODO(bunnei): These should not be hardcoded regions initialized within the kernel
         constexpr std::size_t font_size{0x1100000};
         constexpr std::size_t irs_size{0x8000};
         constexpr std::size_t time_size{0x1000};
@@ -792,7 +723,6 @@ struct KernelCore::Impl {
     std::atomic<u64> next_user_process_id{KProcess::ProcessIdMin};
     std::atomic<u64> next_thread_id{1};
 
-    // Lists all processes that exist in the current session.
     std::mutex process_list_lock;
     std::vector<KProcess*> process_list;
     KProcess* application_process{};
@@ -813,18 +743,20 @@ struct KernelCore::Impl {
     ::Common::unordered_set<KAutoObject*> registered_objects;
     ::Common::unordered_set<KAutoObject*> registered_in_use_objects;
 
-    std::mutex server_lock;
+    mutable std::mutex server_lock;
+    std::vector<Service::ServerManager*> all_server_managers;
     std::vector<std::unique_ptr<Service::ServerManager>> server_managers;
+
+    mutable std::mutex creation_nodes_lock;
+    ::Common::unordered_map<const KAutoObject*, std::shared_ptr<const Service::CreationNode>>
+        object_creation_nodes;
 
     std::array<std::optional<Kernel::PhysicalCore>, Core::Hardware::NUM_CPU_CORES> cores;
 
-    // Next host thead ID to use, 0-3 IDs represent core threads, >3 represent others
     std::atomic<u32> next_host_thread_id{Core::Hardware::NUM_CPU_CORES};
 
-    // Kernel memory management
     std::optional<KMemoryManager> memory_manager;
 
-    // Resource managers
     std::optional<KDynamicPageManager> resource_manager_page_manager;
     std::optional<KPageTableSlabHeap> page_table_heap;
     std::optional<KMemoryBlockSlabHeap> app_memory_block_heap;
@@ -839,17 +771,17 @@ struct KernelCore::Impl {
     std::optional<KSystemResource> app_system_resource;
     std::optional<KSystemResource> sys_system_resource;
 
-    // Shared memory for services
     Kernel::KSharedMemory* hid_shared_mem{};
     Kernel::KSharedMemory* font_shared_mem{};
     Kernel::KSharedMemory* irs_shared_mem{};
     Kernel::KSharedMemory* time_shared_mem{};
     Kernel::KSharedMemory* hidbus_shared_mem{};
 
-    // Memory layout
     std::optional<KMemoryLayout> memory_layout;
 
     std::array<KThread*, Core::Hardware::NUM_CPU_CORES> shutdown_threads{};
+    std::array<KThread*, Core::Hardware::NUM_CPU_CORES> main_threads{};
+    std::array<KThread*, Core::Hardware::NUM_CPU_CORES> idle_threads{};
     std::array<std::optional<Kernel::KScheduler>, Core::Hardware::NUM_CPU_CORES> schedulers{};
 
     bool is_multicore{};
@@ -860,7 +792,6 @@ struct KernelCore::Impl {
 
     KWorkerTaskManager worker_task_manager;
 
-    // System context
     Core::System& system;
 };
 
@@ -979,7 +910,7 @@ const Kernel::PhysicalCore& KernelCore::CurrentPhysicalCore() const {
 Kernel::KScheduler* KernelCore::CurrentScheduler() {
     if (auto const core_id = impl->GetCurrentHostThreadID(); core_id < Core::Hardware::NUM_CPU_CORES)
         return std::addressof(*impl->schedulers[core_id]);
-    return {}; // This is expected when called from not a guest thread
+    return {};
 }
 
 Kernel::KHardwareTimer& KernelCore::HardwareTimer() {
@@ -995,7 +926,6 @@ const KAutoObjectWithListContainer& KernelCore::ObjectListContainer() const {
 }
 
 void KernelCore::PrepareReschedule(std::size_t id) {
-    // TODO: Reimplement, this
 }
 
 void KernelCore::RegisterKernelObject(KAutoObject* object) {
@@ -1004,6 +934,7 @@ void KernelCore::RegisterKernelObject(KAutoObject* object) {
 }
 
 void KernelCore::UnregisterKernelObject(KAutoObject* object) {
+    EraseObjectCreationNode(object);
     std::scoped_lock lk{impl->registered_objects_lock};
     impl->registered_objects.erase(object);
 }
@@ -1016,6 +947,32 @@ void KernelCore::RegisterInUseObject(KAutoObject* object) {
 void KernelCore::UnregisterInUseObject(KAutoObject* object) {
     std::scoped_lock lk{impl->registered_in_use_objects_lock};
     impl->registered_in_use_objects.erase(object);
+}
+
+void KernelCore::RegisterServerManager(Service::ServerManager* server_manager) {
+    if (server_manager == nullptr) {
+        return;
+    }
+    std::scoped_lock lk{impl->server_lock};
+    impl->all_server_managers.push_back(server_manager);
+}
+
+void KernelCore::UnregisterServerManager(Service::ServerManager* server_manager) {
+    std::scoped_lock lk{impl->server_lock};
+    std::erase(impl->all_server_managers, server_manager);
+}
+
+Service::ServerManager* KernelCore::FindServerManagerForPort(const KServerPort* server_port) const {
+    if (server_port == nullptr) {
+        return nullptr;
+    }
+    std::scoped_lock lk{impl->server_lock};
+    for (auto* server_manager : impl->all_server_managers) {
+        if (server_manager->HasPort(server_port)) {
+            return server_manager;
+        }
+    }
+    return nullptr;
 }
 
 void KernelCore::RunServer(std::unique_ptr<Service::ServerManager>&& server_manager) {
@@ -1033,12 +990,69 @@ void KernelCore::RunServer(std::unique_ptr<Service::ServerManager>&& server_mana
     manager->LoopProcess();
 }
 
+std::shared_ptr<Service::SessionRequestManager> KernelCore::FindSessionRequestManager(
+    const KServerSession* server_session) const {
+    if (server_session == nullptr) {
+        return nullptr;
+    }
+    std::scoped_lock lk{impl->server_lock};
+    for (const auto* server_manager : impl->all_server_managers) {
+        if (auto found = server_manager->FindSessionManager(server_session)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+void KernelCore::SetObjectCreationNode(const KAutoObject* object,
+                                       std::shared_ptr<const Service::CreationNode> node,
+                                       bool overwrite) {
+    if (!Core::SaveState::Enabled() || object == nullptr || !node) {
+        return;
+    }
+    std::scoped_lock lk{impl->creation_nodes_lock};
+    if (overwrite) {
+        impl->object_creation_nodes[object] = std::move(node);
+    } else {
+        impl->object_creation_nodes.try_emplace(object, std::move(node));
+    }
+}
+
+std::shared_ptr<const Service::CreationNode> KernelCore::FindObjectCreationNode(
+    const KAutoObject* object) const {
+    if (object == nullptr) {
+        return nullptr;
+    }
+    std::scoped_lock lk{impl->creation_nodes_lock};
+    const auto it = impl->object_creation_nodes.find(object);
+    return it != impl->object_creation_nodes.end() ? it->second : nullptr;
+}
+
+void KernelCore::EraseObjectCreationNode(const KAutoObject* object) {
+    if (!Core::SaveState::Enabled() || object == nullptr) {
+        return;
+    }
+    std::scoped_lock lk{impl->creation_nodes_lock};
+    impl->object_creation_nodes.erase(object);
+}
+
 u32 KernelCore::CreateNewObjectID() {
     return impl->next_object_id++;
 }
 
 u64 KernelCore::CreateNewThreadID() {
     return impl->next_thread_id++;
+}
+
+void KernelCore::AdvanceThreadIDPast(u64 thread_id) {
+    if (thread_id == (std::numeric_limits<u64>::max)()) {
+        return;
+    }
+    const u64 min_next = thread_id + 1;
+    u64 cur = impl->next_thread_id.load(std::memory_order_relaxed);
+    while (cur < min_next &&
+           !impl->next_thread_id.compare_exchange_weak(cur, min_next, std::memory_order_relaxed)) {
+    }
 }
 
 u64 KernelCore::CreateNewKernelProcessID() {
@@ -1062,97 +1076,102 @@ void KernelCore::RegisterHostThread(KThread* existing_thread) {
 }
 
 static std::jthread RunHostThreadFunc(KernelCore& kernel, KProcess* process, std::string&& thread_name, std::function<void()>&& func) {
-    // Reserve a new thread from the process resource limit.
+    if (process != nullptr && process == kernel.ApplicationProcess()) {
+        LOG_WARNING(Kernel, "host thread '{}' joins the application process", thread_name);
+    }
     KScopedResourceReservation thread_reservation(kernel, process, LimitableResource::ThreadCountMax);
     ASSERT(thread_reservation.Succeeded());
 
-    // Initialize the thread.
     KThread* thread = KThread::Create(kernel);
     ASSERT(R_SUCCEEDED(KThread::InitializeDummyThread(kernel.System(), thread, process)));
 
-    // Commit the thread reservation.
     thread_reservation.Commit();
 
-    // Register the thread.
     KThread::Register(kernel, thread);
 
     return std::jthread([&kernel, thread, thread_name_{std::move(thread_name)}, func_{std::move(func)}] {
-        // Set the thread name.
         Common::SetCurrentThreadName(thread_name_.c_str());
+        Core::Det::SetThreadTag(thread_name_.c_str());
 
-        // Set the thread as current.
         kernel.RegisterHostThread(thread);
 
-        // Run the callback.
         func_();
 
-        // Close the thread.
-        // This will free the process if it is the last reference.
         thread->Close(kernel);
     });
 }
 
 std::jthread KernelCore::RunOnHostCoreProcess(std::string&& process_name,
                                               std::function<void()> func) {
-    // Make a new process.
     KProcess* process = KProcess::Create(*this);
     ASSERT(R_SUCCEEDED(
         process->Initialize(*this, Svc::CreateProcessParameter{}, GetSystemResourceLimit(), false)));
 
-    // Ensure that we don't hold onto any extra references.
     SCOPE_EXIT {
         process->Close(*this);
     };
 
-    // Register the new process.
     KProcess::Register(*this, process);
 
-    // Run the host thread.
     return RunHostThreadFunc(*this, process, std::move(process_name), std::move(func));
 }
 
 std::jthread KernelCore::RunOnHostCoreThread(std::string&& thread_name,
                                              std::function<void()> func) {
-    // Get the current process.
     KProcess* process = GetCurrentProcessPointer(*this);
 
-    // Run the host thread.
     return RunHostThreadFunc(*this, process, std::move(thread_name), std::move(func));
+}
+
+std::jthread KernelCore::RunOnHostCoreThread(std::string&& thread_name, std::function<void()> func,
+                                             KProcess* process) {
+    return RunHostThreadFunc(*this, process, std::move(thread_name), std::move(func));
+}
+
+void KernelCore::RunOnGuestCoreThread(std::function<void()> func) {
+    constexpr s32 ServiceThreadPriority = 16;
+    constexpr s32 ServiceThreadCore = 3;
+    KProcess* process = GetCurrentProcessPointer(*this);
+
+    KScopedResourceReservation thread_reservation(*this, process, LimitableResource::ThreadCountMax);
+    ASSERT(thread_reservation.Succeeded());
+
+    KThread* thread = KThread::Create(*this);
+    ASSERT(R_SUCCEEDED(KThread::InitializeServiceThread(
+        System(), thread, std::move(func), ServiceThreadPriority, ServiceThreadCore, process)));
+
+    thread_reservation.Commit();
+
+    KThread::Register(*this, thread);
+
+    ASSERT(R_SUCCEEDED(thread->Run(*this)));
 }
 
 void KernelCore::RunOnGuestCoreProcess(std::string&& process_name, std::function<void()> func) {
     constexpr s32 ServiceThreadPriority = 16;
     constexpr s32 ServiceThreadCore = 3;
 
-    // Make a new process.
     KProcess* process = KProcess::Create(*this);
     ASSERT(R_SUCCEEDED(
         process->Initialize(*this, Svc::CreateProcessParameter{}, GetSystemResourceLimit(), false)));
 
-    // Ensure that we don't hold onto any extra references.
     SCOPE_EXIT {
         process->Close(*this);
     };
 
-    // Register the new process.
     KProcess::Register(*this, process);
 
-    // Reserve a new thread from the process resource limit.
     KScopedResourceReservation thread_reservation(*this, process, LimitableResource::ThreadCountMax);
     ASSERT(thread_reservation.Succeeded());
 
-    // Initialize the thread.
     KThread* thread = KThread::Create(*this);
     ASSERT(R_SUCCEEDED(KThread::InitializeServiceThread(
         System(), thread, std::move(func), ServiceThreadPriority, ServiceThreadCore, process)));
 
-    // Commit the thread reservation.
     thread_reservation.Commit();
 
-    // Register the new thread.
     KThread::Register(*this, thread);
 
-    // Begin running the thread.
     ASSERT(R_SUCCEEDED(thread->Run(*this)));
 }
 
@@ -1248,9 +1267,6 @@ void KernelCore::SuspendEmulation(bool suspended) {
         return;
     }
 
-    // Wait for process execution to stop.
-    // KernelCore::SuspendEmulation must be called from locked context,
-    // or we could race another call, interfering with waiting.
     const auto TryWait = [&]() {
         KScopedSchedulerLock sl{*this};
 
@@ -1258,8 +1274,6 @@ void KernelCore::SuspendEmulation(bool suspended) {
             for (auto i = 0; i < static_cast<s32>(Core::Hardware::NUM_CPU_CORES); ++i) {
                 if (Scheduler(i).GetSchedulerCurrentThread()->GetOwnerProcess() ==
                     process.GetPointerUnsafe()) {
-                    // A thread has not finished running yet.
-                    // Continue waiting.
                     return false;
                 }
             }
@@ -1269,7 +1283,6 @@ void KernelCore::SuspendEmulation(bool suspended) {
     };
 
     while (!TryWait()) {
-        // ...
     }
 }
 
@@ -1422,4 +1435,4 @@ template KSlabHeap<KThread::LockWithPriorityInheritanceInfo>& KernelCore::SlabHe
 template KSlabHeap<KEventInfo>& KernelCore::SlabHeap();
 template KSlabHeap<KDebug>& KernelCore::SlabHeap();
 
-} // namespace Kernel
+}

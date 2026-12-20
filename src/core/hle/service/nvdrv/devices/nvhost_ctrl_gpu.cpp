@@ -26,7 +26,7 @@ namespace Service::Nvidia::Devices {
 
 namespace {
 void ApplyNx2CharacteristicsTail(std::span<u8> block);
-} // namespace
+}
 
 nvhost_ctrl_gpu::nvhost_ctrl_gpu(Core::System& system_, EventInterface& events_interface_)
     : nvdevice{system_}, events_interface{events_interface_} {
@@ -51,7 +51,6 @@ NvResult nvhost_ctrl_gpu::Ioctl1(DeviceFD fd, Ioctl command, std::span<const u8>
             return WrapFixed(this, &nvhost_ctrl_gpu::ZBCSetTable, input, output);
         case 0x4:
             return WrapFixed(this, &nvhost_ctrl_gpu::ZBCQueryTable, input, output);
-        //deviation
         case 0x5:
             return WrapFixed(this, &nvhost_ctrl_gpu::GetCharacteristics1, input, output);
         case 0x6:
@@ -69,7 +68,6 @@ NvResult nvhost_ctrl_gpu::Ioctl1(DeviceFD fd, Ioctl command, std::span<const u8>
         }
         break;
     }
-    // still unimplemented
     std::string_view friendly_name = [raw = command.raw]() {
         switch (raw) {
             case 0x0d: return "INVAL_ICACHE";
@@ -118,17 +116,14 @@ NvResult nvhost_ctrl_gpu::Ioctl3(DeviceFD fd, Ioctl command, std::span<const u8>
             return WrapFixedInlOut(this, &nvhost_ctrl_gpu::GetTPCMasks3, input, output,
                                    inline_output);
         case 0x13: {
-            // NVGPU_GPU_IOCTL_VSMS_MAPPING: an 8-byte argument struct plus a buffer of
-            // {gpc_index, tpc_index} byte pairs, one per virtual SM. The SDK treats a pair left at
-            // its 0xc0c0 sentinel as failure, so fill every pair: one GPC, two SMs per TPC.
             if (command.raw != 0xc0084713 || input.size() != 8 || output.size() != 8 ||
                 inline_output.size() < 2) {
                 return NvResult::BadParameter;
             }
             std::memcpy(output.data(), input.data(), output.size());
             for (size_t i = 0; i + 1 < inline_output.size(); i += 2) {
-                inline_output[i] = 0;                         // gpc_index
-                inline_output[i + 1] = static_cast<u8>(i / 4); // tpc_index
+                inline_output[i] = 0;
+                inline_output[i + 1] = static_cast<u8>(i / 4);
             }
             LOG_DEBUG(Service_NVDRV, "VSMS mapping for {} SMs", inline_output.size() / 2);
             return NvResult::Success;
@@ -144,8 +139,6 @@ NvResult nvhost_ctrl_gpu::Ioctl3(DeviceFD fd, Ioctl command, std::span<const u8>
         return Nx2GetEngineInfo(input, output, inline_output);
     }
     if (nx2_caller) {
-        // Switch 2 NvRm uses ioctls Switch 1 never had; answer them with a zeroed success so
-        // device setup can continue, and log each one.
         LOG_WARNING(Service_NVDRV, "(STUBBED) Switch 2 ioctl={:08X} group={:01X} command={:01X}",
                     command.raw, command.group, command.cmd);
         std::fill(output.begin(), output.end(), u8{0});
@@ -157,10 +150,6 @@ NvResult nvhost_ctrl_gpu::Ioctl3(DeviceFD fd, Ioctl command, std::span<const u8>
     return NvResult::NotImplemented;
 }
 
-// nvgpu GET_ENGINE_INFO as the Switch 2 NvRm uses it: args {u32 buf_size, u32 reserved,
-// u64 buf_addr}, queried once for the size and once with an inline output buffer of 16-byte items
-// {u32 engine_id, u32 engine_instance, s32 runlist_id, u32 reserved}. NvRm picks the channel
-// runlist from this list. Report the graphics engine (runlist 0) and an async copy engine (1).
 NvResult nvhost_ctrl_gpu::Nx2GetEngineInfo(std::span<const u8> input, std::span<u8> output,
                                            std::span<u8> inline_output) {
     struct Item {
@@ -170,8 +159,8 @@ NvResult nvhost_ctrl_gpu::Nx2GetEngineInfo(std::span<const u8> input, std::span<
         u32 reserved;
     };
     static constexpr std::array<Item, 2> items{{
-        {0, 0, 0, 0}, // NVGPU_ENGINE_GR
-        {2, 0, 1, 0}, // NVGPU_ENGINE_ASYNC_COPY
+        {0, 0, 0, 0},
+        {2, 0, 1, 0},
     }};
     constexpr u32 needed = static_cast<u32>(items.size() * sizeof(Item));
 
@@ -197,34 +186,24 @@ void nvhost_ctrl_gpu::OnClose(DeviceFD fd) {}
 
 namespace {
 
-// Switch 2 SDKs ask for a 0xD0-byte characteristics block (Switch 1: 0xA0). Their NvRm only
-// accepts chip ids 0x17E, 0x12B and 0x12E and its NVN path rejects the Maxwell ones, so report the
-// Switch 2 Ampere chip. Fields past the Switch 1 layout are left zero. Values are best guesses.
 constexpr u64 Nx2CharacteristicsSize = 0xD0;
 
 template <typename GC>
 void ApplyNx2Characteristics(GC& gc) {
-    gc.arch = 0x170;               // Ampere
-    gc.impl = 0xE;                 // chip id 0x17E as listed in the Switch 2 NvRm chip table
+    gc.arch = 0x170;
+    gc.impl = 0xE;
     gc.num_tpc_per_gpc = 0x6;
-    gc.sm_arch_sm_version = 0x808; // NVN2 only accepts SM 0x808 (its class table lookup)
+    gc.sm_arch_sm_version = 0x808;
     gc.sm_arch_spa_version = 0x808;
-    gc.threed_class = 0xC797;      // AMPERE_B
-    gc.compute_class = 0xC7C0;     // AMPERE_COMPUTE_B
-    gc.gpfifo_class = 0xC56F;      // AMPERE_CHANNEL_GPFIFO_A
-    gc.dma_copy_class = 0xC7B5;    // AMPERE_DMA_COPY_B
-    gc.chipname = 0x6631306167;    // "ga10f"
-    gc.flags |= 0x100;             // NVGPU_GPU_FLAGS_SUPPORT_TSG: NvRm binds channels to a TSG
-    gc.flags |= 1ULL << 22;        // NVGPU_GPU_FLAGS_SUPPORT_TSG_SUBCONTEXTS (see below)
-    gc.flags |= 1ULL << 26;        // NVGPU_GPU_FLAGS_SUPPORT_SYNCPOINT_ADDRESS: syncpoint shim
-    // NVGPU_GPU_FLAGS_SUPPORT_MAPPING_MODIFY: NVN2 gives a texture in a compressible pool its
-    // address only after NvRmGpuMappingModify switched the pool's mapping to the texture's kind.
-    // Without the flag NvRm fails that call and the texture stays at GPU address 0 (title 1's
-    // movie and the passes rendered into compressible pools never showed).
+    gc.threed_class = 0xC797;
+    gc.compute_class = 0xC7C0;
+    gc.gpfifo_class = 0xC56F;
+    gc.dma_copy_class = 0xC7B5;
+    gc.chipname = 0x6631306167;
+    gc.flags |= 0x100;
+    gc.flags |= 1ULL << 22;
+    gc.flags |= 1ULL << 26;
     gc.flags |= 1ULL << 34;
-    // NVGPU_GPU_FLAGS_SUPPORT_REMAP: without it NvRm fails every remap (nvnMemoryPoolMapVirtual)
-    // before asking the server, so title 1 never maps or unmaps its sparse texture tiles (nx2:gpu
-    // 216) and streams its terrain into unmapped sparse memory. EDEN_NX2_SPARSE_REMAP=0 leaves it out.
     static const bool remap = [] {
         const char* value = std::getenv("EDEN_NX2_SPARSE_REMAP");
         return value == nullptr || value[0] != '0';
@@ -232,15 +211,8 @@ void ApplyNx2Characteristics(GC& gc) {
     if (remap) {
         gc.flags |= 1ULL << 35;
     }
-    // Engine support bits 40-44 (2D, 3D, compute, inline-to-memory, ZBC). The SDK filters its class
-    // enumeration by them, and NvRm's newer device path lists a class family in the device info
-    // only when its bit is set; without them Fire Emblem: Fortune's Weave aborts at boot and a
-    // device opened that way has no compute class (Fire Emblem's CUDA driver reports no device).
     gc.flags |= 0x1FULL << 40;
 
-    // The Switch 2 layout keeps nine s16 interface versions at 0x70..0x80 (like nvgpu's
-    // *_ioctl_nr_last); its NvRm requires e.g. [0x78] >= 6 and enables features above 0xa, 0x1f
-    // and 0x26. In the Switch 1 layout these bytes are max_fbps_count..max_tex_per_tpc.
     auto* const raw = reinterpret_cast<u8*>(&gc);
     for (size_t off = 0x70; off <= 0x80; off += 2) {
         const s16 version = 0x40;
@@ -248,19 +220,15 @@ void ApplyNx2Characteristics(GC& gc) {
     }
 }
 
-// Fields of the Switch 2 block past the Switch 1 layout. NvRm sizes each TSG's subcontext (VEID)
-// allocator from the u32 at 0xb4, but only when the TSG interface version (0x72) is above 0xa and
-// flags bits 8 and 22 are set; otherwise every TSG gets one subcontext and a second queue's
-// NvRmGpuTSGSubcontextCreate fails (0x11), leaving that NVN queue without command memory.
 void ApplyNx2CharacteristicsTail(std::span<u8> block) {
     constexpr size_t MaxSubcontextsOffset = 0xb4;
-    constexpr u32 MaxSubcontexts = 64; // Ampere VEIDs per TSG
+    constexpr u32 MaxSubcontexts = 64;
     if (block.size() >= MaxSubcontextsOffset + sizeof(MaxSubcontexts)) {
         std::memcpy(block.data() + MaxSubcontextsOffset, &MaxSubcontexts, sizeof(MaxSubcontexts));
     }
 }
 
-} // namespace
+}
 
 NvResult nvhost_ctrl_gpu::GetCharacteristics1(IoctlCharacteristics& params) {
     LOG_DEBUG(Service_NVDRV, "called");
@@ -300,7 +268,7 @@ NvResult nvhost_ctrl_gpu::GetCharacteristics1(IoctlCharacteristics& params) {
     params.gc.chipname = 0x6230326D67;
     params.gc.gr_compbit_store_base_hw = 0x0;
     params.gpu_characteristics_buf_size = 0xA0;
-    params.gpu_characteristics_buf_addr = 0xdeadbeef; // Cannot be 0 (UNUSED)
+    params.gpu_characteristics_buf_addr = 0xdeadbeef;
     return NvResult::Success;
 }
 
@@ -345,7 +313,7 @@ NvResult nvhost_ctrl_gpu::GetCharacteristics3(
     params.gc.chipname = 0x6230326D67;
     params.gc.gr_compbit_store_base_hw = 0x0;
     params.gpu_characteristics_buf_size = 0xA0;
-    params.gpu_characteristics_buf_addr = 0xdeadbeef; // Cannot be 0 (UNUSED)
+    params.gpu_characteristics_buf_addr = 0xdeadbeef;
     if (nx2) {
         nx2_caller = true;
         g_nx2_driver = true;
@@ -517,10 +485,6 @@ NvResult nvhost_ctrl_gpu::ZBCQueryTable(IoctlZbcQueryTable& params) {
 
 NvResult nvhost_ctrl_gpu::FlushL2(IoctlFlushL2& params) {
     LOG_DEBUG(Service_NVDRV, "called {:#x}", params.flush);
-    // if ((params.flush & 0x01) != 0) //l2 flush
-    //     /* we dont emulate l2 */;
-    // if ((params.flush & 0x04) != 0) //fb flush
-    //     /* we dont emulate fb */;
     return NvResult::Success;
 }
 
@@ -545,4 +509,4 @@ Kernel::KEvent* nvhost_ctrl_gpu::QueryEvent(u32 event_id) {
     }
 }
 
-} // namespace Service::Nvidia::Devices
+}

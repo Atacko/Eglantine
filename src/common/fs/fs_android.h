@@ -43,4 +43,4 @@ bool Exists(const std::string& filepath);
 std::string GetParentDirectory(const std::string& filepath);
 std::string GetFilename(const std::string& filepath);
 
-} // namespace Common::FS::Android
+}

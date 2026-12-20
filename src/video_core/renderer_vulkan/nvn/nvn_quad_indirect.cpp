@@ -14,7 +14,6 @@
 namespace Vulkan::Nvn {
 namespace {
 
-/// The push constant block of nvn_quad_indirect.comp.
 struct PushConstants {
     u32 first_word;
     u32 stride_words;
@@ -25,7 +24,7 @@ static_assert(sizeof(PushConstants) == 16);
 
 constexpr u32 WORKGROUP_SIZE = 64;
 
-} // Anonymous namespace
+}
 
 bool QuadIndirectGpu::Supported(const Device& device) {
     return device.IsKhrPushDescriptorSupported() && device.MaxPushDescriptors() >= 2;
@@ -106,8 +105,6 @@ QuadIndirectGpu::QuadIndirectGpu(const Device& device_, vk::Buffer index_buffer_
             .basePipelineHandle = {},
             .basePipelineIndex = 0,
         },
-        // Created on the replay thread while other threads create theirs: the shared static
-        // pipeline cache is externally synchronized, this one small pipeline skips it.
         VK_NULL_HANDLE);
 }
 
@@ -116,8 +113,9 @@ QuadIndirectGpu::~QuadIndirectGpu() = default;
 void QuadIndirectGpu::Convert(vk::CommandBuffer cmd, VkBuffer source, u64 source_offset,
                               u32 stride, u32 draws, VkBuffer destination,
                               u64 destination_offset) const {
-    // The source descriptor starts at the aligned offset below the first record; the shader
-    // indexes the remainder in words.
+    if (draws == 0) {
+        return;
+    }
     const u64 alignment = (std::max<u64>)(device.GetStorageBufferAlignment(), 4);
     const u64 source_base = source_offset / alignment * alignment;
     const u64 source_range = source_offset - source_base + static_cast<u64>(draws - 1) * stride +
@@ -166,4 +164,4 @@ void QuadIndirectGpu::Convert(vk::CommandBuffer cmd, VkBuffer source, u64 source
     cmd.Dispatch((draws + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE, 1, 1);
 }
 
-} // namespace Vulkan::Nvn
+}

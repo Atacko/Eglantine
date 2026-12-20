@@ -22,26 +22,42 @@ namespace {
 
 using Key = std::tuple<std::array<u64, StageCount>, u32, bool, bool, bool>;
 
+struct Tally {
+    std::map<Key, Row> rows;
+    u64 draws{};
+    u64 skipped{};
+    std::map<u64, DispatchRow> dispatch_rows;
+    u64 dispatches{};
+    u64 skipped_dispatches{};
+};
+
+enum class FramePhase { Idle, Waiting, Collecting, Done };
+
+struct FrameSlot {
+    u64 token{};
+    FramePhase phase{FramePhase::Idle};
+    Tally tally;
+    Census result;
+};
+
 struct State {
     std::mutex mutex;
-    // Census: `current` is filled by the replay, `last` is the one of the last present.
     u32 census_presents_left{};
-    bool census_partial{}; ///< `current` started mid-frame: dropped at the next present
-    std::map<Key, Row> current;
-    u64 current_draws{};
-    u64 current_skipped{};
-    std::map<u64, DispatchRow> current_dispatch_rows;
-    u64 current_dispatches{};
-    u64 current_skipped_dispatches{};
+    bool census_partial{};
+    Tally current;
     Census last;
+    FrameSlot frame;
+    u64 frame_tokens{};
     u64 presents{};
-    // Skip set.
     std::vector<u64> skip;
     SkipMode skip_mode{SkipMode::Skip};
-    // Dump.
+    SkipRange skip_range{};
+    u32 skip_ordinal{};
+    u32 dump_ordinal{};
+    bool dump_wait{};
     DumpState dump;
     std::string dump_directory;
-    std::string dump_path; ///< fixed by the first claimed section
+    std::string dump_path;
     u32 dump_claimed{};
     u64 dump_generation{};
 };
@@ -51,14 +67,17 @@ State& S() {
     return state;
 }
 
-/// The armed dump has sections left to claim.
 bool DumpWanted(const State& s) {
     return s.dump.armed && s.dump_claimed < s.dump.count && s.dump.error.empty();
 }
 
+bool FrameCollecting(const State& s) {
+    return s.frame.phase == FramePhase::Waiting || s.frame.phase == FramePhase::Collecting;
+}
+
 void UpdateActiveLocked(State& s) {
     const bool active = s.census_presents_left != 0 || !s.skip.empty() ||
-                        s.skip_mode == SkipMode::Only || DumpWanted(s);
+                        s.skip_mode == SkipMode::Only || DumpWanted(s) || FrameCollecting(s);
     Detail::g_active.store(active, std::memory_order_relaxed);
 }
 
@@ -85,15 +104,61 @@ bool Matches(const std::vector<u64>& set, const DrawInfo& info) {
 }
 
 void ClearCurrentLocked(State& s) {
-    s.current.clear();
-    s.current_draws = 0;
-    s.current_skipped = 0;
-    s.current_dispatch_rows.clear();
-    s.current_dispatches = 0;
-    s.current_skipped_dispatches = 0;
+    s.current = {};
 }
 
-} // namespace
+void AddDraw(Tally& tally, const DrawInfo& info, bool skip) {
+    const Key key{info.hashes, info.mode, info.indexed, info.indirect, info.mesh};
+    auto [it, inserted] = tally.rows.try_emplace(key);
+    Row& row = it->second;
+    if (inserted) {
+        row.first = info;
+    }
+    ++row.draws;
+    row.elements += info.count;
+    row.skipped += skip ? 1 : 0;
+    ++tally.draws;
+    tally.skipped += skip ? 1 : 0;
+}
+
+void AddDispatch(Tally& tally, const DispatchInfo& info, bool skip) {
+    DispatchRow& row = tally.dispatch_rows[info.hash];
+    row.hash = info.hash;
+    ++row.count;
+    if (info.indirect) {
+        ++row.indirect;
+    } else {
+        row.groups += u64{info.groups[0]} * info.groups[1] * info.groups[2];
+    }
+    row.skipped += skip ? 1 : 0;
+    ++tally.dispatches;
+    tally.skipped_dispatches += skip ? 1 : 0;
+}
+
+Census TakeTally(Tally& tally, u64 present) {
+    Census census;
+    census.present = present;
+    census.draws = tally.draws;
+    census.skipped = tally.skipped;
+    census.rows.reserve(tally.rows.size());
+    for (auto& [key, row] : tally.rows) {
+        census.rows.push_back(std::move(row));
+    }
+    std::sort(census.rows.begin(), census.rows.end(),
+              [](const Row& a, const Row& b) { return a.draws > b.draws; });
+    census.dispatches = tally.dispatches;
+    census.skipped_dispatches = tally.skipped_dispatches;
+    census.dispatch_rows.reserve(tally.dispatch_rows.size());
+    for (const auto& [hash, row] : tally.dispatch_rows) {
+        census.dispatch_rows.push_back(row);
+    }
+    std::stable_sort(census.dispatch_rows.begin(), census.dispatch_rows.end(),
+                     [](const DispatchRow& a, const DispatchRow& b) { return a.count > b.count; });
+    tally = {};
+    return census;
+}
+
+}
 
 bool OnDraw(const DrawInfo& info) {
     State& s = S();
@@ -101,21 +166,15 @@ bool OnDraw(const DrawInfo& info) {
     bool skip = false;
     if (s.skip_mode == SkipMode::Only) {
         skip = !Matches(s.skip, info);
-    } else if (!s.skip.empty()) {
-        skip = Matches(s.skip, info);
+    } else if (!s.skip.empty() && Matches(s.skip, info)) {
+        const u32 ordinal = s.skip_ordinal++;
+        skip = ordinal >= s.skip_range.first && ordinal < s.skip_range.end;
     }
     if (s.census_presents_left != 0) {
-        const Key key{info.hashes, info.mode, info.indexed, info.indirect, info.mesh};
-        auto [it, inserted] = s.current.try_emplace(key);
-        Row& row = it->second;
-        if (inserted) {
-            row.first = info;
-        }
-        ++row.draws;
-        row.elements += info.count;
-        row.skipped += skip ? 1 : 0;
-        ++s.current_draws;
-        s.current_skipped += skip ? 1 : 0;
+        AddDraw(s.current, info, skip);
+    }
+    if (s.frame.phase == FramePhase::Collecting) {
+        AddDraw(s.frame.tally, info, skip);
     }
     return skip;
 }
@@ -123,21 +182,13 @@ bool OnDraw(const DrawInfo& info) {
 bool OnDispatch(const DispatchInfo& info) {
     State& s = S();
     std::scoped_lock lock{s.mutex};
-    // Only mode selects draws; a dispatch is skipped in either mode when its hash is listed.
     const bool skip =
         info.hash != 0 && std::find(s.skip.begin(), s.skip.end(), info.hash) != s.skip.end();
     if (s.census_presents_left != 0) {
-        DispatchRow& row = s.current_dispatch_rows[info.hash];
-        row.hash = info.hash;
-        ++row.count;
-        if (info.indirect) {
-            ++row.indirect;
-        } else {
-            row.groups += u64{info.groups[0]} * info.groups[1] * info.groups[2];
-        }
-        row.skipped += skip ? 1 : 0;
-        ++s.current_dispatches;
-        s.current_skipped_dispatches += skip ? 1 : 0;
+        AddDispatch(s.current, info, skip);
+    }
+    if (s.frame.phase == FramePhase::Collecting) {
+        AddDispatch(s.frame.tally, info, skip);
     }
     return skip;
 }
@@ -146,6 +197,17 @@ void OnPresent() {
     State& s = S();
     std::scoped_lock lock{s.mutex};
     ++s.presents;
+    s.skip_ordinal = 0;
+    s.dump_ordinal = 0;
+    s.dump_wait = false;
+    if (s.frame.phase == FramePhase::Collecting) {
+        s.frame.result = TakeTally(s.frame.tally, s.presents);
+        s.frame.phase = FramePhase::Done;
+        UpdateActiveLocked(s);
+    } else if (s.frame.phase == FramePhase::Waiting) {
+        s.frame.tally = {};
+        s.frame.phase = FramePhase::Collecting;
+    }
     if (s.census_presents_left == 0) {
         return;
     }
@@ -154,26 +216,7 @@ void OnPresent() {
         ClearCurrentLocked(s);
         return;
     }
-    Census census;
-    census.present = s.presents;
-    census.draws = s.current_draws;
-    census.skipped = s.current_skipped;
-    census.rows.reserve(s.current.size());
-    for (auto& [key, row] : s.current) {
-        census.rows.push_back(std::move(row));
-    }
-    std::sort(census.rows.begin(), census.rows.end(),
-              [](const Row& a, const Row& b) { return a.draws > b.draws; });
-    census.dispatches = s.current_dispatches;
-    census.skipped_dispatches = s.current_skipped_dispatches;
-    census.dispatch_rows.reserve(s.current_dispatch_rows.size());
-    for (const auto& [hash, row] : s.current_dispatch_rows) {
-        census.dispatch_rows.push_back(row);
-    }
-    std::stable_sort(census.dispatch_rows.begin(), census.dispatch_rows.end(),
-                     [](const DispatchRow& a, const DispatchRow& b) { return a.count > b.count; });
-    s.last = std::move(census);
-    ClearCurrentLocked(s);
+    s.last = TakeTally(s.current, s.presents);
     --s.census_presents_left;
     UpdateActiveLocked(s);
 }
@@ -185,7 +228,15 @@ std::optional<DumpTicket> DumpRequested(const DrawInfo& info) {
         std::find(info.hashes.begin(), info.hashes.end(), s.dump.hash) == info.hashes.end()) {
         return std::nullopt;
     }
-    return ClaimDumpLocked(s, "draw");
+    const u32 ordinal = s.dump_ordinal++;
+    if (s.dump_wait) {
+        return std::nullopt;
+    }
+    auto ticket = ClaimDumpLocked(s, "draw");
+    if (ticket) {
+        ticket->ordinal = ordinal;
+    }
+    return ticket;
 }
 
 std::optional<DumpTicket> DumpRequested(const DispatchInfo& info) {
@@ -199,11 +250,9 @@ std::optional<DumpTicket> DumpRequested(const DispatchInfo& info) {
 
 void WriteDump(const DumpTicket& ticket, std::string_view text) {
     State& s = S();
-    // The file is written under the lock so that a reset or re-arm cannot race a stale ticket
-    // into the new dump's file (dumps are rare, one-shot diagnostics).
     std::scoped_lock lock{s.mutex};
     if (ticket.generation != s.dump_generation) {
-        return; // re-armed meanwhile
+        return;
     }
     const size_t written =
         ticket.index == 0
@@ -279,6 +328,44 @@ Census LastCensus() {
     return s.last;
 }
 
+u64 ArmFrameCensus() {
+    State& s = S();
+    std::scoped_lock lock{s.mutex};
+    s.frame = FrameSlot{.token = ++s.frame_tokens, .phase = FramePhase::Waiting};
+    UpdateActiveLocked(s);
+    return s.frame.token;
+}
+
+FrameCensus TakeFrameCensus(u64 token, Census& out) {
+    State& s = S();
+    std::scoped_lock lock{s.mutex};
+    if (token == 0 || s.frame.token != token) {
+        return FrameCensus::Gone;
+    }
+    if (s.frame.phase != FramePhase::Done) {
+        return FrameCensus::Pending;
+    }
+    out = std::move(s.frame.result);
+    s.frame = {};
+    UpdateActiveLocked(s);
+    return FrameCensus::Ready;
+}
+
+bool FrameCensusCollecting(u64 token) {
+    State& s = S();
+    std::scoped_lock lock{s.mutex};
+    return token != 0 && s.frame.token == token && s.frame.phase == FramePhase::Collecting;
+}
+
+void CancelFrameCensus(u64 token) {
+    State& s = S();
+    std::scoped_lock lock{s.mutex};
+    if (token != 0 && s.frame.token == token) {
+        s.frame = {};
+        UpdateActiveLocked(s);
+    }
+}
+
 void Reset() {
     State& s = S();
     std::scoped_lock lock{s.mutex};
@@ -286,14 +373,17 @@ void Reset() {
     s.census_partial = false;
     ClearCurrentLocked(s);
     s.last = {};
+    s.frame = {};
     s.skip.clear();
     s.skip_mode = SkipMode::Skip;
+    s.skip_range = {};
     s.dump = {};
     s.dump_directory.clear();
     s.dump_path.clear();
     s.dump_claimed = 0;
     ++s.dump_generation;
     UpdateActiveLocked(s);
+    SetSwitches({});
 }
 
 void SetSkip(std::vector<u64> hashes, SkipMode mode) {
@@ -304,6 +394,18 @@ void SetSkip(std::vector<u64> hashes, SkipMode mode) {
     s.skip = std::move(hashes);
     s.skip_mode = mode;
     UpdateActiveLocked(s);
+}
+
+void SetSkipRange(SkipRange range) {
+    State& s = S();
+    std::scoped_lock lock{s.mutex};
+    s.skip_range = range;
+}
+
+SkipRange GetSkipRange() {
+    State& s = S();
+    std::scoped_lock lock{s.mutex};
+    return s.skip_range;
 }
 
 void GetSkip(std::vector<u64>& hashes, SkipMode& mode) {
@@ -320,6 +422,7 @@ void ArmDump(u64 hash, std::string directory, u32 count) {
     s.dump_directory = std::move(directory);
     s.dump_path.clear();
     s.dump_claimed = 0;
+    s.dump_wait = true;
     ++s.dump_generation;
     UpdateActiveLocked(s);
 }
@@ -330,4 +433,90 @@ DumpState GetDump() {
     return s.dump;
 }
 
-} // namespace VideoCommon::NvnDrawProbe
+namespace {
+struct SwitchState {
+    std::mutex mutex;
+    SwitchValues values{};
+    AppliedSwitches applied{};
+};
+
+SwitchState& Switches() {
+    static SwitchState state;
+    return state;
+}
+
+std::atomic<u64> g_switch_generation{0};
+}
+
+std::string_view SwitchName(Switch which) {
+    switch (which) {
+    case Switch::VtxMirror:
+        return "vtx_mirror";
+    case Switch::VtxCov:
+        return "vtxcov";
+    case Switch::VertexStage:
+        return "vertex_stage";
+    case Switch::IndexStage:
+        return "index_stage";
+    case Switch::MirrorHashAlways:
+        return "mirror_hash_always";
+    case Switch::TexHashAlways:
+        return "tex_hash_always";
+    case Switch::ConditionPrefetch:
+        return "condition_prefetch";
+    case Switch::RelaxDepthEqual:
+        return "relax_depth_equal";
+    case Switch::UboMirror:
+        return "ubo_mirror";
+    case Switch::UboSnapshotAll:
+        return "ubo_snapshot_all";
+    case Switch::MkwLazyRaw:
+        return "mkw_lazy_raw";
+    case Switch::StorageSnapshot:
+        return "storage_snapshot";
+    case Switch::SubmitHashes:
+        return "submit_hashes";
+    case Switch::SyncReplay:
+        return "sync_replay";
+    case Switch::StorageMirror:
+        return "storage_mirror";
+    case Switch::StateCache:
+        return "state_cache";
+    case Switch::SyncGpu:
+        return "sync_gpu";
+    case Switch::Count:
+        break;
+    }
+    return {};
+}
+
+void SetSwitches(const SwitchValues& values) {
+    SwitchState& s = Switches();
+    std::scoped_lock lock{s.mutex};
+    s.values = values;
+    g_switch_generation.fetch_add(1, std::memory_order_release);
+}
+
+SwitchValues GetSwitches() {
+    SwitchState& s = Switches();
+    std::scoped_lock lock{s.mutex};
+    return s.values;
+}
+
+u64 SwitchGeneration() {
+    return g_switch_generation.load(std::memory_order_acquire);
+}
+
+void PublishAppliedSwitches(const AppliedSwitches& applied) {
+    SwitchState& s = Switches();
+    std::scoped_lock lock{s.mutex};
+    s.applied = applied;
+}
+
+AppliedSwitches GetAppliedSwitches() {
+    SwitchState& s = Switches();
+    std::scoped_lock lock{s.mutex};
+    return s.applied;
+}
+
+}

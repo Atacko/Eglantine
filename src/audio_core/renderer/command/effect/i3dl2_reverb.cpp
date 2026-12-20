@@ -56,13 +56,6 @@ constexpr std::array<f32, I3dl2ReverbInfo::MaxDelayTaps> EarlyGains{
     0.24712f, 0.45945f, 0.45021f, 0.64196f, 0.54879f, 0.92925f, 0.3827f,
     0.72867f, 0.69794f, 0.5464f,  0.24563f, 0.45214f, 0.44042f};
 
-/**
- * Update the I3dl2ReverbInfo state according to the given parameters.
- *
- * @param params - Input parameters to update the state.
- * @param state  - State to be updated.
- * @param reset  - If enabled, the state buffers will be reset. Only set this on initialize.
- */
 static void UpdateI3dl2ReverbEffectParameter(const I3dl2ReverbInfo::ParameterVersion1& params,
                                              I3dl2ReverbInfo::State& state, const bool reset) {
     const auto pow_10 = [](f32 val) -> f32 {
@@ -156,13 +149,6 @@ static void UpdateI3dl2ReverbEffectParameter(const I3dl2ReverbInfo::ParameterVer
     }
 }
 
-/**
- * Initialize a new I3dl2ReverbInfo state according to the given parameters.
- *
- * @param params     - Input parameters to update the state.
- * @param state      - State to be updated.
- * @param workbuffer - Game-supplied memory for the state. (Unused)
- */
 static void InitializeI3dl2ReverbEffect(const I3dl2ReverbInfo::ParameterVersion1& params,
                                         I3dl2ReverbInfo::State& state, const CpuAddr workbuffer) {
     state = {};
@@ -188,14 +174,6 @@ static void InitializeI3dl2ReverbEffect(const I3dl2ReverbInfo::ParameterVersion1
     UpdateI3dl2ReverbEffectParameter(params, state, true);
 }
 
-/**
- * Pass-through the effect, copying input to output directly, with no reverb applied.
- *
- * @param inputs        - Array of input mix buffers to copy.
- * @param outputs       - Array of output mix buffers to receive copy.
- * @param channel_count - Number of channels in inputs and outputs.
- * @param sample_count  - Number of samples within each channel (unused).
- */
 static void ApplyI3dl2ReverbEffectBypass(std::span<std::span<const s32>> inputs,
                                          std::span<std::span<s32>> outputs, const u32 channel_count,
                                          [[maybe_unused]] const u32 sample_count) {
@@ -206,16 +184,6 @@ static void ApplyI3dl2ReverbEffectBypass(std::span<std::span<const s32>> inputs,
     }
 }
 
-/**
- * Tick the delay lines, reading and returning their current output, and writing a new decaying
- * sample (mix).
- *
- * @param decay0 - The first decay line.
- * @param decay1 - The second decay line.
- * @param fdn    - Feedback delay network.
- * @param mix    - The new calculated sample to be written and decayed.
- * @return The next delayed and decayed sample.
- */
 static Common::FixedPoint<50, 14> Axfx2AllPassTick(I3dl2ReverbInfo::I3dl2DelayLine& decay0,
                                                    I3dl2ReverbInfo::I3dl2DelayLine& decay1,
                                                    I3dl2ReverbInfo::I3dl2DelayLine& fdn,
@@ -232,17 +200,6 @@ static Common::FixedPoint<50, 14> Axfx2AllPassTick(I3dl2ReverbInfo::I3dl2DelayLi
     return out;
 }
 
-/**
- * Impl. Apply a I3DL2 reverb according to the current state, on the input mix buffers,
- * saving the results to the output mix buffers.
- *
- * @tparam NumChannels - Number of channels to process. 1-6.
-                         Inputs/outputs should have this many buffers.
- * @param state        - State to use, must be initialized (see InitializeI3dl2ReverbEffect).
- * @param inputs       - Input mix buffers to perform the reverb on.
- * @param outputs      - Output mix buffers to receive the reverbed samples.
- * @param sample_count - Number of samples to process.
- */
 template <size_t NumChannels>
 static void ApplyI3dl2ReverbEffect(I3dl2ReverbInfo::State& state,
                                    std::span<std::span<const s32>> inputs,
@@ -357,17 +314,6 @@ static void ApplyI3dl2ReverbEffect(I3dl2ReverbInfo::State& state,
     }
 }
 
-/**
- * Apply a I3DL2 reverb if enabled, according to the current state, on the input mix buffers,
- * saving the results to the output mix buffers.
- *
- * @param params       - Input parameters to use.
- * @param state        - State to use, must be initialized (see InitializeI3dl2ReverbEffect).
- * @param enabled      - If enabled, delay will be applied, otherwise input is copied to output.
- * @param inputs       - Input mix buffers to performan the delay on.
- * @param outputs      - Output mix buffers to receive the delayed samples.
- * @param sample_count - Number of samples to process.
- */
 static void ApplyI3dl2ReverbEffect(const I3dl2ReverbInfo::ParameterVersion1& params,
                                    I3dl2ReverbInfo::State& state, const bool enabled,
                                    std::span<std::span<const s32>> inputs,
@@ -438,4 +384,4 @@ bool I3dl2ReverbCommand::Verify(const AudioRenderer::CommandListProcessor& proce
     return true;
 }
 
-} // namespace AudioCore::Renderer
+}

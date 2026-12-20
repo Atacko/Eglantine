@@ -16,4 +16,4 @@ OperationEvent::~OperationEvent() {
     m_ctx.CloseEvent(m_event);
 }
 
-} // namespace Service::PSC::Time
+}

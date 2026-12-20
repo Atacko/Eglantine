@@ -32,7 +32,7 @@ void BitwiseLogicalOp(EmitContext& ctx, IR::Inst& inst, ScalarS32 a, ScalarS32 b
         ctx.Add("SLT.S {},{},0;", *sign, ret);
     }
 }
-} // Anonymous namespace
+}
 
 void EmitIAdd32(EmitContext& ctx, IR::Inst& inst, ScalarS32 a, ScalarS32 b) {
     const std::array flags{
@@ -65,7 +65,6 @@ void EmitIAdd32(EmitContext& ctx, IR::Inst& inst, ScalarS32 a, ScalarS32 b) {
         if (flag_index == 0) {
             ctx.Add("SEQ.S {}.x,{}.x,0;", flag_ret, ret);
         } else {
-            // We could use conditional execution here, but it's broken on Nvidia's compiler
             ctx.Add("IF {}.x;"
                     "MOV.S {}.x,-1;"
                     "ELSE;"
@@ -305,4 +304,4 @@ void EmitUGreaterThanEqual(EmitContext& ctx, IR::Inst& inst, ScalarU32 lhs, Scal
     ctx.Add("SGE.U {}.x,{},{};", inst, lhs, rhs);
 }
 
-} // namespace Shader::Backend::GLASM
+}

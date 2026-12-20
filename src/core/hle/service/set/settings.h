@@ -14,4 +14,4 @@ namespace Service::Set {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::Set
+}

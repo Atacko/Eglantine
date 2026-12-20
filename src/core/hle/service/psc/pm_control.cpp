@@ -28,4 +28,4 @@ IPmControl::IPmControl(Core::System& system_) : ServiceFramework{system_, "psc:c
 
 IPmControl::~IPmControl() = default;
 
-} // namespace Service::PSC
+}

@@ -1,13 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The bindless texture table of the replay (shader_recompiler/bindless_table.h). A shader that
-// reads a texture handle at run time (a light or material record in a buffer the game fills)
-// indexes arrays of every texture and sampler the game registered in its pools. The arrays are
-// filled from those registrations, not guessed: entry `id` of an array is the image view of the
-// texture registered at pool slot `id`, made with the view the game described (target, format,
-// level and layer range), for the shader image type that target gives, and entry `id` of the
-// sampler array is the sampler registered at that slot.
 
 #include <algorithm>
 #include <array>
@@ -48,12 +41,8 @@ constexpr u32 TEXTURE_BINDINGS = Shader::BINDLESS_BINDING_COUNT - 1;
     if ((s.usage & attachment) == 0) {
         return true;
     }
-    // Every uncompressed format gets COLOR_ATTACHMENT_BIT in BuildTexture. Prime small
-    // CPU-authored uncompressed bindless textures (LUTs, 3D light grids, irradiance cubemaps) when
-    // their storage lacks explicit display/compressible/linear render-target flags and lives in a
-    // CPU-readable non-virtual pool.
     constexpr s32 RT_HINT_FLAGS =
-        0x01 /* Display */ | TexFlag::Compressible | TexFlag::LinearRenderTarget;
+        0x01  | TexFlag::Compressible | TexFlag::LinearRenderTarget;
     if ((s.usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0 ||
         (s.desc.flags & RT_HINT_FLAGS) != 0 || s.vram_bytes > (u64{16} << 20)) {
         return false;
@@ -78,8 +67,6 @@ void EraseSlotId(std::unordered_map<Key, SlotListT>& map, const Key& key, u32 id
     }
 }
 
-/// The shader image types a texture registered with `target` is sampled as (what a shader declares
-/// for it): its own, and the one-layer array / array-less twin where the view allows it.
 [[nodiscard]] std::array<std::optional<Shader::TextureType>, 2> TypesOfTarget(s32 target) {
     using T = Shader::TextureType;
     switch (static_cast<TexTarget>(target)) {
@@ -99,12 +86,12 @@ void EraseSlotId(std::unordered_map<Key, SlotListT>& map, const Key& key, u32 id
         return {T::ColorCube, std::nullopt};
     case TexTarget::CubemapArray:
         return {T::ColorArrayCube, std::nullopt};
-    default: // multisampled and buffer textures have no table
+    default:
         return {std::nullopt, std::nullopt};
     }
 }
 
-} // namespace
+}
 
 VkImageViewType BindlessViewType(Shader::TextureType type) {
     switch (type) {
@@ -200,8 +187,6 @@ bool DrawContext::BindlessReady() {
         if (impl.dld.vkAllocateDescriptorSets(impl.logical, &allocate, &state.set) != VK_SUCCESS) {
             throw vk::Exception(VK_ERROR_OUT_OF_POOL_MEMORY);
         }
-        // Every entry starts as the stand-in of its type, so a handle no registration names reads
-        // black (partially bound arrays must not be read unwritten).
         std::vector<VkDescriptorImageInfo> infos(Shader::BINDLESS_TEXTURE_CAPACITY);
         std::vector<VkWriteDescriptorSet> writes;
         writes.reserve(Shader::BINDLESS_BINDING_COUNT);
@@ -213,7 +198,6 @@ bool DrawContext::BindlessReady() {
                 Shader::BINDLESS_TEXTURE_CAPACITY,
                 BindlessState::WrittenEntry{dummy, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
         }
-        // One binding at a time: the infos are a copy of the binding's stand-in.
         for (u32 binding = 1; binding < Shader::BINDLESS_BINDING_COUNT; ++binding) {
             std::fill(infos.begin(), infos.end(),
                       VkDescriptorImageInfo{VK_NULL_HANDLE, state.dummy[binding],
@@ -321,8 +305,6 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
                                state.synced_samplers_epoch == resources.samplers_epoch;
     const u64 cur_tex_epoch = impl.texture_epoch;
     const u64 cur_storage_epoch = impl.bindless_storage_change_epoch;
-    // The registrations only change between submissions; what the table holds follows them (and
-    // the images/storages the replay updated meanwhile) without walking unchanged entries.
     if (!force && state.synced_seq == seq && textures_same && samplers_same &&
         state.entries_epoch == cur_tex_epoch && state.storage_change_epoch == cur_storage_epoch &&
         state.retry_slots.empty() && !state.types_mask_dirty) {
@@ -409,19 +391,18 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
     state.synced_texture_size = texture_ids.size();
 
     const auto has_data = [](const Storage& s) {
-        // Only what has an image holding the game's data: the table never creates one (a texture
-        // the game registers and never uses would cost its memory).
         return s.image && !s.image_failed && s.contents_valid && s.samples == VK_SAMPLE_COUNT_1_BIT;
     };
     for (const u32 id : dirty_ids) {
         if (id >= Shader::BINDLESS_TEXTURE_CAPACITY) {
             continue;
         }
-        // Pool slot 0 is "no texture" (the rebased handle keeps id 0 at 0).
         const u64 serial = id != 0 && id < texture_ids.size() ? texture_ids[id] : 0;
         if (full_scan && serial == 0 && state.entries[id].serial == 0) {
             continue;
         }
+        const u64 previous_serial = state.entries[id].serial;
+        const u32 previous_generation = state.entries[id].image_gen;
         BindlessDetachEntry(state, id);
         for (u32 binding = 1; binding <= TEXTURE_BINDINGS; ++binding) {
             want[binding] = state.dummy[binding];
@@ -444,7 +425,6 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
             const std::shared_ptr<Texture>& texture =
                 texture_ptr != nullptr ? *texture_ptr : no_texture;
             if (texture_ptr != nullptr && texture) {
-                // Stable pointer to the Impl::textures map node (never a replaceable cache slot).
                 texture_node = texture_ptr;
                 storage_sp = texture->storage;
             }
@@ -465,10 +445,11 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
                             (state.requested_types_mask & (1u << static_cast<u32>(*type))) == 0) {
                             continue;
                         }
-                        ViewKey key{};
-                        if (!ViewKeyOf(*texture, s, *type, false, key)) {
+                        const DescriptorView& desc = ViewOf(*texture, s, *type, false);
+                        if (!desc.compatible) {
                             continue;
                         }
+                        const ViewKey key = desc.key;
                         eligible_for_prime = true;
                         if (s.pending_unrestricted_formats || !s.FormatListAllows(key.format)) {
                             if (!pass_open) {
@@ -491,8 +472,6 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
                             continue;
                         }
                         for (const u32 klass : {0u, 1u, 2u}) {
-                            // Float and depth-compare samplers share the views; an integer
-                            // sampler takes only an integer format.
                             if ((klass == 1) != is_integer) {
                                 continue;
                             }
@@ -508,8 +487,7 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
                             (state.requested_types_mask & (1u << static_cast<u32>(*type))) == 0) {
                             continue;
                         }
-                        ViewKey key{};
-                        if (ViewKeyOf(*texture, s, *type, false, key)) {
+                        if (ViewOf(*texture, s, *type, false).compatible) {
                             eligible_for_prime = true;
                             break;
                         }
@@ -530,9 +508,11 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
         if (any && storage_sp && storage_sp->current_layout != ReadLayoutOf(*storage_sp)) {
             impl.NoteBindlessLayoutDirty(*storage_sp);
         }
+        const bool same_image = previous_serial == serial && previous_generation == image_gen;
         for (u32 binding = 1; binding <= TEXTURE_BINDINGS; ++binding) {
             const BindlessState::WrittenEntry desired{want[binding], want_layout[binding]};
-            if (state.written[binding][id] == desired) {
+            if ((same_image || want[binding] == state.dummy[binding]) &&
+                state.written[binding][id] == desired) {
                 continue;
             }
             state.written[binding][id] = desired;
@@ -545,7 +525,6 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
     thread_local std::vector<VkWriteDescriptorSet> writes;
     writes.clear();
     if (!runs.empty()) {
-        // Merge consecutive entries of one binding into one write each.
         std::stable_sort(runs.begin(), runs.end(), [](const Run& a, const Run& b) {
             return a.binding != b.binding ? a.binding < b.binding : a.first_id < b.first_id;
         });
@@ -600,7 +579,7 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
         const u32 ca_binding =
             Shader::BindlessTextureBinding(Shader::TextureType::ColorArrayCube, 0);
         constexpr s32 RT_HINT_FLAGS =
-            0x01 /* Display */ | TexFlag::Compressible | TexFlag::LinearRenderTarget;
+            0x01  | TexFlag::Compressible | TexFlag::LinearRenderTarget;
         for (u32 id = 0; id < state.synced_count; ++id) {
             cube += state.written[cube_binding][id].view != state.dummy[cube_binding];
             d2 += state.written[d2_binding][id].view != state.dummy[d2_binding];
@@ -634,7 +613,6 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
                  writes.size());
     }
 
-    // Samplers: entry `id` is the sampler the game registered at that slot.
     thread_local std::vector<VkDescriptorImageInfo> sampler_infos;
     thread_local std::vector<std::pair<u32, u32>> sampler_runs;
     thread_local std::vector<std::pair<u32, u32>> sampler_writes;
@@ -642,6 +620,7 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
         const u32 sampler_count = static_cast<u32>((std::min<size_t>)(
             (std::max)(sampler_ids.size(), size_t{state.synced_sampler_count}),
             Shader::BINDLESS_SAMPLER_CAPACITY));
+        const auto& previous_samplers = state.synced_sampler_snapshot.Values();
         sampler_infos.clear();
         sampler_runs.clear();
         for (u32 id = 0; id < sampler_count; ++id) {
@@ -649,7 +628,10 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
             if (id != 0 && id < sampler_ids.size() && sampler_ids[id] != 0) {
                 sampler = resources.GetSampler(sampler_ids[id], false);
             }
-            if (state.written_samplers[id] == sampler) {
+            const bool same_sampler = sampler == *resources.fallback_sampler ||
+                                      (id < previous_samplers.size() && id < sampler_ids.size() &&
+                                       previous_samplers[id] == sampler_ids[id]);
+            if (same_sampler && state.written_samplers[id] == sampler) {
                 continue;
             }
             state.written_samplers[id] = sampler;
@@ -695,8 +677,6 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
 
 void DrawContext::BindlessPrime(DrawPlan& plan) {
     BindlessState& state = bindless;
-    // What a submission may create: the budget is memory and a count (a create is a pass break
-    // and an upload), so a pool of thousands of textures fills over a few frames, not at once.
     static const u64 budget_bytes = [] {
         const char* text = std::getenv("EDEN_NX2_NVN_BINDLESS_PRIME_MB");
         return (text ? std::strtoull(text, nullptr, 10) : 128ull) << 20;
@@ -728,7 +708,6 @@ void DrawContext::BindlessPrime(DrawPlan& plan) {
     }
     const auto& memory = *state.prime_memory;
     const u64 device_budget = memory.budget;
-    // Cache growth includes earlier primes. Account for planned primes too, before they allocate.
     const u64 cache_growth =
         (std::max)(impl.storage_cache_bytes, memory.storage_bytes) - memory.storage_bytes;
     const u64 device_used = memory.used + (std::max)(cache_growth, state.prime_bytes);
@@ -801,9 +780,6 @@ bool DrawContext::BindlessPrepare(DrawPlan& plan, u32 types_mask) {
     }
     BindlessSync(false, &plan);
     BindlessPrime(plan);
-    // A shader may read any entry: the images of the table must be in the layout the descriptors
-    // name. Those a render pass or a copy left in another layout are moved like any sampled image
-    // (a render target of this very draw stays: it cannot be both).
     size_t out = 0;
     for (size_t i = 0; i < impl.bindless_layout_dirty.size(); ++i) {
         std::shared_ptr<Storage>& storage = impl.bindless_layout_dirty[i];
@@ -836,8 +812,6 @@ void DrawContext::BindlessBind(PipelineBase& pipe, VkPipelineBindPoint bind_poin
     const bool track =
         bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS && pass_open && !Debug::Get().no_state_elide;
     if (bindless.dirty) {
-        // The plan created images before this draw recorded: their entries are written before
-        // the set is bound (update after bind), so this very draw reads them.
         bindless.dirty = false;
         BindlessSync(true);
     } else if (track && bound_state.TakeBindlessSet(pipe.layout, bindless.set)) {
@@ -851,4 +825,4 @@ void DrawContext::BindlessBind(PipelineBase& pipe, VkPipelineBindPoint bind_poin
                                        std::span{&set, 1}, {});
 }
 
-} // namespace Vulkan::Nvn
+}

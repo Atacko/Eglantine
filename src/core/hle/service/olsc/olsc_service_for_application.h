@@ -25,4 +25,4 @@ private:
     bool initialized{};
 };
 
-} // namespace Service::OLSC
+}

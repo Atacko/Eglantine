@@ -13,13 +13,12 @@
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
+#include <vector>
 
 #include "video_core/nx2_perf.h"
 
 namespace Tegra {
 
-// Semaphore reduction ops (ADD, MIN, MAX, INC, DEC, AND, OR, XOR) shared by QMD releases and the
-// compute report semaphore.
 inline std::uint32_t ReduceSemaphore(std::uint32_t op, bool is_signed, std::uint32_t value,
                                      std::uint32_t payload) {
     switch (op) {
@@ -36,21 +35,15 @@ inline std::uint32_t ReduceSemaphore(std::uint32_t op, bool is_signed, std::uint
     }
 }
 
-// Native QMD 3.0 dependency scheduling; nonempty grids require a dispatch backend.
 class NativeQmdScheduler {
 public:
     using Word = std::uint32_t;
     using Address = std::uint64_t;
     using Descriptor = std::array<Word, 64>;
     struct RejectShaderDispatch { bool operator()(const Descriptor&) const { return false; } };
-    // Optional diagnostics: called with "load"/"count"/"defer"/"run" events.
     std::function<void(std::string_view, Address, std::int32_t)> trace;
-    // Optional diagnostics: called with the QMD, slot and raw words of a release it skips.
     std::function<void(Address, std::size_t, std::span<const Word, 4>)> skipped_release;
     bool nx2_perf = VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::QmdScratch);
-    // QMD V03_00 release flags: 7:0 address high, 19 membar, 22:20 reduction op, 23 enable,
-    // 25:24 reduction format, 26 reduction enable, 28:27 non-blocking interrupt, 29 64-bit
-    // payload, 31:30 structure size (0 four words with timestamp, 1 one word, 2 two words).
     static bool IsDecodableRelease(Word flags) {
         const Word size = flags >> 30;
         if (flags & (1U << 29)) return false;
@@ -75,7 +68,6 @@ public:
             auto& cached = state_cache[(request.address >> 8) % state_cache.size()];
             State* found = cache_states && cached.address == request.address ? cached.state : nullptr;
             if (!found && states.size() >= 4096 && !states.contains(request.address)) {
-                // Finished QMDs with nothing deferred are only history, drop them instead of stalling.
                 if (cache_states) state_cache.fill({});
                 std::erase_if(states, [](const auto& entry) {
                     return entry.second.completed && entry.second.deferred == 0;
@@ -119,13 +111,9 @@ public:
             }
             if (!state.loaded || !state.scheduled || state.completed || state.dependencies > 0) continue;
             if (state.dependencies < 0) return "QMD dependency underflow";
-            // The SDK patches release payloads while a scheduled QMD is
-            // waiting for its remaining dependencies. Fetch them at execution.
             if (!just_loaded && !read(request.address, state.descriptor)) return "unmapped QMD";
             const auto qmd = state.descriptor;
             if ((qmd[18] & 0xff) != 0x30 || (qmd[4] & 0x100)) return "unsupported QMD version or queue";
-            // A program Eden can't run is skipped, but the QMD still completes: its releases
-            // are what other queues and the CPU wait on (the console never fails a launch).
             const bool dispatched = !(qmd[12] && (qmd[13] & 0xffff) && (qmd[14] & 0xffff)) || dispatch(qmd);
             if (!dispatched) error = "native shader dispatch required";
             if (trace) trace("run", request.address, dispatched ? 1 : 0);
@@ -134,7 +122,6 @@ public:
                 const Word base = ReleaseSlots[slot];
                 const Word flags = qmd[base + 1];
                 if (!(flags & (1U << 23))) continue;
-                // Skip only this slot: the others are what other queues and the CPU wait on.
                 if (!IsDecodableRelease(flags)) {
                     if (skipped_release) skipped_release(request.address, slot, std::span<const Word, 4>{&qmd[base], 4});
                     if (error.empty()) error = "unsupported QMD release format";
@@ -153,9 +140,41 @@ public:
         }
         return error;
     }
+
+    struct SavedState {
+        Address address;
+        Descriptor descriptor;
+        std::int32_t dependencies;
+        std::int32_t deferred;
+        std::uint8_t loaded;
+        std::uint8_t scheduled;
+        std::uint8_t completed;
+        std::uint8_t reserved[5];
+    };
+    static std::vector<SavedState> SnapshotStates() {
+        std::vector<SavedState> out;
+        out.reserve(states.size());
+        for (const auto& [address, state] : states) {
+            out.push_back({address, state.descriptor, state.dependencies, state.deferred,
+                           std::uint8_t(state.loaded), std::uint8_t(state.scheduled),
+                           std::uint8_t(state.completed), {}});
+        }
+        return out;
+    }
+    static void RestoreStates(const std::vector<SavedState>& saved) {
+        state_cache.fill({});
+        states.clear();
+        for (const auto& s : saved) {
+            states[s.address] = {s.descriptor, s.dependencies, s.deferred, s.loaded != 0,
+                                 s.scheduled != 0, s.completed != 0};
+        }
+    }
+    static std::size_t PendingStates(const std::vector<SavedState>& saved) {
+        return std::size_t(std::count_if(saved.begin(), saved.end(), [](const SavedState& s) {
+            return (s.scheduled && !s.completed) || s.deferred != 0;
+        }));
+    }
 private:
-    // Release slots (address low, flags | address high, payload). NVN2 patches a third one at
-    // word 52 for queue syncs (e.g. a compute queue releasing a semaphore another queue waits on).
     static constexpr std::array<Word, 3> ReleaseSlots{24, 28, 52};
 
     struct State {
@@ -166,16 +185,11 @@ private:
         bool scheduled{};
         bool completed{};
     };
-    // One table for every channel: a QMD's dependency counter is state of the QMD itself, and
-    // title 1 schedules a QMD on one channel while another decrements it (a decrement that
-    // arrived first was kept by the other channel's scheduler and the QMD never launched).
     static inline std::unordered_map<Address, State> states;
-    // No default member initializers: clang rejects using them (fill({})) inside the class.
-    // Value-initialization ({}) zeroes both members.
     struct CachedState {
         Address address;
         State* state;
     };
     static inline std::array<CachedState, 64> state_cache{};
 };
-} // namespace Tegra
+}

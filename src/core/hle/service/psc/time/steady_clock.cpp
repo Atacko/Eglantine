@@ -113,4 +113,4 @@ Result SteadyClock::GetInternalOffset(Out<s64> out_internal_offset) {
     R_SUCCEED();
 }
 
-} // namespace Service::PSC::Time
+}

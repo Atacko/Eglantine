@@ -49,4 +49,4 @@ private:
     std::shared_ptr<AudioCore::AudioOut::Manager> impl;
 };
 
-} // namespace Service::Audio
+}

@@ -9,13 +9,10 @@
 
 #pragma once
 
-// yuzu data directories
-
 #define EDEN_DIR "eglantine"
 #define EDEN_LEGACY_DIR "eden"
 #define PORTABLE_DIR "user"
 
-// Sub-directories contained within a yuzu data directory
 #define AMIIBO_DIR "amiibo"
 #define CACHE_DIR "cache"
 #define CONFIG_DIR "config"
@@ -36,14 +33,12 @@
 #define TAS_DIR "tas"
 #define ICONS_DIR "icons"
 
-// Compatibility with other emulators
 #define CITRON_DIR "citron"
 #define SUDACHI_DIR "sudachi"
 #define YUZU_DIR "yuzu"
 #define SUYU_DIR "suyu"
 #define RYUJINX_DIR "Ryujinx"
 
-// yuzu-specific files
-#define LOG_FILE "eden_log.txt"
+#define LOG_FILE "eglantine_log.txt"
 #define LOSSLESS_DLL_FILE "Lossless.dll"
 #define LOSSLESS_CACHE_FILE "lsfg_spirv.cache"

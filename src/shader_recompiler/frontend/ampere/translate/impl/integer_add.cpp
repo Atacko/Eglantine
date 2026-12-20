@@ -41,7 +41,6 @@ void TranslatorVisitor::IADD3(const Instruction& insn) {
     const u32 in1 = insn.Bits(87, 4);
     const u32 in2 = insn.Bits(77, 4);
 
-    // Fast path: modulo-2^32 addition/subtraction with no carry-in and no carry-out.
     if (!extended && out1 == 7U && out2 == 7U) {
         std::optional<IR::U32> pos;
         std::optional<IR::U32> neg;
@@ -71,8 +70,6 @@ void TranslatorVisitor::IADD3(const Instruction& insn) {
         return;
     }
 
-    // Carry-producing / extended (.X) path: compute exact 34-bit unsigned sum over inverted
-    // inputs + carry-in (or +ones when not extended).
     const bool need_carry = out1 != 7U || out2 != 7U;
     std::optional<IR::U32> sum;
     std::optional<IR::U1> single_carry;
@@ -265,4 +262,4 @@ void TranslatorVisitor::IMNMX(const Instruction& insn) {
     }
 }
 
-} // namespace Shader::Ampere
+}

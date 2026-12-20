@@ -7,7 +7,7 @@
 
 #ifdef VULKAN
 #define VERTEX_ID gl_VertexIndex
-#else // ^^^ Vulkan ^^^ // vvv OpenGL vvv
+#else
 #define VERTEX_ID gl_VertexID
 #endif
 

@@ -77,7 +77,6 @@ struct Fixture {
     }
 };
 
-// Access chains whose result points into a storage buffer vector of 'components' words.
 size_t VectorAccessChains(const std::vector<u32>& code, u32 components) {
     std::set<u32> uints;
     for (const auto& op : Instructions(code, spv::Op::OpTypeInt)) {
@@ -110,7 +109,7 @@ IR::Value CbufVector(IR::IREmitter& ir, u32 words) {
     return words == 2 ? ir.CompositeConstruct(word(0), word(1))
                       : ir.CompositeConstruct(word(0), word(1), word(2), word(3));
 }
-} // namespace
+}
 
 TEST_CASE("Storage vector accesses use the vector view only where its index is exact",
           "[video_core][spirv][storage_alignment]") {
@@ -163,7 +162,6 @@ TEST_CASE("Storage vector accesses use the vector view only where its index is e
 
 TEST_CASE("Global vector accesses read words from the buffer the address falls in",
           "[video_core][spirv][storage_alignment]") {
-    // The NVN storage descriptor path needs descriptor aliasing, as before.
     for (const bool aliasing : {true}) {
         for (const u32 alignment : {4U, 8U, 16U}) {
             CAPTURE(aliasing, alignment);
@@ -187,10 +185,8 @@ TEST_CASE("Global vector accesses read words from the buffer the address falls i
             ir.WriteGlobal128(address(0x58), vector4);
             const auto code = fixture.Emit("global-align" + std::to_string(alignment) +
                                            (aliasing ? "-alias" : "-noalias"));
-            // Each vector function looks in both buffers.
             CHECK(VectorAccessChains(code, 2) == (aliasing && alignment >= 8 ? 4U : 0U));
             CHECK(VectorAccessChains(code, 4) == (aliasing && alignment >= 16 ? 4U : 0U));
-            // The split functions search the buffers themselves.
             const size_t word_calls = 0;
             CHECK(Instructions(code, spv::Op::OpFunctionCall).size() == 4 + word_calls);
         }

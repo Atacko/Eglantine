@@ -20,4 +20,4 @@ public:
     ~IFirmwareDebugSettingsServer() override;
 };
 
-} // namespace Service::Set
+}

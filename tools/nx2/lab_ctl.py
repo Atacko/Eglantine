@@ -81,7 +81,6 @@ def wait_frames(diag, count, timeout):
         time.sleep(0.25)
 
 
-# --- ablate.txt -------------------------------------------------------------------------------
 
 def ablated(diag):
     keys = []
@@ -100,7 +99,6 @@ def set_ablated(diag, keys):
     write_atomic(path, "\n".join(kept + [f"key {key}" for key in dict.fromkeys(keys)]) + "\n")
 
 
-# --- images -----------------------------------------------------------------------------------
 
 def load_rgb(path):
     """(width, height, bytes RGB) of a TGA capture (uncompressed 24/32 bit) or any PIL image."""
@@ -115,11 +113,11 @@ def load_rgb(path):
         pixels = data[18 + id_length:18 + id_length + width * height * step]
         rgb = bytearray(width * height * 3)
         rgb[0::3], rgb[1::3], rgb[2::3] = pixels[2::step], pixels[1::step], pixels[0::step]
-        if not descriptor & 0x20:  # rows bottom to top
+        if not descriptor & 0x20:
             stride = width * 3
             rgb = b"".join(rgb[row * stride:(row + 1) * stride] for row in reversed(range(height)))
         return width, height, bytes(rgb)
-    from PIL import Image  # other formats only
+    from PIL import Image
     image = Image.open(path).convert("RGB")
     return image.width, image.height, image.tobytes()
 
@@ -130,7 +128,6 @@ def stats(path):
     result = {}
     for name, offset in (("r", 0), ("g", 1), ("b", 2)):
         result[name] = round(sum(rgb[offset::3]) / (255 * total), 4)
-    # Central half, where the 3D scene is and the UI mostly is not.
     rows = range(height // 4, height * 3 // 4)
     stride = width * 3
     central = b"".join(rgb[row * stride + width // 4 * 3:row * stride + width * 3 // 4 * 3] for row in rows)
@@ -158,7 +155,6 @@ def capture(diag, settle, out, timeout):
     """Waits `settle` frames, asks for a draw-list capture and returns (id, tsv, tga, stats)."""
     if settle:
         wait_frames(diag, settle, timeout)
-    # Capture numbers restart with each run: new files are told apart by when they were written.
     started = time.time() - 0.5
     def fresh(name):
         try:
@@ -180,7 +176,6 @@ def capture(diag, settle, out, timeout):
             sys.exit("timed out waiting for the capture (is the game presenting frames?)")
         time.sleep(0.2)
     tga = os.path.join(diag, shot)
-    # The screenshot is written by a callback: wait until its size settles.
     size = -1
     while size != os.path.getsize(tga):
         size = os.path.getsize(tga)
@@ -190,7 +185,6 @@ def capture(diag, settle, out, timeout):
     return number, tsv, tga, stats(tga)
 
 
-# --- draw lists -------------------------------------------------------------------------------
 
 def drawlist(path):
     with open(path, encoding="utf-8") as file:
@@ -199,7 +193,6 @@ def drawlist(path):
     return [dict(zip(header, line.split("\t"))) for line in lines[1:]]
 
 
-# --- commands ---------------------------------------------------------------------------------
 
 def command_launch(args):
     os.makedirs(args.diag_dir, exist_ok=True)
@@ -230,8 +223,6 @@ def command_launch(args):
                                stderr=subprocess.STDOUT, start_new_session=True, cwd=REPO)
     write_atomic(os.path.join(args.diag_dir, "emulator.pid"), str(process.pid))
     if args.max_seconds:
-        # A watchdog, so a forgotten run does not keep the GPU busy: kills the process group after
-        # that long unless the emulator is already gone.
         subprocess.Popen(["/bin/sh", "-c", f"sleep {args.max_seconds}; kill -TERM -{process.pid} 2>/dev/null; "
                           f"sleep 10; kill -KILL -{process.pid} 2>/dev/null"], start_new_session=True,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -299,8 +290,6 @@ def command_capture(args):
     print(json.dumps(result))
 
 
-# Switch buttons as the SDL frontend maps them (sdl2-config.ini, player 0 defaults), and the left
-# stick on the arrow keys.
 BUTTONS = {"a": 4, "b": 22, "x": 29, "y": 27, "l": 9, "r": 11, "zl": 20, "zr": 26, "plus": 16,
            "minus": 17, "dleft": 30, "dup": 31, "dright": 5, "up": 82, "down": 81, "left": 80,
            "right": 79}
@@ -317,7 +306,6 @@ def command_press(args):
         for _ in range(int(count or 1)):
             lines.append(f"{code} {args.hold}")
     path = os.path.join(args.diag_dir, "keys.txt")
-    # Taps of one key in a row need a gap: each is sent as its own file once the last is taken.
     for line in lines:
         deadline = time.time() + 10
         while os.path.exists(path):
@@ -341,7 +329,6 @@ def command_drawlist(args):
             sys.exit("no draw lists")
         args.number = max(numbers)
     rows = drawlist(os.path.join(args.diag_dir, f"draw-list-{args.number}.tsv"))
-    # Consecutive rows with the same programs and target are folded into one line.
     previous, run = None, 0
     def flush():
         if previous:

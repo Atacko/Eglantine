@@ -14,4 +14,4 @@ public:
     ~IStopperObject() override;
 };
 
-} // namespace Service::OLSC
+}

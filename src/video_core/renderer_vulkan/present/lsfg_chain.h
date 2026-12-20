@@ -84,4 +84,4 @@ private:
     LsfgGenerate generate;
 };
 
-} // namespace Vulkan
+}

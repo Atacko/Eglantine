@@ -1,0 +1,30 @@
+---
+title: "ADR 0014: Kernel compatibility deviations"
+sidebar_label: "0014 Kernel deviations"
+---
+
+# ADR 0014: Kernel compatibility deviations
+
+- Status: Accepted
+- Date: 2026-12-17
+
+## Context
+
+A few kernel values and address-key behaviours intentionally differ from the
+official kernel or are kept for compatibility while applets are not debugged.
+
+## Decision
+
+The 8 GB memory arrangement reports 562 MiB for applet development memory even
+though the real kernel reports 2193 MiB, because applet debugging is not
+supported here.
+
+`IsKernelAddressKey` is deleted; kernel address-key checks use
+`KThread::GetAddressKeyIsKernel()` instead of the deviation noted in the old
+address-key helper.
+
+`KThread::SetUserAddressKey` intentionally deviates from the official kernel
+implementation as part of the emulator's address-key handling.
+
+The `KSharedMemory` continuous sysmodule-pool mapping shortcut is tracked in
+issue #1064.

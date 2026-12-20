@@ -11,4 +11,4 @@ struct PowerStatus {
 };
 
 PowerStatus GetPowerStatus();
-} // namespace Common
+}

@@ -34,4 +34,4 @@ void TranslatorVisitor::PSETP(u64 insn) {
     ir.SetPred(pset.dest_pred_a, result_a);
     ir.SetPred(pset.dest_pred_b, result_b);
 }
-} // namespace Shader::Maxwell
+}

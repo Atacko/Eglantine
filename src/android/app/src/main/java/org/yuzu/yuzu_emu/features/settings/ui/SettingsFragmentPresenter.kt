@@ -59,7 +59,6 @@ class SettingsFragmentPresenter(
 
     private val context get() = YuzuApplication.appContext
 
-    // Extension for altering settings list based on each setting's properties
     fun ArrayList<SettingsItem>.add(key: String) {
         val item = SettingsItem.settingsItems[key]!!
         if (settingsViewModel.game != null && !item.setting.isSwitchable) {
@@ -152,7 +151,6 @@ class SettingsFragmentPresenter(
             .toSet()
     }
 
-    // Allows you to show/hide abstract settings based on the paired setting key
     private fun ArrayList<SettingsItem>.addAbstract(item: SettingsItem) {
         val pairedSettingKey = item.setting.pairedSettingKey
         if (pairedSettingKey.isNotEmpty()) {
@@ -527,7 +525,6 @@ class SettingsFragmentPresenter(
         }
     }
 
-    // TODO(crueter): sub-submenus?
     private fun addGraphicsSettings(sl: ArrayList<SettingsItem>) {
         sl.apply {
             add(IntSetting.RENDERER_RESOLUTION.key)
@@ -633,7 +630,6 @@ class SettingsFragmentPresenter(
             add(BooleanSetting.SHOW_DEVICE_MODEL.key)
             add(BooleanSetting.SHOW_GPU_MODEL.key)
 
-            // the Build.SOC_MODEL API is 31+ only
             if (Build.VERSION.SDK_INT >= 31) {
                 add(BooleanSetting.SHOW_SOC_MODEL.key)
             }
@@ -795,8 +791,6 @@ class SettingsFragmentPresenter(
     }
 
     private fun addFreedrenoSettings(sl: ArrayList<SettingsItem>) {
-        // No additional settings needed here - the SubmenuSetting handles navigation
-        // This method is kept for consistency with other menu sections
     }
 
     private fun addAppletSettings(sl: ArrayList<SettingsItem>) {
@@ -952,7 +946,6 @@ class SettingsFragmentPresenter(
 
             val styleIndex = NativeInput.getStyleIndex(playerIndex)
 
-            // Buttons
             when (styleIndex) {
                 NpadStyleIndex.Fullkey,
                 NpadStyleIndex.Handheld,
@@ -1006,7 +999,6 @@ class SettingsFragmentPresenter(
                 }
 
                 else -> {
-                    // No-op
                 }
             }
 
@@ -1023,11 +1015,9 @@ class SettingsFragmentPresenter(
                 }
 
                 else -> {
-                    // No-op
                 }
             }
 
-            // Left stick
             when (styleIndex) {
                 NpadStyleIndex.Fullkey,
                 NpadStyleIndex.Handheld,
@@ -1046,11 +1036,9 @@ class SettingsFragmentPresenter(
                 }
 
                 else -> {
-                    // No-op
                 }
             }
 
-            // Right stick
             when (styleIndex) {
                 NpadStyleIndex.Fullkey,
                 NpadStyleIndex.Handheld,
@@ -1069,11 +1057,9 @@ class SettingsFragmentPresenter(
                 }
 
                 else -> {
-                    // No-op
                 }
             }
 
-            // L/R, ZL/ZR, and SL/SR
             when (styleIndex) {
                 NpadStyleIndex.Fullkey,
                 NpadStyleIndex.Handheld -> {
@@ -1168,7 +1154,6 @@ class SettingsFragmentPresenter(
                 }
 
                 else -> {
-                    // No-op
                 }
             }
 
@@ -1244,7 +1229,6 @@ class SettingsFragmentPresenter(
         }
     }
 
-    // Convenience function for creating AbstractIntSettings for modifier range/stick range/stick deadzones
     private fun getStickIntSettingFromParam(
         playerIndex: Int,
         paramName: String,

@@ -96,7 +96,6 @@ bool NpadAbstractBatteryHandler::GetNewBatteryState() {
         }
         const auto power_info = abstract_pad->power_info;
         if (power_info.battery_level > Core::HID::NpadBatteryLevel::Full) {
-            // Abort
             continue;
         }
 
@@ -114,7 +113,6 @@ bool NpadAbstractBatteryHandler::GetNewBatteryState() {
 
         if (abstract_pad->internal_flags.is_battery_low_ovln_required) {
             if (abstract_pad->interface_type == Core::HID::NpadInterfaceType::Rail) {
-                // TODO
             }
             abstract_pad->internal_flags.is_battery_low_ovln_required.Assign(false);
         }
@@ -198,4 +196,4 @@ void NpadAbstractBatteryHandler::HasLeftRightBattery(bool& has_left, bool& has_r
     }
 }
 
-} // namespace Service::HID
+}

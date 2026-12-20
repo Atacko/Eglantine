@@ -31,7 +31,6 @@ static inline bool CanExchange(const HostLoc a, const HostLoc b) noexcept {
     return HostLocIsGPR(a) && HostLocIsGPR(b);
 }
 
-// Minimum number of bits required to represent a type
 static inline size_t GetBitWidth(const IR::Type type) noexcept {
     switch (type) {
     case IR::Type::U1:
@@ -47,9 +46,8 @@ static inline size_t GetBitWidth(const IR::Type type) noexcept {
     case IR::Type::U128:
         return 128;
     case IR::Type::NZCVFlags:
-        return 32;  // TODO: Update to 16 when flags optimization is done
+        return 32;
     default:
-        // A32REG A32EXTREG A64REG A64VEC COPROCINFO COND VOID TABLE ACCTYPE OPAQUE
         UNREACHABLE();
     }
 }
@@ -167,21 +165,18 @@ IR::AccType Argument::GetImmediateAccType() const noexcept {
     return value.GetAccType();
 }
 
-/// Is this value currently in a GPR?
 bool Argument::IsInGpr(RegAlloc& reg_alloc) const noexcept {
     if (IsImmediate())
         return false;
     return HostLocIsGPR(*reg_alloc.ValueLocation(value.GetInst()));
 }
 
-/// Is this value currently in a XMM?
 bool Argument::IsInXmm(RegAlloc& reg_alloc) const noexcept {
     if (IsImmediate())
         return false;
     return HostLocIsXMM(*reg_alloc.ValueLocation(value.GetInst()));
 }
 
-/// Is this value currently in memory?
 bool Argument::IsInMemory(RegAlloc& reg_alloc) const noexcept {
     if (IsImmediate())
         return false;
@@ -217,7 +212,6 @@ void RegAlloc::RegisterPseudoOperation(const IR::Inst* inst) noexcept {
         auto const arg = inst->GetArg(i);
         if (!arg.IsImmediate() && !IsValuelessType(arg.GetType())) {
             if (auto const loc = ValueLocation(arg.GetInst())) {
-                // May not necessarily have a value (e.g. CMP variant of Sub32).
                 LocInfo(*loc).AddArgReference();
             }
         }
@@ -351,10 +345,9 @@ void RegAlloc::HostCall(
         if (args[i]) {
             UseScratch(code, *args[i], args_hostloc[i]);
         } else {
-            ScratchGpr(code, args_hostloc[i]); // TODO: Force spill
+            ScratchGpr(code, args_hostloc[i]);
         }
     }
-    // Must match with with ScratchImpl
     for (size_t i = 0; i < other_caller_save.size(); ++i) {
         if (other_caller_save[i]) {
             MoveOutOfTheWay(code, HostLoc(i));
@@ -363,7 +356,6 @@ void RegAlloc::HostCall(
     }
     for (size_t i = 0; i < args.size(); i++) {
         if (args[i] && !args[i]->get().IsVoid()) {
-            // LLVM puts the burden of zero-extension of 8 and 16 bit values on the caller instead of the callee
             const Xbyak::Reg64 reg = HostLocToReg64(args_hostloc[i]);
             switch (args[i]->get().GetType()) {
             case IR::Type::U8:
@@ -376,7 +368,7 @@ void RegAlloc::HostCall(
                 code.mov(reg.cvt32(), reg.cvt32());
                 break;
             case IR::Type::U64:
-                break; //no op
+                break;
             default:
                 UNREACHABLE();
             }
@@ -399,80 +391,55 @@ void RegAlloc::ReleaseStackSpace(BlockOfCode& code, const size_t stack_space) {
 }
 
 HostLoc RegAlloc::SelectARegister(std::bitset<32> desired_locations) const noexcept {
-    // TODO(lizzie): Overspill causes issues (reads to 0 and such) on some games, I need to make a testbench
-    // to later track this down - however I just modified the LRU algo so it prefers empty registers first
-    // we need to test high register pressure (and spills, maybe 32 regs?)
     static_assert(size_t(HostLoc::FirstSpill) >= 32);
-    // Selects the best location out of the available locations.
-    // NOTE: Using last is BAD because new REX prefix for each insn using the last regs
-    // TODO: Actually do LRU or something. Currently we just try to pick something without a value if possible.
     auto min_lru_counter = size_t(-1);
-    auto it_candidate = HostLoc::FirstSpill; //default fallback if everything fails
+    auto it_candidate = HostLoc::FirstSpill;
     auto it_rex_candidate = HostLoc::FirstSpill;
     auto it_empty_candidate = HostLoc::FirstSpill;
     for (HostLoc i = HostLoc(0); i < HostLoc(desired_locations.size()); i = HostLoc(size_t(i) + 1)) {
         if (desired_locations.test(size_t(i))) {
             auto const& loc_info = LocInfo(i);
             DEBUG_ASSERT(i != ABI_JIT_PTR);
-            // Abstain from using upper registers unless absolutely nescesary
             if (loc_info.IsLocked()) {
-                // skip, not suitable for allocation
-            // While R13 and R14 are technically available, we avoid allocating for them
-            // at all costs, because theoretically skipping them is better than spilling
-            // all over the place - i also fixes bugs with high reg pressure
-            // %rbp must not be trashed, so skip it as well
             } else if (i == HostLoc::RBP || (i >= HostLoc::R13 && i <= HostLoc::R15)) {
-                // skip, do not touch
-            // Intel recommends to reuse registers as soon as they're overwritable (DO NOT SPILL)
             } else if (loc_info.IsEmpty()) {
                 it_empty_candidate = i;
                 break;
-            // No empty registers for some reason (very evil) - just do normal LRU
             } else if (loc_info.lru_counter < min_lru_counter) {
-                // Otherwise a "quasi"-LRU
                 min_lru_counter = loc_info.lru_counter;
                 if (i >= HostLoc::R8 && i <= HostLoc::R15) {
                     it_rex_candidate = i;
                 } else {
                     it_candidate = i;
                 }
-                // There used to be a break here - DO NOT BREAK away you MUST
-                // evaluate ALL of the registers BEFORE making a decision on when to take
-                // otherwise reg pressure will get high and bugs will seep :)
-                // TODO(lizzie): Investigate these god awful annoying reg pressure issues
             }
         }
     }
-    // Final resolution goes as follows:
-    // 1 => Try an empty candidate
-    // 2 => Try normal candidate (no REX prefix)
-    // 3 => Try using a REX prefixed one
-    // We avoid using REX-addressable registers because they add +1 REX prefix which
-    // do we really need? The trade-off may not be worth it.
     auto const it_final = it_empty_candidate != HostLoc::FirstSpill
         ? it_empty_candidate : it_candidate != HostLoc::FirstSpill
         ? it_candidate : it_rex_candidate;
     ASSERT(it_final != HostLoc::FirstSpill && "All candidate registers have already been allocated");
-    // Evil magic - increment LRU counter (will wrap at 256)
     const_cast<RegAlloc*>(this)->LocInfo(HostLoc(it_final)).lru_counter++;
     return HostLoc(it_final);
 }
 
 std::optional<HostLoc> RegAlloc::ValueLocation(const IR::Inst* value) const noexcept {
-    for (size_t i = 0; i < hostloc_info.size(); i++)
+    const auto hint = definition_locations[value->GetName() % definition_locations.size()];
+    if (hostloc_info[size_t(hint)].ContainsValue(value)) {
+        return hint;
+    }
+    for (size_t i = 0; i < hostloc_info.size(); ++i) {
         if (hostloc_info[i].ContainsValue(value)) {
-            //for (size_t j = 0; j < hostloc_info.size(); ++j)
-            //    ASSERT((i == j || !hostloc_info[j].ContainsValue(value)) && "duplicate defs");
             return HostLoc(i);
         }
+    }
     return std::nullopt;
 }
 
-// The checks that scan every location for def_inst are debug-only: per IR instruction they cost as
-// much as the rest of register allocation.
 void RegAlloc::DefineValueImpl(BlockOfCode&, IR::Inst* def_inst, HostLoc host_loc) {
     DEBUG_ASSERT(!ValueLocation(def_inst) && "def_inst has already been defined");
     LocInfo(host_loc).AddValue(host_loc, def_inst);
+    definition_locations[def_inst->GetName() % definition_locations.size()] = host_loc;
     DEBUG_ASSERT(*ValueLocation(def_inst) == host_loc);
 }
 
@@ -534,23 +501,6 @@ void RegAlloc::SpillRegister(BlockOfCode& code, HostLoc loc) {
 }
 
 HostLoc RegAlloc::FindFreeSpill([[maybe_unused]] bool is_xmm) const noexcept {
-    // TODO(lizzie): Ok, Windows hates XMM spills, this means less perf for windows
-    // but it's fine anyways. We can find other ways to cheat it later - but which?!?!
-    // we should NOT save xmm each block entering... MAYBE xbyak has a bug on start/end?
-    // TODO(lizzie): This needs to be investigated further later.
-    // Do not spill XMM into other XMM silly
-    /*if (!is_xmm) {
-        // TODO(lizzie): Using lower (xmm0 and such) registers results in issues/crashes - INVESTIGATE WHY
-        // Intel recommends to spill GPR onto XMM registers IF POSSIBLE
-        // TODO(lizzie): Issues on DBZ, theory: Scratch XMM not properly restored after a function call?
-        // Must sync with ABI registers (except XMM0, XMM1 and XMM2)
-        for (size_t i = size_t(HostLoc::XMM15); i >= size_t(HostLoc::XMM3); --i)
-            if (const auto loc = HostLoc(i); LocInfo(loc).IsEmpty())
-                return loc;
-    }*/
-    // TODO: Doing this would mean saving XMM on each call... need to benchmark the benefits
-    // of spilling on XMM versus the potential cost of using XMM registers.....
-    // Otherwise go to stack spilling
     for (size_t i = size_t(HostLoc::FirstSpill); i < hostloc_info.size(); ++i)
         if (const auto loc = HostLoc(i); LocInfo(loc).IsEmpty())
             return loc;
@@ -681,4 +631,4 @@ void RegAlloc::EmitExchange(BlockOfCode& code, const HostLoc a, const HostLoc b)
     code.xchg(HostLocToReg64(a), HostLocToReg64(b));
 }
 
-}  // namespace Dynarmic::Backend::X64
+}

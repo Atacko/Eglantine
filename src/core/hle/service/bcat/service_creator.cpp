@@ -64,4 +64,4 @@ Result IServiceCreator::CreateDeliveryCacheStorageServiceWithApplicationId(
     R_SUCCEED();
 }
 
-} // namespace Service::BCAT
+}

@@ -47,7 +47,6 @@ static inline u64 ParseIsoTimestamp(const std::string& iso) {
 #endif
 }
 
-// `text` lowercased when it is a 40-character commit hash, else empty.
 static std::string LowercaseSha(std::string text) {
     if (text.size() != 40 ||
         !std::ranges::all_of(text, [](unsigned char ch) { return std::isxdigit(ch); })) {
@@ -243,9 +242,6 @@ struct ReleasesJson {
     int status{};
 };
 
-// GitHub lists releases newest first by creation, and rolling builds are recreated on every build,
-// so tagged releases can sit several pages down. Every page is read: a list cut short could hide
-// the newest tag.
 ReleasesJson FetchReleasesJson() {
     constexpr int per_page = 100;
     constexpr int max_pages = 10;
@@ -261,8 +257,6 @@ ReleasesJson FetchReleasesJson() {
             LOG_WARNING(Common, "Failed to get page {} of the releases", page);
             return {.status = response.status};
         }
-        // A body that is not a release list, such as a proxy's error page, fails the check instead
-        // of reading as one that found no update.
         auto json = nlohmann::json::parse(*response.body, nullptr, false);
         if (!json.is_array()) {
             LOG_WARNING(Common, "Releases response is not a JSON array");
@@ -282,7 +276,7 @@ ReleasesJson FetchReleasesJson() {
     return result;
 }
 
-} // namespace
+}
 
 TagList GetTags(std::string_view prefix) {
     const auto url = fmt::format("https://{}", Common::g_build_auto_update_api);
@@ -368,7 +362,6 @@ static std::string StringAt(const nlohmann::json& json, const char* key) {
                                                        : std::string{};
 }
 
-// The commit hash in an object with a "sha" key, lowercased, when it is 40 hex characters.
 static std::optional<std::string> CommitSha(const nlohmann::json& commit) {
     if (!commit.contains("sha") || !commit["sha"].is_string())
         return std::nullopt;
@@ -438,7 +431,6 @@ std::vector<std::string> RecentBranchesFromActivityJson(const std::string_view& 
     if (!parsed.is_array())
         return {};
 
-    // Newest first: a branch's first entry tells whether it still exists.
     for (const auto& activity : parsed) {
         if (names.size() >= limit)
             break;
@@ -484,4 +476,4 @@ std::vector<Commit> CommitsFromJson(const std::string_view& json) {
     return commits;
 }
 
-} // namespace Common::Net
+}

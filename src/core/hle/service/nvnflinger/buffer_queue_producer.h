@@ -4,8 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-FileCopyrightText: Copyright 2014 The Android Open Source Project
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Parts of this implementation were based on:
-// https://cs.android.com/android/platform/superproject/+/android-5.1.1_r38:frameworks/native/include/gui/BufferQueueProducer.h
 
 #pragma once
 
@@ -28,15 +26,15 @@ namespace Kernel {
 class KernelCore;
 class KEvent;
 class KReadableEvent;
-} // namespace Kernel
+}
 
 namespace Service::KernelHelpers {
 class ServiceContext;
-} // namespace Service::KernelHelpers
+}
 
 namespace Service::Nvidia::NvCore {
 class NvMap;
-} // namespace Service::Nvidia::NvCore
+}
 
 namespace Service::android {
 
@@ -92,4 +90,4 @@ private:
     Service::Nvidia::NvCore::NvMap& nvmap;
 };
 
-} // namespace Service::android
+}

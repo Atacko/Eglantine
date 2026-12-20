@@ -8,12 +8,10 @@
 
 namespace Dynarmic::A32 {
 
-// BKPT #<imm16>
-bool TranslatorVisitor::arm_BKPT(Cond cond, Imm<12> /*imm12*/, Imm<4> /*imm4*/) {
+bool TranslatorVisitor::arm_BKPT(Cond cond, Imm<12> , Imm<4> ) {
     if (cond != Cond::AL && !options.define_unpredictable_behaviour) {
         return UnpredictableInstruction();
     }
-    // UNPREDICTABLE: The instruction executes conditionally.
 
     if (!ArmConditionPassed(cond)) {
         return true;
@@ -22,7 +20,6 @@ bool TranslatorVisitor::arm_BKPT(Cond cond, Imm<12> /*imm12*/, Imm<4> /*imm4*/) 
     return RaiseException(Exception::Breakpoint);
 }
 
-// SVC<c> #<imm24>
 bool TranslatorVisitor::arm_SVC(Cond cond, Imm<24> imm24) {
     if (!ArmConditionPassed(cond)) {
         return true;
@@ -36,9 +33,8 @@ bool TranslatorVisitor::arm_SVC(Cond cond, Imm<24> imm24) {
     return false;
 }
 
-// UDF<c> #<imm16>
 bool TranslatorVisitor::arm_UDF() {
     return UndefinedInstruction();
 }
 
-}  // namespace Dynarmic::A32
+}

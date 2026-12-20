@@ -61,4 +61,4 @@ void Event::ClearEvents() {
     events_signalled[3] = false;
 }
 
-} // namespace AudioCore
+}

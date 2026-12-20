@@ -71,11 +71,9 @@ private:
     void ReloadDiskShaderCache(u64 program_id);
 
 private:
-    // Window management
     std::unique_ptr<EmuWindow_Android> m_window;
     ANativeWindow* m_native_window{};
 
-    // Core emulation
     Core::System m_system;
     InputCommon::InputSubsystem m_input_subsystem;
     Core::PerfStatsResults m_perf_stats{};
@@ -89,14 +87,11 @@ private:
     int m_applet_id{1};
     std::optional<u64> m_pending_shader_cache_title;
 
-    // GPU driver parameters
     std::shared_ptr<Common::DynamicLibrary> m_vulkan_library;
 
-    // Synchronization
     std::condition_variable_any m_cv;
     mutable std::mutex m_mutex;
 
-    // Program index for next boot
     std::atomic<s32> m_next_program_index = -1;
     std::atomic<u64> m_next_program_id = 0;
 };

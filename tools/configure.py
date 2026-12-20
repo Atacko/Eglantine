@@ -31,7 +31,6 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 BUILD_TYPES = ("Release", "RelWithDebInfo", "Debug", "MinSizeRel")
 CACHE_KINDS = ("ccache", "sccache", "none")
 
-# CI platform slugs, as used by EGLANTINE_RELEASE_PLATFORM.
 ARCH_ALIASES = {"amd64": "x86_64", "x64": "x86_64", "arm64": "arm64", "aarch64": "aarch64"}
 
 
@@ -43,7 +42,6 @@ class Option:
     group: str
     default: bool
     requires: tuple[str, ...] = ()
-    # Options that take the same value as this one.
     linked: tuple[str, ...] = field(default_factory=tuple)
 
 
@@ -88,9 +86,14 @@ def default_options(preset: str) -> list[Option]:
     macos = preset == "macos"
     windows = preset in ("msvc", "mingw")
     msvc = preset == "msvc"
+    scarletnx_supported = (
+        (linux and host_arch() in ("x86_64", "arm64", "aarch64"))
+        or (preset == "mingw" and host_arch() in ("x86_64", "arm64", "aarch64"))
+        or (msvc and host_arch() == "x86_64")
+        or (macos and host_arch() in ("arm64", "aarch64"))
+    )
 
     options = [
-        # Frontends and executables
         Option("ENABLE_QT", "Qt frontend (eglantine)", "Build the main Qt application.",
                "Frontends", True),
         Option("YUZU_CMD", "SDL frontend (eden-cli)", "Build the eden-cli executable.",
@@ -102,7 +105,6 @@ def default_options(preset: str) -> list[Option]:
         Option("YUZU_TESTS", "Tests", "Build the Catch2 test suite.", "Frontends", False,
                linked=("BUILD_TESTING",)),
 
-        # Build behaviour
         Option("ENABLE_WERROR", "Warnings as errors", "Fail the build on compiler warnings.",
                "Build", True),
         Option("ENABLE_LTO", "Link-time optimization", "Enable IPO/LTO for release builds.",
@@ -118,7 +120,6 @@ def default_options(preset: str) -> list[Option]:
         Option("ENABLE_QT_TRANSLATION", "Qt translations", "Build the Qt frontend translations.",
                "Build", True),
 
-        # Features
         Option("USE_DISCORD_PRESENCE", "Discord Rich Presence",
                "Show the current game in Discord.", "Features", True, ("ENABLE_QT",)),
         Option("ENABLE_WEB_SERVICE", "Web services", "Enable telemetry and web services.",
@@ -135,8 +136,10 @@ def default_options(preset: str) -> list[Option]:
                "Features", False),
         Option("YUZU_LEGACY", "Legacy GPU patches",
                "Compatibility patches for older GPUs, at a performance cost.", "Features", False),
+        *([Option("ENABLE_SCARLETNX", "ScarletNX CPU backend",
+                  "Build the experimental ScarletNX AArch64 CPU backend.",
+                  "Features", False)] if scarletnx_supported else []),
 
-        # Graphics and audio
         Option("ENABLE_OPENGL", "OpenGL backend", "Enable the OpenGL graphics backend.",
                "Graphics & audio", not macos),
         Option("ENABLE_CUBEB", "cubeb audio", "Enable the cubeb audio backend.",
@@ -144,7 +147,6 @@ def default_options(preset: str) -> list[Option]:
         Option("ENABLE_LIBUSB", "libusb input", "Enable the libusb input backend.",
                "Graphics & audio", True),
 
-        # Bundled dependencies
         Option("YUZU_USE_BUNDLED_QT", "Bundled Qt", "Download Qt instead of using the system one.",
                "Dependencies", False, ("ENABLE_QT",)),
         Option("YUZU_USE_BUNDLED_SDL3", "Bundled SDL3", "Download SDL3.", "Dependencies",
@@ -247,15 +249,12 @@ class Configurator:
         command.append(f"-DCMAKE_BUILD_TYPE={self.build_type}")
 
         for option in self.options:
-            # CMake forces dependent options off when their prerequisite is off.
             value = "ON" if self.values[option.key] and self.option_enabled(option) else "OFF"
             command.append(f"-D{option.key}={value}")
             for linked in option.linked:
                 command.append(f"-D{linked}={value}")
 
         if self.cache == "ccache":
-            # UseCcache also exports the cross-worktree environment; a raw launcher here
-            # would bypass it.
             command.append("-DUSE_CCACHE=ON")
         elif self.cache == "sccache":
             command += [
@@ -281,7 +280,6 @@ class Configurator:
             command.append(str(self.args.jobs))
         return command
 
-    # ---- terminal UI -----------------------------------------------------
 
     def draw(self, screen) -> None:
         screen.erase()

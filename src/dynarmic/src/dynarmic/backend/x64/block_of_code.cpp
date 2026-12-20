@@ -66,9 +66,6 @@ constexpr size_t PRELUDE_COMMIT_SIZE = 16 * 1024 * 1024;
 #ifdef _WIN32
 constexpr size_t COMMIT_STEP = 4 * 1024 * 1024;
 
-// Reserves the code space; EnsureMemoryCommitted commits it as code is emitted. Xbyak's default
-// allocator commits all of it up front: 512 MiB per core, 3 GiB of commit charge for six cores
-// of which a game fills a fraction.
 struct ReservingAllocator final : Xbyak::Allocator {
     uint8_t* alloc(size_t size) override {
         return static_cast<uint8_t*>(VirtualAlloc(nullptr, size, MEM_RESERVE, PAGE_NOACCESS));
@@ -82,7 +79,6 @@ struct ReservingAllocator final : Xbyak::Allocator {
 };
 
 Xbyak::Allocator* CodeAllocator() {
-    // Never destroyed: code blocks may outlive static destruction.
     static auto* const allocator = new ReservingAllocator;
     return allocator;
 }
@@ -136,9 +132,6 @@ static const HostFeature features = []() {
     if (cpu_info.has(Cpu::tGFNI)) f |= HostFeature::GFNI;
     if (cpu_info.has(Cpu::tWAITPKG)) f |= HostFeature::WAITPKG;
     if (cpu_info.has(Cpu::tBMI2)) {
-        // BMI2 instructions such as pdep and pext have been very slow up until Zen 3.
-        // Check for Zen 3 or newer by its family (0x19).
-        // See also: https://en.wikichip.org/wiki/amd/cpuid
         if (cpu_info.has(Cpu::tAMD)) {
             std::array<u32, 4> data{};
             cpu_info.getCpuid(1, data.data());
@@ -171,14 +164,14 @@ bool IsUnderRosetta() {
 }
 #endif
 
-}  // anonymous namespace
+}
 
 BlockOfCode::BlockOfCode(RunCodeCallbacks cb, JitStateInfo jsi, size_t total_code_size, std::function<void(BlockOfCode&)> rcp)
     : Xbyak::CodeGenerator(total_code_size
 #ifdef DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT
         , Xbyak::DontSetProtectRWE
 #else
-        , nullptr //Allow RWE
+        , nullptr
 #endif
         , CodeAllocator())
     , constant_pool(*this, CONSTANT_POOL_SIZE)
@@ -239,8 +232,6 @@ size_t BlockOfCode::SpaceRemaining() const {
 bool BlockOfCode::EnsureMemoryCommitted([[maybe_unused]] size_t codesize) {
 #ifdef _WIN32
     if (committed_size < size_ + codesize) {
-        // The code space is only reserved (CodeAllocator), so everything up to the end of the next
-        // emission has to be committed; in steps, as each VirtualAlloc call is a kernel call.
         const size_t new_size =
             std::min<size_t>(maxSize_, (std::max)(committed_size + COMMIT_STEP, size_ + codesize));
 #    ifdef DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT
@@ -285,14 +276,10 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
     align();
     run_code = getCurr<RunCodeFuncType>();
 
-    // This serves two purposes:
-    // 1. It saves all the registers we as a callee need to save.
-    // 2. It aligns the stack so that the code the JIT emits can assume
-    //    that the stack is appropriately aligned for CALLs.
     ABI_PushCalleeSaveRegistersAndAdjustStack(*this, sizeof(StackLayout));
 
     mov(ABI_JIT_PTR, ABI_PARAM1);
-    mov(rbx, ABI_PARAM2); // save temporarily in non-volatile register
+    mov(rbx, ABI_PARAM2);
 
     if (cb.enable_cycle_counting) {
         cb.GetTicksRemaining.EmitCall(*this);
@@ -300,8 +287,6 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
         mov(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], ABI_RETURN);
     }
 
-    // r14 = page table
-    // r13 = fastmem pointer
     rcp(*this);
 
     cmp(dword[ABI_JIT_PTR + jsi.offsetof_halt_reason], 0);
@@ -331,7 +316,6 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
     SwitchMxcsrOnEntry();
     jmp(ABI_PARAM2);
 
-    // Dispatcher loop
 
     align();
     return_from_run_code[0] = getCurr<const void*>();
@@ -428,31 +412,29 @@ void BlockOfCode::LoadRequiredFlagsForCondFromRax(IR::Cond cond) {
     static const bool is_rosetta = IsUnderRosetta();
 #endif
 
-    // sahf restores SF, ZF, CF
-    // add al, 0x7F restores OF
 
     switch (cond) {
-    case IR::Cond::EQ:  // z
-    case IR::Cond::NE:  // !z
-    case IR::Cond::CS:  // c
-    case IR::Cond::CC:  // !c
-    case IR::Cond::MI:  // n
-    case IR::Cond::PL:  // !n
+    case IR::Cond::EQ:
+    case IR::Cond::NE:
+    case IR::Cond::CS:
+    case IR::Cond::CC:
+    case IR::Cond::MI:
+    case IR::Cond::PL:
         sahf();
         break;
-    case IR::Cond::VS:  // v
-    case IR::Cond::VC:  // !v
+    case IR::Cond::VS:
+    case IR::Cond::VC:
         cmp(al, 0x81);
         break;
-    case IR::Cond::HI:  // c & !z
-    case IR::Cond::LS:  // !c | z
+    case IR::Cond::HI:
+    case IR::Cond::LS:
         sahf();
         cmc();
         break;
-    case IR::Cond::GE:  // n == v
-    case IR::Cond::LT:  // n != v
-    case IR::Cond::GT:  // !z & (n == v)
-    case IR::Cond::LE:  // z | (n != v)
+    case IR::Cond::GE:
+    case IR::Cond::LT:
+    case IR::Cond::GT:
+    case IR::Cond::LE:
 #ifdef __APPLE__
         if (is_rosetta) {
             shl(al, 3);
@@ -502,7 +484,6 @@ void* BlockOfCode::AllocateFromCodeSpace(size_t alloc_size) {
 }
 
 void BlockOfCode::SetCodePtr(CodePtr code_ptr) {
-    // The "size" defines where top_, the insertion point, is.
     size_t required_size = reinterpret_cast<const u8*>(code_ptr) - getCode();
     setSize(required_size);
 }
@@ -513,4 +494,4 @@ void BlockOfCode::EnsurePatchLocationSize(CodePtr begin, size_t size) {
     nop(size - current_size);
 }
 
-}  // namespace Dynarmic::Backend::X64
+}

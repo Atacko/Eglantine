@@ -14,4 +14,4 @@ void EmitDemoteToHelperInvocation(EmitContext& ctx) {
     ctx.Add("KIL TR.x;");
 }
 
-} // namespace Shader::Backend::GLASM
+}

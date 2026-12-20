@@ -11,7 +11,6 @@
 
 namespace Vulkan::Nvn {
 
-/// The values of the presentation settings the NVN HLE path looks at.
 struct PresentSettingsView {
     Settings::ScalingFilter scaling_filter{Settings::ScalingFilter::NearestNeighbor};
     Settings::AntiAliasing anti_aliasing{Settings::AntiAliasing::None};
@@ -20,10 +19,38 @@ struct PresentSettingsView {
     Settings::FrameGenType frame_gen_type{Settings::FrameGenType::Fsr3};
 };
 
-/// Whether the picture has to go through the emulated GPU's presentation passes (BlitScreen:
-/// window adapting filter, anti-aliasing, post-processing chain) instead of the replay's plain
-/// blit. A nearest or bilinear window filter without anti-aliasing and post-processing is what
-/// the blit does (same sampling, same screen rectangle), so those keep the cheaper path.
+[[nodiscard]] constexpr bool AreaHasAlignedKernel(u32 source_width, u32 source_height,
+                                                  u32 target_width, u32 target_height) {
+    const auto axis = [](u32 source, u32 target) {
+        return target != 0 && (source == target || source == 2 * u64{target} ||
+                               source == 4 * u64{target});
+    };
+    return axis(source_width, target_width) && axis(source_height, target_height);
+}
+
+[[nodiscard]] constexpr Settings::ScalingFilter WindowFilterFor(
+    Settings::ScalingFilter filter, u32 source_width, u32 source_height, u32 target_width,
+    u32 target_height) {
+    using Settings::ScalingFilter;
+    if (filter == ScalingFilter::ScaleForce && target_width != 0 && target_height != 0 &&
+        source_width >= target_width && source_height >= target_height &&
+        (source_width > target_width || source_height > target_height) &&
+        ((source_width - target_width <= target_width &&
+          source_height - target_height <= target_height) ||
+         AreaHasAlignedKernel(source_width, source_height, target_width, target_height))) {
+        return ScalingFilter::Area;
+    }
+    return filter;
+}
+
+[[nodiscard]] constexpr bool AreaBlitMatches(u32 source_width, u32 source_height, u32 target_width,
+                                             u32 target_height) {
+    const auto axis = [](u32 source, u32 target) {
+        return target != 0 && (source == target || (source % 2 == 0 && source / 2 == target));
+    };
+    return axis(source_width, target_width) && axis(source_height, target_height);
+}
+
 [[nodiscard]] constexpr bool PresentNeedsPasses(const PresentSettingsView& view) {
     using Settings::ScalingFilter;
     return (view.scaling_filter != ScalingFilter::NearestNeighbor &&
@@ -31,8 +58,6 @@ struct PresentSettingsView {
            view.anti_aliasing != Settings::AntiAliasing::None || view.post_shader_active;
 }
 
-/// Settings still absent from the replay presentation path. Window filters are applied by
-/// RecordWindowFilter; anti-aliasing and the post-processing chain remain separate passes.
 [[nodiscard]] inline std::vector<std::string> SettingsNotApplied(const PresentSettingsView& view) {
     std::vector<std::string> result;
     if (view.anti_aliasing != Settings::AntiAliasing::None || view.post_shader_active) {
@@ -56,4 +81,4 @@ struct PresentSettingsView {
     return view;
 }
 
-} // namespace Vulkan::Nvn
+}

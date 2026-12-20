@@ -148,7 +148,6 @@ void System::ReleaseBuffers() {
     bool signal{buffers.ReleaseBuffers(system.CoreTiming(), *session, false)};
 
     if (signal) {
-        // Signal if any buffer was released, or if none are registered, we need more.
         buffer_event->Signal(system.Kernel());
     }
 }
@@ -163,7 +162,9 @@ bool System::FlushAudioInBuffers() {
     }
 
     u32 buffers_released{};
-    buffers.FlushBuffers(buffers_released);
+    u64 unregistered_frames{};
+    buffers.FlushBuffers(buffers_released, unregistered_frames);
+    session->SkipUnregisteredFrames(unregistered_frames);
 
     if (buffers_released > 0) {
         buffer_event->Signal(system.Kernel());
@@ -225,4 +226,4 @@ bool System::IsUac() const {
     return is_uac;
 }
 
-} // namespace AudioCore::AudioIn
+}

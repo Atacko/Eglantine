@@ -16,11 +16,10 @@
 namespace Service::AM::Frontend {
 
 enum class MiiEditAppletVersion : s32 {
-    Version3 = 0x3, // 1.0.0 - 10.1.1
-    Version4 = 0x4, // 10.2.0+
+    Version3 = 0x3,
+    Version4 = 0x4,
 };
 
-// This is nn::mii::AppletMode
 enum class MiiEditAppletMode : u32 {
     ShowMiiEdit = 0,
     AppendMii = 1,
@@ -66,7 +65,6 @@ struct MiiEditAppletInputV4 {
 static_assert(sizeof(MiiEditAppletInputV4) == 0x100 - sizeof(MiiEditAppletInputCommon),
               "MiiEditAppletInputV4 has incorrect size.");
 
-// This is nn::mii::AppletOutput
 struct MiiEditAppletOutput {
     MiiEditResult result{};
     s32 index{};
@@ -74,7 +72,6 @@ struct MiiEditAppletOutput {
 };
 static_assert(sizeof(MiiEditAppletOutput) == 0x20, "MiiEditAppletOutput has incorrect size.");
 
-// This is nn::mii::AppletOutputForCharInfoEditing
 struct MiiEditAppletOutputForCharInfoEditing {
     MiiEditResult result{};
     MiiEditCharInfo char_info{};
@@ -83,4 +80,4 @@ struct MiiEditAppletOutputForCharInfoEditing {
 static_assert(sizeof(MiiEditAppletOutputForCharInfoEditing) == 0x80,
               "MiiEditAppletOutputForCharInfoEditing has incorrect size.");
 
-} // namespace Service::AM::Frontend
+}

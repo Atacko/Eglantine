@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <cstdlib>
+
 #include "audio_core/audio_out_manager.h"
 #include "audio_core/out/audio_out_system.h"
 #include "core/hle/service/cmif_types.h"
@@ -51,6 +53,14 @@ public:
     Result SetAudioOutVolume(f32 volume);
     Result GetAudioOutVolume(Out<f32> out_volume);
 
+    bool CaptureSaveState(SaveStateBlob& out) override;
+    bool RestoreSaveState(const SaveStateBlob& blob) override;
+    SameBootPolicy SaveStateSameBootPolicy() const override {
+        static const bool keep = std::getenv("EDEN_NX2_SS_AUDIOOUT_KEEP") != nullptr;
+        return keep ? SameBootPolicy::KeepCurrent : SameBootPolicy::Restore;
+    }
+    bool RestoreSaveStateSameBoot(const SaveStateBlob& blob) override;
+
 private:
     KernelHelpers::ServiceContext service_context;
     Kernel::KEvent* event;
@@ -58,4 +68,4 @@ private:
     std::shared_ptr<AudioCore::AudioOut::Out> impl;
 };
 
-} // namespace Service::Audio
+}

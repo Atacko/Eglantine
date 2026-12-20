@@ -7,6 +7,7 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <boost/container/static_vector.hpp>
 
 #include "common/settings.h"
@@ -241,9 +242,6 @@ private:
     spv::ImageOperandsMask mask{};
 };
 
-// The bindless table's image of a rebased handle word (texture id in bits 0..19) and, for a
-// sampled access, the sampler of its sampler id (bits 20..): the ids index arrays the host fills
-// from the game's pool registrations. An id past the capacity reads the last entry.
 Id BindlessIndex(EmitContext& ctx, Id handle, bool sampler) {
     const Id id{sampler ? ctx.OpShiftRightLogical(ctx.U32[1], handle, ctx.Const(20U))
                         : ctx.OpBitwiseAnd(ctx.U32[1], handle, ctx.Const(0xFFFFFU))};
@@ -444,9 +442,6 @@ bool IsDynamicPtp(IR::Inst* inst, const IR::Value& offset, const IR::Value& offs
     return !constant(offset) || !constant(offset2);
 }
 
-// Per-tap offsets the IR could not fold to constants (ConstOffsets must be constant): one gather
-// per tap with a runtime Offset, keeping the i0,j0 texel (w) of each footprint, which is the
-// texel a per-tap gather returns for that tap.
 template <typename GatherFn>
 Id GatherDynamicPtp(EmitContext& ctx, bool is_integer, Id result_type, const IR::Value& offset,
                     const IR::Value& offset2, GatherFn&& gather) {
@@ -468,8 +463,6 @@ Id IsScaled(EmitContext& ctx, const IR::Value& index, Id member_index, u32 base_
     const Id push_constant_u32{ctx.TypePointer(spv::StorageClass::PushConstant, ctx.U32[1])};
     Id bit{};
     if (index.IsImmediate()) {
-        // Use BitwiseAnd instead of BitfieldExtract for better codegen on Nvidia OpenGL.
-        // LOP32I.NZ is used to set the predicate rather than BFE+ISETP.
         const u32 index_value{index.U32() + base_index};
         const Id word_index{ctx.Const(index_value / 32)};
         const Id bit_index_mask{ctx.Const(1u << (index_value % 32))};
@@ -510,6 +503,14 @@ Id NormalizeRectangleSample(EmitContext& ctx, const IR::TextureInstInfo& info,
     const Id rectangle = IsScaled(ctx, IR::Value{info.descriptor_index.Value()}, member,
                                   ctx.texture_rescaling_index);
     const Id image = TextureImage(ctx, info, index);
+    const TextureDefinition& def{ctx.textures.at(info.descriptor_index)};
+    const auto helper = std::ranges::find_if(
+        ctx.rectangle_normalize_funcs, [&](const auto& entry) {
+            return entry.first.value == def.image_type.value;
+        });
+    if (helper != ctx.rectangle_normalize_funcs.end()) {
+        return ctx.OpFunctionCall(ctx.F32[2], helper->second, image, coords, rectangle);
+    }
     const Id size = ctx.OpImageQuerySizeLod(ctx.U32[2], image, ctx.u32_zero_value);
     const Id extent = ctx.OpConvertUToF(ctx.F32[2], size);
     const Id scaled = ctx.OpFDiv(ctx.F32[2], coords, extent);
@@ -519,8 +520,6 @@ Id NormalizeRectangleSample(EmitContext& ctx, const IR::TextureInstInfo& info,
 
 Id ImageGatherSubpixelOffset(EmitContext& ctx, const IR::TextureInstInfo& info, Id texture,
                              Id coords) {
-    // Apply a subpixel offset of 1/512 the texel size of the texture to ensure same rounding on
-    // AMD hardware as on Maxwell or other Nvidia architectures.
     const auto calculate_coords{[&](size_t dim) {
         const Id nudge{ctx.Const(0x1p-9f)};
         const Id image_size{ctx.OpImageQuerySizeLod(ctx.U32[dim], texture, ctx.u32_zero_value)};
@@ -577,7 +576,7 @@ void AddOffsetToCoordinates(EmitContext& ctx, const IR::TextureInstInfo& info, I
     }
     coords = ctx.OpIAdd(result_type, coords, offset);
 }
-} // Anonymous namespace
+}
 
 Id EmitBindlessImageSampleImplicitLod(EmitContext&) {
     throw LogicError("Unreachable instruction");
@@ -689,9 +688,6 @@ Id EmitImageSampleImplicitLod(EmitContext& ctx, IR::Inst* inst, const IR::Value&
                     &EmitContext::OpImageSampleImplicitLod, ctx, inst, result_type,
                     Texture(ctx, info, index), coords, operands.MaskOptional(), operands.Span());
     } else {
-        // We can't use implicit lods on non-fragment stages on SPIR-V. Maxwell hardware behaves as
-        // if the lod was explicitly zero.  This may change on Turing with implicit compute
-        // derivatives
         const Id lod{ctx.Const(0.0f)};
         const ImageOperands operands(ctx, false, true, info.has_lod_clamp != 0, lod, offset);
         color = Emit(&EmitContext::OpImageSparseSampleExplicitLod,
@@ -731,8 +727,6 @@ Id EmitImageSampleDrefImplicitLod(EmitContext& ctx, IR::Inst* inst, const IR::Va
                     Texture(ctx, info, index), coords, dref, operands.MaskOptional(),
                     operands.Span());
     } else {
-        // Implicit lods in compute behave on hardware as if sampling from LOD 0.
-        // This check is to ensure all drivers behave this way.
         const Id lod{ctx.Const(0.0f)};
         const ImageOperands operands(ctx, false, true, false, lod, offset);
         return Emit(&EmitContext::OpImageSparseSampleDrefExplicitLod,
@@ -812,7 +806,6 @@ Id EmitImageFetch(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id c
         lod = Id{};
     }
     if (Sirit::ValidId(ms)) {
-        // This image is multisampled, lod must be implicit
         lod = Id{};
     }
     const ImageOperands operands(lod, ms);
@@ -926,4 +919,4 @@ Id EmitIsImageScaled(EmitContext& ctx, const IR::Value& index) {
     }
 }
 
-} // namespace Shader::Backend::SPIRV
+}

@@ -11,6 +11,10 @@
 #include "common/string_util.h"
 #include "core/hle/service/audio/audio_device.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/kernel/k_event.h"
+#include "core/hle/kernel/k_readable_event.h"
+#include "core/hle/kernel/k_scheduler.h"
+#include "core/savestate/service_state_blobs.h"
 
 namespace Service::Audio {
 using namespace AudioCore::Renderer;
@@ -38,13 +42,13 @@ IAudioDevice::IAudioDevice(Core::System& system_, u64 applet_resource_user_id, u
         {12, D<&IAudioDevice::QueryAudioDeviceOutputEvent>, "QueryAudioDeviceOutputEvent"},
         {13, D<&IAudioDevice::GetActiveAudioDeviceName>, "GetActiveAudioOutputDeviceName"},
         {14, D<&IAudioDevice::ListAudioOutputDeviceName>, "ListAudioOutputDeviceName"},
-        {15, D<&IAudioDevice::AcquireAudioDeviceNotification>, "AcquireAudioInputDeviceNotification"}, //17.0.0+
-        {16, D<&IAudioDevice::ReleaseAudioDeviceNotification>, "ReleaseAudioInputDeviceNotification"}, //17.0.0+
-        {17, D<&IAudioDevice::AcquireAudioDeviceNotification>, "AcquireAudioOutputDeviceNotification"}, //17.0.0+
-        {18, D<&IAudioDevice::ReleaseAudioDeviceNotification>, "ReleaseAudioOutputDeviceNotification"}, //17.0.0+
-        {19, D<&IAudioDevice::SetAudioDeviceOutputVolumeAutoTuneEnabled>, "SetAudioDeviceOutputVolumeAutoTuneEnabled"}, //18.0.0+
-        {20, D<&IAudioDevice::IsAudioDeviceOutputVolumeAutoTuneEnabled>, "IsAudioDeviceOutputVolumeAutoTuneEnabled"}, //18.0.0+
-        {21, &IAudioDevice::StubReplyZeroed, "IsActiveOutputDeviceEstimatedLowLatency"} //21.0.0+
+        {15, D<&IAudioDevice::AcquireAudioDeviceNotification>, "AcquireAudioInputDeviceNotification"},
+        {16, D<&IAudioDevice::ReleaseAudioDeviceNotification>, "ReleaseAudioInputDeviceNotification"},
+        {17, D<&IAudioDevice::AcquireAudioDeviceNotification>, "AcquireAudioOutputDeviceNotification"},
+        {18, D<&IAudioDevice::ReleaseAudioDeviceNotification>, "ReleaseAudioOutputDeviceNotification"},
+        {19, D<&IAudioDevice::SetAudioDeviceOutputVolumeAutoTuneEnabled>, "SetAudioDeviceOutputVolumeAutoTuneEnabled"},
+        {20, D<&IAudioDevice::IsAudioDeviceOutputVolumeAutoTuneEnabled>, "IsAudioDeviceOutputVolumeAutoTuneEnabled"},
+        {21, &IAudioDevice::StubReplyZeroed, "IsActiveOutputDeviceEstimatedLowLatency"}
     };
     RegisterHandlers(functions);
 
@@ -54,6 +58,54 @@ IAudioDevice::IAudioDevice(Core::System& system_, u64 applet_resource_user_id, u
 IAudioDevice::~IAudioDevice() {
     service_context.CloseEvent(notification_event);
     service_context.CloseEvent(event);
+}
+
+bool IAudioDevice::CaptureSaveState(SaveStateBlob& out) {
+    Core::SaveState::ServiceBlobs::AudioDeviceState state{};
+    {
+        Kernel::KScopedSchedulerLock lk{system.Kernel()};
+        state.event_signaled = event->GetReadableEvent().IsSignaled(system.Kernel()) ? 1 : 0;
+        state.notification_signaled =
+            notification_event->GetReadableEvent().IsSignaled(system.Kernel()) ? 1 : 0;
+    }
+    state.device_volume = impl->GetDeviceVolume("AudioTvOutput");
+    auto ar = Common::SaveState::Archive::ForWrite();
+    if (!state.Serialize(ar)) {
+        out.refusal = ar.Error();
+        return false;
+    }
+    out.kind = Core::SaveState::ServiceBlobs::KindAudioDevice;
+    out.data = ar.TakeBuffer();
+    return true;
+}
+
+bool IAudioDevice::RestoreSaveState(const SaveStateBlob& blob) {
+    if (blob.kind != Core::SaveState::ServiceBlobs::KindAudioDevice) {
+        return false;
+    }
+    Core::SaveState::ServiceBlobs::AudioDeviceState state{};
+    auto ar = Common::SaveState::Archive::ForRead(blob.data);
+    if (!state.Serialize(ar) || ar.Remaining() != 0) {
+        return false;
+    }
+    if (state.event_signaled != 0) {
+        event->Signal(system.Kernel());
+    } else {
+        event->Clear(system.Kernel());
+    }
+    if (state.notification_signaled != 0) {
+        notification_event->Signal(system.Kernel());
+    } else {
+        notification_event->Clear(system.Kernel());
+    }
+    LOG_INFO(Service_Audio, "Save state: IAudioDevice saved its events as device {}, notification {}",
+             state.event_signaled, state.notification_signaled);
+    if (state.version >= 2) {
+        impl->SetDeviceVolumes(state.device_volume);
+        LOG_INFO(Service_Audio, "Save state: IAudioDevice output volume {} restored",
+                 state.device_volume);
+    }
+    return true;
 }
 
 Result IAudioDevice::ListAudioDeviceName(
@@ -152,9 +204,6 @@ Result IAudioDevice::QueryAudioDeviceOutputEvent(OutCopyHandle<Kernel::KReadable
     R_SUCCEED();
 }
 
-// 15/17(u64): an event that fires when the input/output device set changes, which it never
-// does here. Switch 2 titles (Kirby Air Riders, Switch Sports) ask for it; the auto stub
-// replied without a handle.
 Result IAudioDevice::AcquireAudioDeviceNotification(OutCopyHandle<Kernel::KReadableEvent> out_event,
                                                     u64 unknown) {
     LOG_DEBUG(Service_Audio, "called, unknown={:#x}", unknown);
@@ -203,4 +252,4 @@ Result IAudioDevice::IsAudioDeviceOutputVolumeAutoTuneEnabled(Out<bool> out_enab
     R_SUCCEED();
 }
 
-} // namespace Service::Audio
+}

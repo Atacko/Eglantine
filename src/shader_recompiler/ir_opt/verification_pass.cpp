@@ -15,7 +15,6 @@ static void ValidateTypes(const IR::Program& program) {
     for (const auto& block : program.blocks) {
         for (const IR::Inst& inst : *block) {
             if (inst.GetOpcode() == IR::Opcode::Phi) {
-                // Skip validation on phi nodes
                 continue;
             }
             const size_t num_args{inst.NumArgs()};
@@ -56,7 +55,6 @@ static void ValidateForwardDeclarations(const IR::Program& program) {
         for (const IR::Inst& inst : *block) {
             definitions.emplace(&inst);
             if (inst.GetOpcode() == IR::Opcode::Phi) {
-                // Phi nodes can have forward declarations
                 continue;
             }
             const size_t num_args{inst.NumArgs()};
@@ -94,4 +92,4 @@ void VerificationPass(const IR::Program& program) {
     ValidatePhiNodes(program);
 }
 
-} // namespace Shader::Optimization
+}

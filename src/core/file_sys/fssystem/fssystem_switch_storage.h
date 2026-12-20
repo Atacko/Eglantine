@@ -23,10 +23,8 @@ public:
           m_region(r) {}
 
     virtual size_t Read(u8* buffer, size_t size, size_t offset) const override {
-        // Process until we're done.
         size_t processed = 0;
         while (processed < size) {
-            // Process on the appropriate storage.
             s64 cur_size = 0;
             if (this->CheckRegions(std::addressof(cur_size), offset + processed,
                                    size - processed)) {
@@ -35,7 +33,6 @@ public:
                 m_outside_region_storage->Read(buffer + processed, cur_size, offset + processed);
             }
 
-            // Advance.
             processed += cur_size;
         }
 
@@ -48,7 +45,6 @@ public:
 
 private:
     bool CheckRegions(s64* out_current_size, s64 offset, s64 size) const {
-        // Check if our region contains the access.
         if (m_region.offset <= offset) {
             if (offset < m_region.offset + m_region.size) {
                 if (m_region.offset + m_region.size <= offset + size) {
@@ -77,4 +73,4 @@ private:
     Region m_region;
 };
 
-} // namespace FileSys
+}

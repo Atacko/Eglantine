@@ -22,30 +22,26 @@
 
 namespace VideoCommon::Nx2DrawStats {
 
-// EDEN_NX2_BIND_STATS=1 (diagnostic): per-draw costs of the buffer cache and draw preparation
-// lookups the optimisation plan weighs. Every 20,000 draws it logs, for each probe, the calls
-// per draw, the share that "hit" (what a hit means is named per probe), the time per call and
-// the time per draw.
 
 enum class Site : u32 {
-    FindBufferIndex,   ///< hit: an existing buffer covered the range (no CreateBuffer)
+    FindBufferIndex,
     FindBufferVertex,
     FindBufferUniform,
     FindBufferStorage,
     FindBufferTexture,
     FindBufferOther,
-    HandleRead,        ///< a texture/sampler handle word read; hit: same word as the last read of it
-    SamplerLookup,     ///< GetSamplerId; hit: the descriptor was unchanged
-    ImageViewLookup,   ///< VisitImageView; hit: the descriptor was unchanged
-    UniformSmall,      ///< uniform bind <= 4 KiB; hit: same bytes as this slot's previous bind
-    UniformSmallBinds, ///< small binds through the stream reuse; hit: reused (same bytes, same tick)
-    UniformTickMiss,   ///< same bytes but another tick; hit: the ring allocation is still valid
-    UniformMedium,     ///< 4 KiB < size < 64 KiB
-    UniformBank,       ///< 64 KiB native bank
-    StageBindUniform,  ///< BindHostGraphicsUniformBuffers; hit: the stage's bindings equal the last draw's
+    HandleRead,
+    SamplerLookup,
+    ImageViewLookup,
+    UniformSmall,
+    UniformSmallBinds,
+    UniformTickMiss,
+    UniformMedium,
+    UniformBank,
+    StageBindUniform,
     StageBindStorage,
     StageBindTexture,
-    LockPrepareDraw,   ///< lock acquisition; hit: acquired without waiting
+    LockPrepareDraw,
     LockInlineMemory,
     LockInvalidation,
     LockCpuWrite,
@@ -62,19 +58,19 @@ inline constexpr std::array<const char*, static_cast<size_t>(Site::Count)> SiteN
     "lock: PrepareDraw",      "lock: inline memory",  "lock: invalidation",
     "lock: CPU write fault"};
 
+inline const bool g_bind_stats_enabled = std::getenv("EDEN_NX2_BIND_STATS") != nullptr;
+
+inline const bool g_bind_stats_hash = [] {
+    const char* value = std::getenv("EDEN_NX2_BIND_STATS");
+    return value != nullptr && value[0] == 'h';
+}();
+
 [[nodiscard]] inline bool Enabled() {
-    static const bool enabled = std::getenv("EDEN_NX2_BIND_STATS") != nullptr;
-    return enabled;
+    return g_bind_stats_enabled;
 }
 
-/// EDEN_NX2_BIND_STATS=hash also compares uniform buffer contents with the slot's previous bind
-/// (which costs time: use it for the hit rates only, not the timings).
 [[nodiscard]] inline bool HashContents() {
-    static const bool hash = [] {
-        const char* value = std::getenv("EDEN_NX2_BIND_STATS");
-        return value != nullptr && value[0] == 'h';
-    }();
-    return hash;
+    return g_bind_stats_hash;
 }
 
 struct Probe {
@@ -96,7 +92,6 @@ inline std::atomic<u64> g_draws{0};
 #endif
 }
 
-/// Which FindBuffer probe the calling Update* function is feeding.
 inline thread_local Site t_find_site = Site::FindBufferOther;
 
 class FindCaller {
@@ -114,7 +109,6 @@ private:
     Site previous;
 };
 
-/// Times a scope and counts a hit. Free when the statistics are off.
 class Timer {
 public:
     explicit Timer(Site site_) : site{site_}, enabled{Enabled()} {
@@ -144,7 +138,6 @@ private:
     u64 start{};
 };
 
-/// A lock acquisition: hit means it took under ~0.3 us (nobody held it).
 class LockTimer {
 public:
     explicit LockTimer(Site site_) : site{site_}, enabled{Enabled()} {
@@ -152,7 +145,6 @@ public:
             start = Cycles();
         }
     }
-    /// Call right after the lock was taken.
     void Acquired() {
         if (!enabled) {
             return;
@@ -172,7 +164,6 @@ private:
     u64 start{};
 };
 
-/// A call that only counts (no timing).
 inline void Note(Site site, bool hit) {
     if (!Enabled()) {
         return;
@@ -184,7 +175,6 @@ inline void Note(Site site, bool hit) {
     }
 }
 
-/// A 64-bit value per key, to ask "same as last time?" (direct mapped, collisions count as a miss).
 [[nodiscard]] inline bool SameAsLast(u64 key, u64 value) {
     struct Entry {
         u64 key;
@@ -211,7 +201,6 @@ inline void Note(Site site, bool hit) {
     return hash;
 }
 
-/// Called once per draw: logs and restarts the window every 20,000 draws.
 inline void OnDraw() {
     if (!Enabled()) {
         return;
@@ -247,4 +236,4 @@ inline void OnDraw() {
     LOG_INFO(HW_GPU, "nx2 draw probes (20000 draws):{}", text);
 }
 
-} // namespace VideoCommon::Nx2DrawStats
+}

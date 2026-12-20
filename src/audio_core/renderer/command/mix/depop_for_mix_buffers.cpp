@@ -9,16 +9,6 @@
 #include "audio_core/renderer/command/mix/depop_for_mix_buffers.h"
 
 namespace AudioCore::Renderer {
-/**
- * Apply depopping. Add the depopped sample to each incoming new sample, decaying it each time
- * according to decay.
- *
- * @param output - Output buffer to be depopped.
- * @param depop_sample - Depopped sample to apply to output samples.
- * @param decay_ - Amount to decay the depopped sample for every output sample.
- * @param sample_count - Samples to process.
- * @return Final decayed depop sample.
- */
 static s32 ApplyDepopMix(std::span<s32> output, const s32 depop_sample,
                          Common::FixedPoint<49, 15>& decay_, const u32 sample_count) {
     auto sample{std::abs(depop_sample)};
@@ -64,4 +54,4 @@ bool DepopForMixBuffersCommand::Verify(const AudioRenderer::CommandListProcessor
     return true;
 }
 
-} // namespace AudioCore::Renderer
+}

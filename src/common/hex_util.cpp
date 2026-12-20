@@ -21,4 +21,4 @@ std::vector<u8> HexStringToVector(std::string_view str, bool little_endian) {
     return out;
 }
 
-} // namespace Common
+}

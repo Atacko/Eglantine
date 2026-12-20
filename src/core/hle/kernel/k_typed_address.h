@@ -14,4 +14,4 @@ using KPhysicalAddress = Common::PhysicalAddress;
 using KVirtualAddress = Common::VirtualAddress;
 using KProcessAddress = Common::ProcessAddress;
 
-} // namespace Kernel
+}

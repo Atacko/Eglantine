@@ -44,7 +44,7 @@ public:
     Dynarmic::A64::Vector MemoryRead128(u64 vaddr) override;
     std::optional<u32> MemoryReadCode(u64 vaddr) override;
     void InstructionSynchronizationBarrierRaised() override {
-        last_code_addr = u64(-1); //reset back, force refetch
+        last_code_addr = u64(-1);
     }
     void MemoryWrite(Dynarmic::A64::VAddr vaddr, u64 value, std::size_t size) override;
     void MemoryWrite128(u64 vaddr, Dynarmic::A64::Vector value) override;
@@ -68,8 +68,8 @@ public:
     Core::Memory::Memory& m_memory;
     u64 m_tpidrro_el0{};
     u64 m_tpidr_el0{};
-    u64 m_last_cntpct{}; ///< The previous counter read (GetCNTPCT spin detection)
-    u64 m_spin_ticks{32}; ///< Reads closer than this (~1.7 us) count as a polling loop
+    u64 m_last_cntpct{};
+    u64 m_spin_ticks{32};
     Kernel::KProcess* m_process{};
     const bool m_debugger_enabled{};
     const bool m_check_memory_access{};
@@ -120,12 +120,14 @@ private:
 
     std::optional<Dynarmic::A64::Jit> m_jit{};
 
-    // SVC callback
     u32 m_svc{};
+#if defined(ARCHITECTURE_x86_64)
+    [[nodiscard]] bool TryScalarSvc(u32 svc);
+    Kernel::KThread* m_scalar_thread{};
+#endif
 
-    // Watchpoint info
     const Kernel::DebugWatchpoint* m_halted_watchpoint{};
     Kernel::Svc::ThreadContext m_breakpoint_context{};
 };
 
-} // namespace Core
+}

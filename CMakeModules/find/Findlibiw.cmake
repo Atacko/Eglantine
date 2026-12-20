@@ -20,7 +20,7 @@ if(Libiw_FOUND)
         IW_INCLUDE_DIRS
         IW_LIBRARIES
         IW_LIBRARY_DIRS
-        IW_LINK_LIBRARIES # Often set by pkg-config
+        IW_LINK_LIBRARIES
         IW_LDFLAGS
         IW_CFLAGS
         IW_CFLAGS_OTHER

@@ -20,13 +20,6 @@
 
 namespace VideoCommon {
 
-/// What a buffer cache runtime offers for stream uniform reuse.
-///  - StreamUniformRef: a small trivially copyable description of one stream allocation (the
-///    host buffer, its offset and whatever else the runtime needs to add it to a descriptor
-///    payload again, e.g. the device address of the descriptor buffer path).
-///  - LastStreamUniformRef(): the allocation made by the latest BindMappedUniformBuffer call.
-///  - RebindStreamUniform(ref, size): adds `ref` to the descriptor payload exactly as
-///    BindMappedUniformBuffer added the allocation the first time.
 template <class R>
 concept StreamUniformReusable = requires(R& runtime, u32 size) {
     typename R::StreamUniformRef;
@@ -36,13 +29,13 @@ concept StreamUniformReusable = requires(R& runtime, u32 size) {
     { runtime.CurrentTick() } -> std::convertible_to<u64>;
 };
 
-/// EDEN_NX2_UBOREUSE=0 turns the reuse off (every small uniform buffer is copied, as before).
+inline const bool g_uniform_stream_reuse_enabled = [] {
+    const char* const value = std::getenv("EDEN_NX2_UBOREUSE");
+    return value == nullptr || value[0] != '0';
+}();
+
 [[nodiscard]] inline bool UniformStreamReuseEnabled() noexcept {
-    static const bool enabled = [] {
-        const char* const value = std::getenv("EDEN_NX2_UBOREUSE");
-        return value == nullptr || value[0] != '0';
-    }();
-    return enabled;
+    return g_uniform_stream_reuse_enabled;
 }
 
 [[nodiscard]] inline bool AdaptiveUniformStreamEnabled() noexcept {
@@ -53,14 +46,14 @@ concept StreamUniformReusable = requires(R& runtime, u32 size) {
 template <class Ref>
 class UniformStreamReuse {
 public:
-    static constexpr u32 MaxBytes = 4096; // BufferCache's DEFAULT_SKIP_CACHE_SIZE
+    static constexpr u32 MaxBytes = 4096;
     static constexpr size_t NumStages = 5;
-    static constexpr size_t NumSlots = 18; // Maxwell constant buffers per stage
+    static constexpr size_t NumSlots = 18;
 
     struct Slot {
         Ref ref{};
         u64 tick{};
-        u32 size{}; // 0: nothing streamed yet
+        u32 size{};
         u32 misses{};
         u32 cooldown{};
         std::array<u8, MaxBytes> bytes{};
@@ -92,8 +85,6 @@ template <class Ref>
     return state;
 }
 
-/// Forgets every slot. Call it when a buffer cache (and so its runtime, scheduler and stream
-/// buffer) is created: ticks restart with a new scheduler and the old references are dead.
 template <class Runtime>
 inline void ResetUniformStreamReuse() noexcept {
     if constexpr (StreamUniformReusable<Runtime>) {
@@ -101,10 +92,6 @@ inline void ResetUniformStreamReuse() noexcept {
     }
 }
 
-/// Binds the small uniform buffer at `device_addr` for (stage, cbuf `index`) through the stream
-/// buffer, reusing the slot's previous allocation when the bytes and the command buffer are the
-/// same. Returns false (nothing bound) when the buffer does not qualify, so the caller binds it
-/// the classic way.
 template <class Runtime, class DeviceMemory>
 [[nodiscard]] bool BindSmallUniformReusing(Runtime& runtime, DeviceMemory& device_memory,
                                            size_t stage, u32 index, u32 binding_index,
@@ -116,21 +103,25 @@ template <class Runtime, class DeviceMemory>
     }
     Reuse& reuse = UniformStreamReuseState<typename Runtime::StreamUniformRef>();
     typename Reuse::Slot& slot = reuse.slots[stage][index];
+    const auto direct_source = [&]() -> const u8* {
+        if constexpr (requires { device_memory.GetSpan(device_addr, size); }) {
+            return device_memory.GetSpan(device_addr, size);
+        }
+        return nullptr;
+    };
     const bool adaptive = AdaptiveUniformStreamEnabled();
     if (adaptive && slot.cooldown != 0) {
         --slot.cooldown;
         const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
-        device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
+        if (const u8* data = direct_source()) {
+            std::memcpy(span.data(), data, size);
+        } else {
+            device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
+        }
         return true;
     }
     u8* const scratch = reuse.scratch.data();
-    const u8* source = nullptr;
-    static constexpr bool direct_compare = true;
-    if constexpr (requires { device_memory.GetSpan(device_addr, size); }) {
-        if (direct_compare) {
-            source = device_memory.GetSpan(device_addr, size);
-        }
-    }
+    const u8* source = direct_source();
     const bool direct = source != nullptr;
     if (!direct) {
         device_memory.ReadBlockUnsafe(device_addr, scratch, size);
@@ -141,8 +132,6 @@ template <class Runtime, class DeviceMemory>
         slot.size == size && BufferBytesEqual(slot.bytes.data(), source, size);
     const bool same_tick = same_bytes && slot.tick == runtime.CurrentTick();
     if (VideoCommon::Nx2DrawStats::Enabled()) [[unlikely]] {
-        // EDEN_NX2_BIND_STATS: binds through the reuse, how many were reused, and how many had
-        // the same bytes but a command buffer boundary in between.
         VideoCommon::Nx2DrawStats::Note(VideoCommon::Nx2DrawStats::Site::UniformSmallBinds,
                                         same_tick);
         if (same_bytes && !same_tick) {
@@ -155,7 +144,6 @@ template <class Runtime, class DeviceMemory>
         runtime.RebindStreamUniform(slot.ref, size);
         return true;
     }
-    // Two failed probes: stream once per bind, then try reuse again after 32 binds.
     if (adaptive && !same_bytes && ++slot.misses == 2) {
         slot.misses = 0;
         slot.cooldown = 32;
@@ -174,7 +162,6 @@ template <class Runtime, class DeviceMemory>
     const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
     std::memcpy(span.data(), direct ? slot.bytes.data() : scratch, size);
     slot.ref = runtime.LastStreamUniformRef();
-    // After the allocation: the tick the stream region is tagged with is the one current now.
     slot.tick = runtime.CurrentTick();
     if (!direct && !same_bytes) {
         slot.size = size;
@@ -213,4 +200,4 @@ template <class Runtime, class DeviceMemory>
     return true;
 }
 
-} // namespace VideoCommon
+}

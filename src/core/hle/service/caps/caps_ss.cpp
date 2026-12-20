@@ -66,4 +66,4 @@ Result IScreenShotService::SaveEditedScreenShotEx1(
     R_RETURN(manager->SaveEditedScreenShot(*out_entry, attribute, file_id, image_data_buffer));
 }
 
-} // namespace Service::Capture
+}

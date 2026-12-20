@@ -19,7 +19,7 @@ class BlockOfCode;
 
 #ifdef _MSC_VER
 #    pragma warning(push)
-#    pragma warning(disable : 4324)  // Structure was padded due to alignment specifier
+#    pragma warning(disable : 4324)
 #endif
 
 struct A32JitState {
@@ -27,11 +27,10 @@ struct A32JitState {
 
     A32JitState() { ResetRSB(); }
 
-    static constexpr std::size_t RSB_SIZE = 8;  // MUST be a power of 2.
+    static constexpr std::size_t RSB_SIZE = 8;
     static constexpr std::size_t RSB_PTR_MASK = RSB_SIZE - 1;
 
-    std::array<u32, 16> Reg{};  // Current register file.
-    // TODO: Mode-specific register sets unimplemented.
+    std::array<u32, 16> Reg{};
 
     u32 upper_location_descriptor = 0;
 
@@ -43,14 +42,12 @@ struct A32JitState {
     u32 fpsr_qc = 0;
     u32 fpsr_nzcv = 0;
 
-    alignas(16) std::array<u32, 64> ExtReg{};  // Extension registers.
+    alignas(16) std::array<u32, 64> ExtReg{};
 
-    // For internal use (See: BlockOfCode::RunCode)
     u32 guest_MXCSR = 0x00001f80;
     u32 asimd_MXCSR = 0x00009fc0;
     volatile u32 halt_reason = 0;
 
-    // Exclusive state
     u32 exclusive_state = 0;
 
     u32 rsb_ptr = 0;
@@ -100,4 +97,4 @@ struct A32JitState {
 
 using CodePtr = const void*;
 
-}  // namespace Dynarmic::Backend::X64
+}

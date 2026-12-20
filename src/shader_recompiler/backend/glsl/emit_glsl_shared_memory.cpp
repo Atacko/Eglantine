@@ -16,7 +16,7 @@ void SharedWriteCas(EmitContext& ctx, std::string_view offset, std::string_view 
     const auto smem{fmt::format("smem[{}>>2]", offset)};
     ctx.Add(cas_loop, smem, smem, smem, value, bit_offset, num_bits);
 }
-} // Anonymous namespace
+}
 
 void EmitLoadSharedU8(EmitContext& ctx, IR::Inst& inst, std::string_view offset) {
     ctx.AddU32("{}=bitfieldExtract(smem[{}>>2],int({}%4)*8,8);", inst, offset, offset);
@@ -73,4 +73,4 @@ void EmitWriteSharedU128(EmitContext& ctx, std::string_view offset, std::string_
     ctx.Add("smem[({}+12)>>2]={}.w;", offset, value);
 }
 
-} // namespace Shader::Backend::GLSL
+}

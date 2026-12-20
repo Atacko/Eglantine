@@ -6,6 +6,14 @@
 
 #include "core/hle/service/services.h"
 
+#include <chrono>
+#include <thread>
+
+#include "common/logging.h"
+#include "common/settings.h"
+#include "core/det_mode.h"
+#include "core/hle/service/server_manager.h"
+
 #include "core/hle/service/acc/acc.h"
 #include "core/hle/service/am/am.h"
 #include "core/hle/service/aoc/addon_content_manager.h"
@@ -77,27 +85,46 @@ Services::Services(std::shared_ptr<SM::ServiceManager>& sm, Core::System& system
 
     system.GetFileSystemController().CreateFactories(*system.GetFilesystem(), false);
 
-    // Just a quick C++ lesson
-    // Capturing lambdas will silently create new variables for the objects referenced via <ident> = <expr>
-    // and create a `auto&` sorts of for `&`; with all your usual reference shenanigans.
-    // Do not be confused, `std::function<>` will allocate into the heap and will do so most of the time
-    // The heap is where we'd expect our "stored" values to be placed at.
-    //
-    // Eventually we'd need a "heapless" solution so the overhead is nil - but again a good starting point
-    // is removing all the cold clones ;)
-
-    // BEGONE cold clones of lambdas, for I have merged you all into a SINGLE lambda instead of
-    // spamming lambdas like it's some kind of lambda calculus class
+    const bool ordered_start = Core::Det::ModeEligible();
+    const auto wait_started = [&](std::string_view name, Common::Event& started) {
+        if (!ordered_start) {
+            return;
+        }
+        if (!started.WaitFor(std::chrono::seconds{5})) {
+            LOG_ERROR(Service, "Deterministic mode: server {} did not start in 5 s", name);
+        }
+    };
+    const auto start_audio_vi = [&] {
+        kernel.RunOnHostCoreProcess("audio", [&system] { Audio::LoopProcess(system); }).detach();
+        kernel.RunOnHostCoreProcess("vi", [&, token] { VI::LoopProcess(system, token); }).detach();
+    };
+    if (!ordered_start) {
+        kernel.RunOnHostCoreProcess("audio", [&system] { Audio::LoopProcess(system); }).detach();
+    }
     for (auto const& e : std::vector<std::pair<std::string_view, void (*)(Core::System&)>>{
-        {"audio",      &Audio::LoopProcess},
         {"FS",         &FileSystem::LoopProcess},
         {"ldn",        &LDN::LoopProcess},
         {"nvservices", &Nvidia::LoopProcess},
         {"bsdsocket",  &Sockets::LoopProcess},
-    })
-        kernel.RunOnHostCoreProcess(std::string(e.first), [&system, f = e.second] { f(system); }).detach();
-    kernel.RunOnHostCoreProcess("vi",         [&, token] { VI::LoopProcess(system, token); }).detach();
-    // Avoid cold clones of lambdas -- succintly
+    }) {
+        auto started = std::make_shared<Common::Event>();
+        kernel
+            .RunOnHostCoreProcess(std::string(e.first),
+                                  [&system, f = e.second, started, ordered_start] {
+                                      if (ordered_start) {
+                                          ServerManager::SetThreadStartSignal(started);
+                                      }
+                                      f(system);
+                                      if (ordered_start) {
+                                          ServerManager::SetThreadStartSignal(nullptr);
+                                      }
+                                  })
+            .detach();
+        wait_started(e.first, *started);
+    }
+    if (!ordered_start) {
+        kernel.RunOnHostCoreProcess("vi", [&, token] { VI::LoopProcess(system, token); }).detach();
+    }
     for (auto const& e : std::vector<std::pair<std::string_view, void (*)(Core::System&)>>{
         {"sm",         &SM::LoopProcess},
         {"account",    &Account::LoopProcess},
@@ -155,6 +182,9 @@ Services::Services(std::shared_ptr<SM::ServiceManager>& sm, Core::System& system
         {"gpio",        &GPIO::LoopProcess},
     })
         kernel.RunOnGuestCoreProcess(std::string(e.first), [&system, f = e.second] { f(system); });
+    if (ordered_start) {
+        start_audio_vi();
+    }
 }
 
-} // namespace Service
+}

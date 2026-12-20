@@ -27,4 +27,4 @@ private:
     void SetPointerBufferSize(HLERequestContext& ctx);
 };
 
-} // namespace Service::SM
+}

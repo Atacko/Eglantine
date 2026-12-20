@@ -12,8 +12,6 @@
 
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 
-// Pipelines with the same bindings share one set and pipeline layout; a failed make leaves no
-// entry, so the next pipeline tries again.
 TEST_CASE("Pipeline layout cache: one make per key, none kept after a throw",
           "[pipeline_layout_cache]") {
     Vulkan::ComputePipelineLayoutCache cache;
@@ -36,8 +34,6 @@ TEST_CASE("Pipeline layout cache: one make per key, none kept after a throw",
     CHECK(makes == 3);
 }
 
-// Every input of layout creation is in the key: a pipeline that differs in any of them gets its
-// own layouts.
 TEST_CASE("Pipeline layout cache: the key covers every input of layout creation",
           "[pipeline_layout_cache]") {
     using Vulkan::ComputePipelineLayoutCache;

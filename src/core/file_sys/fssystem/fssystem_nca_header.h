@@ -78,8 +78,6 @@ struct NcaHeader {
     static constexpr u32 Magic1 = Common::MakeMagic('N', 'C', 'A', '1');
     static constexpr u32 Magic2 = Common::MakeMagic('N', 'C', 'A', '2');
     static constexpr u32 Magic3 = Common::MakeMagic('N', 'C', 'A', '3');
-    // An NCA3 stored with a plaintext header and plaintext sections (every FS encryption type
-    // None), as produced by game converters and stored in NX archives.
     static constexpr u32 MagicDecrypted = Common::MakeMagic('D', 'N', 'C', 'A');
 
     static constexpr u32 Magic = Magic3;
@@ -97,7 +95,6 @@ struct NcaHeader {
 
     static_assert(SectorSize == (1 << SectorShift));
 
-    // Data members.
     std::array<u8, HeaderSignSize> header_sign_1;
     std::array<u8, HeaderSignSize> header_sign_2;
     u32 magic;
@@ -344,4 +341,4 @@ static_assert(sizeof(NcaMetaDataHashData) ==
               sizeof(NcaFsHeader::HashData::IntegrityMetaInfo) + sizeof(s64));
 static_assert(std::is_trivial_v<NcaMetaDataHashData>);
 
-} // namespace FileSys
+}

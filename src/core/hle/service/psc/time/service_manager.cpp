@@ -124,8 +124,6 @@ Result ServiceManager::SetupStandardNetworkSystemClockCore(SystemClockContext co
     LOG_DEBUG(Service_Time, "called. context={} steady_time_point.clock_source_id={} accuracy={}",
               context, context.steady_time_point.clock_source_id.RawString(), accuracy);
 
-    // TODO this is a hack! The network clock should be updated independently, from the ntc service
-    // and maybe elsewhere. We do not do that, so fix the clock to the local clock.
     m_local_system_clock.GetContext(context);
 
     m_network_system_clock.SetContextWriter(m_network_system_context_writer);
@@ -159,7 +157,7 @@ Result ServiceManager::SetupTimeZoneServiceCore(const LocationName& name,
               name, rule_version, location_count, time_point,
               time_point.clock_source_id.RawString());
 
-    R_UNLESS(!rule_buffer.empty(), ResultUnknown); //TODO: ???
+    R_UNLESS(!rule_buffer.empty(), ResultUnknown);
 
     if (m_time_zone.ParseBinary(name, rule_buffer) != ResultSuccess) {
         LOG_ERROR(Service_Time, "Failed to parse time zone binary!");
@@ -292,4 +290,4 @@ Result ServiceManager::GetStaticService(OutInterface<StaticService> out_service,
     R_SUCCEED();
 }
 
-} // namespace Service::PSC::Time
+}

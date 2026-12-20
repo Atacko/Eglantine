@@ -14,7 +14,7 @@ Tools for Eden and other subprojects. When adding new scripts please use `#!/bin
 
 ## Scripts
 
-- `configure.py`: Interactive CMake configuration helper; starts from the CI flags and lets you toggle build options.
+- `configure.py`: Interactive CMake configuration helper; starts from the CI flags and lets you toggle build options, including the ScarletNX backend on supported host platforms.
 - `generate_converters.py`: Generates converters for given formats of textures (C++ helper).
 - `svc_generator.py`: Generates the files `src/core/hle/kernel/svc.cpp` and `src/core/hle/kernel/svc.h` based off prototypes.
 - `shellcheck.sh`: Ensure POSIX compliance (and syntax sanity) for all tools in this directory and subdirectories.
@@ -30,6 +30,7 @@ Tools for Eden and other subprojects. When adding new scripts please use `#!/bin
     * Requires: clang
 - `find-unused-strings.sh`: Find any unused strings in the Android app (XML -> Kotlin).
 - `cpp-lint.sh`: Homemade dumb C++ linter.
+- `comment-lint.py`: Enforces the code comment ban with a per-file ratchet baseline (see ADR 0001).
 - `fuzzsettings.cpp`: Fuzz settings files.
 
 ## Android

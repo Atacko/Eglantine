@@ -233,4 +233,4 @@ Result TimeZoneService::ToPosixTimeWithMyRule(
     R_RETURN(m_wrapped_service->ToPosixTimeWithMyRule(out_count, out_times, calendar_time));
 }
 
-} // namespace Service::Glue::Time
+}

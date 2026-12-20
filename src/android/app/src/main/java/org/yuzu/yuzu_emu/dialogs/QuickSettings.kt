@@ -74,7 +74,6 @@ class QuickSettings(val emulationFragment: EmulationFragment) {
         container.addView(statusView)
     }
 
-    // settings
 
     fun addIntSetting(
         name: Int,
@@ -154,7 +153,6 @@ class QuickSettings(val emulationFragment: EmulationFragment) {
         switchView.setOnCheckedChangeListener { _, isChecked ->
             setting.setBoolean(isChecked)
             saveSettings()
-            // Lets the running game know it was docked or undocked.
             if (setting == BooleanSetting.USE_DOCKED_MODE) {
                 NativeLibrary.applySettings()
             }

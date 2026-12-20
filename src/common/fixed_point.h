@@ -4,12 +4,10 @@
 // SPDX-FileCopyrightText: 2015 Evan Teran
 // SPDX-License-Identifier: MIT
 
-// From: https://github.com/eteran/cpp-utilities/blob/master/fixed/include/cpp-utilities/fixed.h
-// See also: http://stackoverflow.com/questions/79677/whats-the-best-way-to-do-fixed-point-math
 
 #pragma once
 
-#include <cstddef> // for size_t
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
@@ -20,7 +18,6 @@
 
 namespace Common {
 
-// No equivalent for "std::arithmetic" in the stdlib
 template <typename T>
 concept IsArithmetic = std::is_arithmetic_v<T>;
 
@@ -29,10 +26,6 @@ class FixedPoint;
 
 namespace detail {
 
-// helper templates to make magic with types :)
-// these allow us to determine reasonable types from
-// a desired size, they also let us infer the next largest type
-// from a type which is nice for the division op
 template <size_t T>
 struct type_from_size {
     using value_type = void;
@@ -41,9 +34,6 @@ struct type_from_size {
     static constexpr bool is_specialized = false;
 };
 
-// 128-bit intermediates exist on every 64-bit GCC/Clang target (x86-64, AArch64,
-// ...), not just x86-64. Without this, 64-bit fixed points fall back to the
-// software divide below, which throws and cannot compile with -fno-exceptions.
 #if defined(__SIZEOF_INT128__) && !defined(_MSC_VER) && !defined(__STRICT_ANSI__)
 template <>
 struct type_from_size<128> {
@@ -101,9 +91,6 @@ struct type_from_size<8> {
     using next_size = type_from_size<16>;
 };
 
-// this is to assist in adding support for non-native base
-// types (for adding big-int support), this should be fine
-// unless your bit-int class doesn't nicely support casting
 template <class B, class N>
 constexpr B next_to_base(N rhs) {
     return static_cast<B>(rhs);
@@ -144,8 +131,6 @@ constexpr FixedPoint<I, F> divide(
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)
         throw divide_by_zero();
 #else
-        // The software fallback is only reached for types without a wider integer,
-        // and throwing would not even parse in exception-free translation units.
         std::abort();
 #endif
     } else {
@@ -169,7 +154,6 @@ constexpr FixedPoint<I, F> divide(
         unsigned_type x = 1;
         unsigned_type answer = 0;
 
-        // egyptian division algorithm
         while ((n >= d) && (((d >> (bits - 1)) & 1) == 0)) {
             x <<= 1;
             d <<= 1;
@@ -188,7 +172,6 @@ constexpr FixedPoint<I, F> divide(
         unsigned_type l1 = n;
         unsigned_type l2 = denominator.to_raw();
 
-        // calculate the lower bits (needs to be unsigned)
         while (l1 >> (bits - F) > 0) {
             l1 >>= 1;
             l2 >>= 1;
@@ -206,7 +189,6 @@ constexpr FixedPoint<I, F> divide(
     }
 }
 
-// this is the usual implementation of multiplication
 template <size_t I, size_t F>
 constexpr FixedPoint<I, F> multiply(
     FixedPoint<I, F> lhs, FixedPoint<I, F> rhs,
@@ -223,9 +205,6 @@ constexpr FixedPoint<I, F> multiply(
     return FixedPoint<I, F>::from_base(next_to_base<base_type>(t));
 }
 
-// this is the fall back version we use when we don't have a next size
-// it is slightly slower, but is more robust since it doesn't
-// require and upgraded type
 template <size_t I, size_t F>
 constexpr FixedPoint<I, F> multiply(
     FixedPoint<I, F> lhs, FixedPoint<I, F> rhs,
@@ -237,7 +216,6 @@ constexpr FixedPoint<I, F> multiply(
     constexpr base_type integer_mask = FixedPoint<I, F>::integer_mask;
     constexpr base_type fractional_mask = FixedPoint<I, F>::fractional_mask;
 
-    // more costly but doesn't need a larger type
     const base_type a_hi = (lhs.to_raw() & integer_mask) >> fractional_bits;
     const base_type b_hi = (rhs.to_raw() & integer_mask) >> fractional_bits;
     const base_type a_lo = (lhs.to_raw() & fractional_mask);
@@ -251,7 +229,7 @@ constexpr FixedPoint<I, F> multiply(
     return FixedPoint<I, F>::from_base((x1 << fractional_bits) + (x3 + x2) +
                                        (x4 >> fractional_bits));
 }
-} // namespace detail
+}
 
 template <size_t I, size_t F>
 class FixedPoint {
@@ -283,7 +261,7 @@ public:
 public:
     static constexpr base_type one = base_type(1) << fractional_bits;
 
-public: // constructors
+public:
     constexpr FixedPoint() = default;
 
     constexpr FixedPoint(const FixedPoint&) = default;
@@ -295,7 +273,7 @@ public: // constructors
     template <IsArithmetic Number>
     constexpr FixedPoint(Number n) : data_(static_cast<base_type>(n * one)) {}
 
-public: // conversion
+public:
     template <size_t I2, size_t F2>
     constexpr explicit FixedPoint(FixedPoint<I2, F2> other) {
         static_assert(I2 <= I && F2 <= F, "Scaling conversion can only upgrade types");
@@ -308,9 +286,6 @@ public: // conversion
     }
 
 private:
-    // this makes it simpler to create a FixedPoint point object from
-    // a native type without scaling
-    // use "FixedPoint::from_base" in order to perform this.
     struct NoScale {};
 
     constexpr FixedPoint(base_type n, const NoScale&) : data_(n) {}
@@ -320,19 +295,15 @@ public:
         return FixedPoint(n, NoScale());
     }
 
-public: // comparison operators
+public:
     friend constexpr auto operator<=>(FixedPoint lhs, FixedPoint rhs) = default;
 
-public: // unary operators
+public:
     [[nodiscard]] constexpr bool operator!() const {
         return !data_;
     }
 
     [[nodiscard]] constexpr FixedPoint operator~() const {
-        // NOTE(eteran): this will often appear to "just negate" the value
-        // that is not an error, it is because -x == (~x+1)
-        // and that "+1" is adding an infinitesimally small fraction to the
-        // complimented value
         return FixedPoint::from_base(~data_);
     }
 
@@ -366,7 +337,7 @@ public: // unary operators
         return tmp;
     }
 
-public: // basic math operators
+public:
     constexpr FixedPoint& operator+=(FixedPoint n) {
         data_ += n.data_;
         return *this;
@@ -392,8 +363,7 @@ private:
         return *this;
     }
 
-public: // binary math operators, effects underlying bit pattern since these
-        // don't really typically make sense for non-integer values
+public:
     constexpr FixedPoint& operator&=(FixedPoint n) {
         data_ &= n.data_;
         return *this;
@@ -421,7 +391,7 @@ public: // binary math operators, effects underlying bit pattern since these
         return *this;
     }
 
-public: // conversion to basic types
+public:
     constexpr void round_up() {
         data_ += (data_ & fractional_mask) >> 1;
     }
@@ -483,8 +453,6 @@ public:
     base_type data_{};
 };
 
-// if we have the same fractional portion, but differing integer portions, we trivially upgrade the
-// smaller type
 template <size_t I1, size_t I2, size_t F>
 constexpr std::conditional_t<I1 >= I2, FixedPoint<I1, F>, FixedPoint<I2, F>> operator+(
     FixedPoint<I1, F> lhs, FixedPoint<I2, F> rhs) {
@@ -535,7 +503,6 @@ std::ostream& operator<<(std::ostream& os, FixedPoint<I, F> f) {
     return os;
 }
 
-// basic math operators
 template <size_t I, size_t F>
 constexpr FixedPoint<I, F> operator+(FixedPoint<I, F> lhs, FixedPoint<I, F> rhs) {
     lhs += rhs;
@@ -603,7 +570,6 @@ constexpr FixedPoint<I, F> operator/(Number lhs, FixedPoint<I, F> rhs) {
     return tmp;
 }
 
-// shift operators
 template <size_t I, size_t F, std::integral Integer>
 constexpr FixedPoint<I, F> operator<<(FixedPoint<I, F> lhs, Integer rhs) {
     lhs <<= rhs;
@@ -615,7 +581,6 @@ constexpr FixedPoint<I, F> operator>>(FixedPoint<I, F> lhs, Integer rhs) {
     return lhs;
 }
 
-// comparison operators
 template <size_t I, size_t F, IsArithmetic Number>
 constexpr bool operator>(FixedPoint<I, F> lhs, Number rhs) {
     return lhs > FixedPoint<I, F>(rhs);
@@ -666,4 +631,4 @@ constexpr bool operator!=(Number lhs, FixedPoint<I, F> rhs) {
     return FixedPoint<I, F>(lhs) != rhs;
 }
 
-} // namespace Common
+}

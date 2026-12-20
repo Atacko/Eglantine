@@ -3,10 +3,6 @@
 # SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# This script basically allows you to "dirtily" use llvmpipe in any configuration
-# llvmpipe will of course, run at negative mach-1 speeds. However this is mainly useful to test that mesa
-# is properly working on extraneous systems (such as Managarm). This mainly only works with MESA >22.0.0
-# Use as follows: ./llvmpipe-run.sh <command>
 
 export MESA_GL_VERSION_OVERRIDE=4.6
 export MESA_GLSL_VERSION_OVERRIDE=460
@@ -15,7 +11,6 @@ export MESA_DEBUG=1
 export MESA_VK_VERSION_OVERRIDE=1.3
 export LIBGL_ALWAYS_SOFTWARE=1
 
-# This was automated via a script so I might have missed some
 ext="GL_AMD_multi_draw_indirect GL_AMD_seamless_cubemap_per_texture GL_AMD_vertex_shader_layer GL_AMD_vertex_shader_viewport_index"
 ext="$ext GL_ARB_ES2_compatibility GL_ARB_ES3_1_compatibility GL_ARB_ES3_2_compatibility GL_ARB_ES3_compatibility GL_ARB_arrays_of_arrays"
 ext="$ext GL_ARB_base_instance GL_ARB_bindless_texture GL_ARB_blend_func_extended GL_ARB_buffer_storage GL_ARB_clear_buffer_object GL_ARB_clear_texture"

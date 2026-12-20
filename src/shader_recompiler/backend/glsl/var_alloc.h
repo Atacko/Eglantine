@@ -14,7 +14,7 @@ namespace Shader::IR {
 class Inst;
 class Value;
 enum class Type;
-} // namespace Shader::IR
+}
 
 namespace Shader::Backend::GLSL {
 enum class GlslVarType : u32 {
@@ -60,12 +60,9 @@ public:
         std::vector<bool> var_use;
     };
 
-    /// Used for explicit usages of variables, may revert to temporaries
     std::string Define(IR::Inst& inst, GlslVarType type);
     std::string Define(IR::Inst& inst, IR::Type type);
 
-    /// Used to assign variables used by the IR. May return a blank string if
-    /// the instruction's result is unused in the IR.
     std::string AddDefine(IR::Inst& inst, GlslVarType type);
     std::string PhiDefine(IR::Inst& inst, IR::Type type);
 
@@ -101,4 +98,4 @@ private:
     UseTracker var_precf64{};
 };
 
-} // namespace Shader::Backend::GLSL
+}

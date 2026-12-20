@@ -20,4 +20,4 @@ public:
     ~IOperationModeManager() override;
 };
 
-} // namespace Service::OMM
+}

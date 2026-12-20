@@ -1,0 +1,21 @@
+---
+title: "ADR 0008: Android ART sigaction bypass"
+sidebar_label: "0008 Android sigaction"
+---
+
+# ADR 0008: Android ART sigaction bypass
+
+- Status: Accepted
+- Date: 2026-12-17
+
+## Context
+
+Android's ART runtime overrides `sigaction` with its own wrapper. For `SIGSEGV`
+this is incompatible with NCE because ART's handler accesses `tpidr_el0`, which
+conflicts with NCE's use of that register.
+
+## Decision
+
+`Common::SigAction` looks up the libc `sigaction` symbol and calls it directly,
+bypassing ART's wrapper. On other operating environments the libc symbol is
+assumed not to be overridden and the ordinary path is used.

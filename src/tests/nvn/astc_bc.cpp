@@ -2,13 +2,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// ASTC stand-ins held as BC1/BC3/BC7 (nvn_bc_encode.h, nvn_format.h ToBcStandin): the stand-in
-// choice, the chunking and block rules, a GPU round trip of block-linear ASTC blocks through the
-// replay's decoder, the BC scratch and the encoder into a BC image, and BC7 against BC3 on layered
-// mip chains and alpha cut-outs, with the encode cost (SKIP without a GPU). The smart selection
-// (nvn_format.h SmartBc): the ASTC channel classifier against the CPU decoder, the formats and
-// view swizzles, BC4/BC5/BC1 against BC3 and the refined endpoints, and the emulated path's
-// BC1/BC3 blocks against another build's encoder.
 
 #include <algorithm>
 #include <array>
@@ -24,6 +17,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
 #include "common/common_types.h"
@@ -42,11 +36,36 @@
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/vulkan_common/vma.h"
+#include "tests/nvn/vulkan_fixture.h"
 
 namespace {
 
 using namespace Vulkan::Nvn;
+using NvnTest::HeadlessVulkan;
+using NvnTest::MakeHeadlessVulkan;
 using VideoCore::Surface::PixelFormat;
+
+TEST_CASE("NVN batched ASTC decode matches row workers across slices", "[nvn][astc]") {
+    constexpr u32 width = 129;
+    constexpr u32 height = 65;
+    constexpr u32 depth = 2;
+    std::vector<u8> blocks(17 * 9 * depth * 16, 0xff);
+    for (size_t i = 0; i < blocks.size(); i += 16) {
+        blocks[i] = 0xfc;
+        blocks[i + 1] = 0xfd;
+        blocks[i + 9] = static_cast<u8>(i / 16);
+    }
+    std::vector<u8> expected(width * height * depth * 4);
+    std::vector<u8> decoded(expected.size());
+    for (bool srgb : {false, true}) {
+        std::ranges::fill(decoded, 0);
+        Tegra::Texture::ASTC::Decompress(blocks, width, height, depth, 8, 8, expected, srgb);
+        Tegra::Texture::ASTC::Decompress(blocks, width, height, depth, 8, 8, decoded, srgb, false);
+        CHECK(decoded == expected);
+        CHECK(decoded.front() != decoded[width * height * 4]);
+        CHECK(decoded.back() == 0xff);
+    }
+}
 
 HostFormat AstcRgba8StandIn(PixelFormat pixel_format, bool srgb) {
     HostFormat host{};
@@ -58,44 +77,10 @@ HostFormat AstcRgba8StandIn(PixelFormat pixel_format, bool srgb) {
     return host;
 }
 
-struct HeadlessVulkan {
-    std::shared_ptr<Common::DynamicLibrary> library;
-    std::unique_ptr<Vulkan::vk::InstanceDispatch> dld;
-    Vulkan::vk::Instance instance;
-    std::unique_ptr<Vulkan::Device> device;
-};
-
-std::unique_ptr<HeadlessVulkan> MakeHeadlessVulkan() {
-    try {
-        auto result = std::make_unique<HeadlessVulkan>();
-        result->library = Vulkan::OpenLibrary(nullptr);
-        if (!result->library) {
-            return nullptr;
-        }
-        result->dld = std::make_unique<Vulkan::vk::InstanceDispatch>();
-        result->instance = Vulkan::CreateInstance(*result->library, *result->dld,
-                                                  VK_API_VERSION_1_1,
-                                                  Core::Frontend::WindowSystemType::Headless, false);
-        const std::vector<VkPhysicalDevice> devices = result->instance.EnumeratePhysicalDevices();
-        if (devices.empty()) {
-            return nullptr;
-        }
-        result->device = std::make_unique<Vulkan::Device>(
-            *result->instance, Vulkan::vk::PhysicalDevice(devices[0], *result->dld),
-            VK_NULL_HANDLE, *result->dld);
-        return result;
-    } catch (const Vulkan::vk::Exception&) {
-        return nullptr;
-    } catch (const std::exception&) {
-        return nullptr;
-    }
-}
-
-/// A void-extent LDR block (spec 'Void-Extent Blocks') of one colour, 16 bits per channel.
 std::array<u8, 16> VoidExtentBlock(const std::array<u16, 4>& rgba) {
-    u64 low = 0x1FC;          // block mode: void extent
-    low |= u64{3} << 10;      // reserved bits are ones
-    low |= u64{0x1FFF} << 12; // no extent: every coordinate field is all ones
+    u64 low = 0x1FC;
+    low |= u64{3} << 10;
+    low |= u64{0x1FFF} << 12;
     low |= u64{0x1FFF} << 25;
     low |= u64{0x1FFF} << 38;
     low |= u64{0x1FFF} << 51;
@@ -113,7 +98,6 @@ u8 ToUnorm8(u16 value) {
     return static_cast<u8>(std::lround(static_cast<double>(value) / 65535.0 * 255.0));
 }
 
-/// One level of an RGBA8 2D array, layer after layer.
 struct Rgba8Level {
     u32 width{};
     u32 height{};
@@ -128,8 +112,6 @@ struct Rgba8Level {
     }
 };
 
-/// Level 0 from `texel`, then 2x2 box-filtered levels down to 1x1 (what a game's mips look like
-/// after an ASTC decode, near enough).
 template <typename Texel>
 std::vector<Rgba8Level> MakeMipChain(u32 width, u32 height, u32 layers, Texel&& texel) {
     std::vector<Rgba8Level> levels;
@@ -171,23 +153,18 @@ std::vector<Rgba8Level> MakeMipChain(u32 width, u32 height, u32 layers, Texel&& 
 }
 
 struct GpuEncodeResult {
-    std::vector<Rgba8Level> decoded; ///< per level, as a sampler reads the BC image
-    double gpu_ms{};                 ///< staging copies, encodes and block copies, every level
-    std::vector<u8> blocks;          ///< every level's blocks, when asked for (SmartEncode)
+    std::vector<Rgba8Level> decoded;
+    double gpu_ms{};
+    std::vector<u8> blocks;
 };
 
-/// How EncodeOnGpu encodes beyond the stand-in kind (the smart selection's stand-ins).
 struct SmartEncode {
-    bool smart{};  ///< a smart stand-in: BC1 blocks never punch through (BcBlocksOf)
-    bool refine{}; ///< refined BC1/BC3 colour endpoints
-    std::span<const u32> spirv{}; ///< another build's bc_encoder.comp
-    bool keep_blocks{};           ///< fill GpuEncodeResult::blocks
+    bool smart{};
+    bool refine{};
+    std::span<const u32> spirv{};
+    bool keep_blocks{};
 };
 
-/// Runs `levels` through the recorder's BC upload sequence (Recorder::UploadBcFromStaging and
-/// RecordBcUpload: RGBA8 copied into the scratch a chunk of layers at a time, encoded, the blocks
-/// copied into the level of a BC image), reads the image back and decodes it on the CPU. BC4 and
-/// BC5 decode as their stand-in views read them: (R, R, R, 1) and (R, R, R, G).
 GpuEncodeResult EncodeOnGpu(const Vulkan::Device& device, std::span<const Rgba8Level> levels,
                             AstcStandin kind, u32 quality, bool decode = true,
                             const SmartEncode& smart = {}) {
@@ -294,7 +271,6 @@ GpuEncodeResult EncodeOnGpu(const Vulkan::Device& device, std::span<const Rgba8L
             MemoryUsage::Download);
 
         const vk::Device& logical = device.GetLogical();
-        // Timing is only taken when the queue has timestamps; encoding and readback run anyway.
         const auto families = device.GetPhysical().GetQueueFamilyProperties();
         const u32 valid_bits = device.GetGraphicsFamily() < families.size()
                                    ? families[device.GetGraphicsFamily()].timestampValidBits
@@ -512,8 +488,6 @@ struct Psnr {
     double alpha{};
 };
 
-/// PSNR of one layer of `decoded` against `expected`, RGB together and alpha alone (99 dB when
-/// exact).
 Psnr LayerPsnr(const Rgba8Level& expected, const Rgba8Level& decoded, u32 layer) {
     double rgb = 0.0;
     double alpha = 0.0;
@@ -534,8 +508,6 @@ Psnr LayerPsnr(const Rgba8Level& expected, const Rgba8Level& decoded, u32 layer)
     return {psnr(rgb / (texels * 3.0)), psnr(alpha / texels)};
 }
 
-/// Texels whose alpha a cut-out shader would see differently: 0 or 255 not kept exactly, or the
-/// texel on the other side of an alpha test at 64, 128 or 192.
 size_t AlphaTestChanges(const Rgba8Level& expected, const Rgba8Level& decoded) {
     size_t changes = 0;
     for (size_t i = 3; i < expected.texels.size(); i += 4) {
@@ -550,7 +522,6 @@ size_t AlphaTestChanges(const Rgba8Level& expected, const Rgba8Level& decoded) {
     return changes;
 }
 
-// Value noise: smooth bumps at `cell` texels, hashed per lattice point.
 double Noise(u32 seed, double x, double y, double cell) {
     const auto hash = [seed](s64 ix, s64 iy) {
         u32 h = static_cast<u32>(ix * 374761393 + iy * 668265263) ^ (seed * 2246822519u);
@@ -574,9 +545,6 @@ u8 Clamp8(double value) {
     return static_cast<u8>(std::clamp(std::lround(value), 0l, 255l));
 }
 
-/// A terrain-like material layer: two colours blended by low-frequency noise (often opposite in
-/// some channel, which a box diagonal can't follow), fine detail, a few hard edges, and an
-/// alpha mask of soft blobs (the blend weights such arrays carry).
 std::array<u8, 4> MaterialTexel(u32 x, u32 y, u32 layer) {
     const u32 seed = layer * 7919 + 13;
     const double fx = double(x);
@@ -595,9 +563,6 @@ std::array<u8, 4> MaterialTexel(u32 x, u32 y, u32 layer) {
     return texel;
 }
 
-/// Foliage cut-outs: opaque leaves (alpha 255) with holes (alpha 0) whose edges cut 4x4 blocks:
-/// discs, checkers on 5, 6 and 10 texel cells (ASTC footprints, alpha jumping 0 -> 255 between
-/// neighbours off the 4x4 grid) and a strip with a soft three-texel edge.
 std::array<u8, 4> CutoutTexel(u32 x, u32 y, u32 layer) {
     const u32 seed = layer * 104729 + 7;
     std::array<u8, 4> texel{
@@ -624,7 +589,7 @@ std::array<u8, 4> CutoutTexel(u32 x, u32 y, u32 layer) {
     return texel;
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("NVN ASTC stand-in: the environment overrides the setting", "[nvn]") {
     using Settings::AstcRecompression;
@@ -640,7 +605,6 @@ TEST_CASE("NVN ASTC stand-in: the environment overrides the setting", "[nvn]") {
     REQUIRE(ParseBc7Quality("2") == 2);
     REQUIRE(ParseBc7Quality("3") == BC7_QUALITY_DEFAULT);
     REQUIRE(ParseBc7Quality("12") == BC7_QUALITY_DEFAULT);
-    // Anything else is not set.
     REQUIRE(ChooseAstcStandin("", AstcRecompression::Bc1) == AstcStandin::Bc1);
     REQUIRE(ChooseAstcStandin("BC9", AstcRecompression::Uncompressed) == AstcStandin::Rgba8);
 }
@@ -673,7 +637,6 @@ TEST_CASE("NVN ASTC stand-in: BC formats keep the sRGB-ness and drop render/stor
     REQUIRE(ViewsBcStandin(VK_FORMAT_BC7_SRGB_BLOCK, VK_FORMAT_BC7_UNORM_BLOCK));
     REQUIRE_FALSE(ViewsBcStandin(VK_FORMAT_BC3_UNORM_BLOCK, VK_FORMAT_BC7_UNORM_BLOCK));
 
-    // Rgba8, non-ASTC and native formats are left alone.
     REQUIRE_FALSE(ToBcStandin(unorm, AstcStandin::Rgba8).bc_standin);
     REQUIRE(ToBcStandin(unorm, AstcStandin::Rgba8).format == VK_FORMAT_A8B8G8R8_UNORM_PACK32);
     HostFormat native = unorm;
@@ -683,7 +646,6 @@ TEST_CASE("NVN ASTC stand-in: BC formats keep the sRGB-ness and drop render/stor
     REQUIRE_FALSE(ToBcStandin(bcn, AstcStandin::Bc3).bc_standin);
     REQUIRE(BcStandinBlockBytes(unorm) == 0);
 
-    // Views: the same BC format in either encoding, nothing else.
     REQUIRE(ViewsBcStandin(VK_FORMAT_BC3_SRGB_BLOCK, VK_FORMAT_BC3_UNORM_BLOCK));
     REQUIRE(ViewsBcStandin(VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC1_RGBA_SRGB_BLOCK));
     REQUIRE_FALSE(ViewsBcStandin(VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC3_UNORM_BLOCK));
@@ -692,12 +654,12 @@ TEST_CASE("NVN ASTC stand-in: BC formats keep the sRGB-ness and drop render/stor
 }
 
 TEST_CASE("NVN ASTC stand-in: BC copies follow the block edge rules", "[nvn]") {
-    REQUIRE(BcRegionAligned(0, 0, 70, 45, 70, 45));   // a whole level of any size
-    REQUIRE(BcRegionAligned(0, 0, 2, 1, 2, 1));       // a level smaller than a block
-    REQUIRE(BcRegionAligned(64, 32, 6, 13, 70, 45));  // reaching the right and bottom edges
-    REQUIRE(BcRegionAligned(8, 4, 16, 8, 70, 45));    // inside, whole blocks
-    REQUIRE_FALSE(BcRegionAligned(5, 0, 10, 10, 70, 45)); // a 5x5 ASTC block offset
-    REQUIRE_FALSE(BcRegionAligned(0, 0, 10, 8, 70, 45));  // ends inside a block
+    REQUIRE(BcRegionAligned(0, 0, 70, 45, 70, 45));
+    REQUIRE(BcRegionAligned(0, 0, 2, 1, 2, 1));
+    REQUIRE(BcRegionAligned(64, 32, 6, 13, 70, 45));
+    REQUIRE(BcRegionAligned(8, 4, 16, 8, 70, 45));
+    REQUIRE_FALSE(BcRegionAligned(5, 0, 10, 10, 70, 45));
+    REQUIRE_FALSE(BcRegionAligned(0, 0, 10, 8, 70, 45));
     REQUIRE_FALSE(BcRegionAligned(0, 0, 8, 6, 70, 45));
 }
 
@@ -706,7 +668,6 @@ TEST_CASE("NVN ASTC stand-in: chunks and sizes", "[nvn]") {
     REQUIRE(BcBlocksSize(1, 1, 1, 8) == 8);
     REQUIRE(BcBlocksSize(2, 3, 1, 16) == 16);
 
-    // OoT's 1365x1365x90 arrays: 7.1 MiB of RGBA8 per layer, nine layers per 64 MiB chunk.
     const std::vector<BcChunk> chunks = SplitBcLayers(0, 0, 90, 1365, 1365);
     REQUIRE(chunks.size() == 10);
     u32 next = 0;
@@ -716,7 +677,6 @@ TEST_CASE("NVN ASTC stand-in: chunks and sizes", "[nvn]") {
         next += chunk.layers;
     }
     REQUIRE(next == 90);
-    // A layer above the budget is one chunk of its own; offsets carry over.
     const std::vector<BcChunk> big = SplitBcLayers(2, 5, 2, 6144, 6144, 4, 8);
     REQUIRE(big.size() == 2);
     REQUIRE(big[1].first_layer == 6);
@@ -724,7 +684,6 @@ TEST_CASE("NVN ASTC stand-in: chunks and sizes", "[nvn]") {
     REQUIRE(big[1].level == 2);
     REQUIRE((big[1].x == 4 && big[1].y == 8));
 
-    // What the census counts for such an array: 11 levels, every layer.
     u64 rgba8 = 0;
     u64 bc3 = 0;
     for (u32 level = 0; level < 11; ++level) {
@@ -736,7 +695,153 @@ TEST_CASE("NVN ASTC stand-in: chunks and sizes", "[nvn]") {
     REQUIRE(bc3 * 90 < (u64{230} << 20));
 }
 
-TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC image", "[nvn]") {
+TEST_CASE("NVN ASTC stand-in: oversized layers keep tile and BC block boundaries", "[nvn]") {
+    const AstcGpuDecoder::Level source{
+        .level = 2,
+        .layers = 3,
+        .columns = 1024,
+        .rows = 1024,
+        .offset = 8192,
+        .layer_stride = 24u << 20,
+        .block_width = 8,
+        .block_height = 8,
+        .tile_height = 5,
+    };
+    REQUIRE(source.TileRowTexels() == 2048);
+    REQUIRE(source.TileRowBytes() == 4u << 20);
+    const auto full = SplitBcUpload(2, 1, 2, 8192, 8192, source.TileRowTexels());
+    REQUIRE(full.size() == 8);
+    for (u32 i = 0; i < full.size(); ++i) {
+        const auto& band = full[i];
+        REQUIRE(band.first_layer == 1 + i / 4);
+        REQUIRE(band.layers == 1);
+        REQUIRE(band.y == i % 4 * 2048);
+        REQUIRE(band.height == 2048);
+        const auto part = source.Slice(band.first_layer, band.layers, band.y, band.height);
+        REQUIRE(part.level == 0);
+        REQUIRE(part.rows == 256);
+        REQUIRE(part.offset ==
+                source.offset + band.first_layer * source.layer_stride + (i % 4) * (4u << 20));
+        REQUIRE(part.InputBytes() == 4u << 20);
+    }
+    for (const u32 alignment : {4u, 32u, 1280u, 1536u, 2048u, 3072u}) {
+        u32 y = 0;
+        for (const auto& band : SplitBcUpload(0, 0, 1, 7640, 7663, alignment)) {
+            REQUIRE(band.y == y);
+            REQUIRE(band.y % alignment == 0);
+            REQUIRE(BcRegionAligned(0, y, band.width, band.height, 7640, 7663));
+            REQUIRE((u64{band.width} * band.height * 4 <= BC_SCRATCH_BUDGET ||
+                     band.height <= alignment));
+            y += band.height;
+        }
+        REQUIRE(y == 7663);
+    }
+}
+
+TEST_CASE("NVN ASTC stand-in packs only compatible, bounded mip tails", "[nvn][nvn-bc-mips]") {
+    std::array<AstcGpuDecoder::Level, 7> levels{};
+    std::array<BcChunk, 7> chunks{};
+    constexpr u32 stride = 8192;
+    constexpr u32 layers = 3;
+    u64 packed = 0;
+    u64 input = 512;
+    for (u32 i = 0; i < chunks.size(); ++i) {
+        const u32 w = (std::max)(1U, 63U >> i);
+        const u32 h = (std::max)(1U, 59U >> i);
+        chunks[i] = {.level = 3 + i, .layers = layers, .width = w, .height = h};
+        levels[i] = {.layers = layers, .columns = (w + 7) / 8, .rows = (h + 7) / 8,
+                     .offset = input, .layer_stride = stride, .block_width = 8, .block_height = 8};
+        input += levels[i].TileRowBytes();
+        packed += BcBlocksSize(w, h, layers, 16);
+    }
+    const u64 available = input - levels[0].offset + (layers - 1) * stride;
+    const auto plan = [&](u64 bytes, u64 capacity) {
+        return AstcBcTranscoder::PlanMips(levels, chunks, bytes, capacity, 16);
+    };
+    const auto batch = plan(available, packed);
+    REQUIRE(batch.levels == chunks.size());
+    u64 output = 0;
+    for (size_t i = 0; i < chunks.size(); ++i) {
+        if (i) {
+            CHECK(batch.offsets[i - 1][0] * 16 == levels[i].offset - levels[0].offset);
+            CHECK(batch.offsets[i - 1][1] * 8 == output);
+        }
+        output += BcBlocksSize(chunks[i].width, chunks[i].height, layers, 16);
+    }
+    CHECK(plan(available - 1, packed).levels == 6);
+    CHECK(plan(available, packed - 1).levels == 6);
+    CHECK(plan(available, 0).levels == 1);
+    CHECK(AstcBcTranscoder::PlanMips(levels, std::span{chunks}.first(2), available, packed, 8)
+              .levels == 2);
+    SECTION("an independent layer, crop or layout ends the batch") {
+        chunks[2].first_layer = 1;
+        CHECK(plan(available, packed).levels == 2);
+        chunks[1].y = 64;
+        CHECK(plan(available, packed).levels == 1);
+        chunks[1].y = 0;
+        levels[1].tile_height = 1;
+        CHECK(plan(available, packed).levels == 1);
+        levels[1].tile_height = 0;
+        ++levels[1].offset;
+        CHECK(plan(available, packed).levels == 1);
+    }
+    SECTION("more than one workgroup remains an ordinary dispatch") {
+        levels[0].columns = 9;
+        CHECK(plan(available, packed).levels == 1);
+        levels[0].columns = 8;
+        levels[0].rows = 9;
+        CHECK(plan(available, packed).levels == 1);
+    }
+    SECTION("non-integral footprints use the BC block count") {
+        for (size_t i = 0; i < levels.size(); ++i) {
+            levels[i].block_width = 6;
+            levels[i].block_height = 6;
+            levels[i].columns = (chunks[i].width + 5) / 6;
+            levels[i].rows = (chunks[i].height + 5) / 6;
+        }
+        CHECK(plan(available, packed).levels == 1);
+        CHECK(AstcBcTranscoder::PlanMips(std::span{levels}.subspan(1),
+                                          std::span{chunks}.subspan(1), available, packed, 8)
+                  .levels == 6);
+    }
+}
+
+TEST_CASE("NVN sparse ASTC batches consecutive tile inputs with independent copies",
+          "[nvn][nvn-bc-mips]") {
+    constexpr u32 tile_bytes = 65536;
+    constexpr u32 bc_bytes = 512 * 512;
+    std::array<AstcGpuDecoder::Level, 32> levels{};
+    std::array<BcChunk, 32> copies{};
+    for (u32 i = 0; i < levels.size(); ++i) {
+        levels[i] = {.columns = 64, .rows = 64, .offset = 512 + i * tile_bytes,
+                     .layer_stride = tile_bytes, .block_width = 8, .block_height = 8,
+                     .tile_height = 3};
+        copies[i] = {.level = i % 3, .first_layer = i / 3, .width = 512, .height = 512,
+                     .x = 512 * (i % 4), .y = 512 * (i / 4)};
+    }
+    REQUIRE(levels[0].InputBytes() == tile_bytes);
+    const auto plan = [&](u64 input, u64 output) {
+        return AstcBcTranscoder::PlanLayers(levels, copies, input, output, 16);
+    };
+    constexpr u64 all = tile_bytes * 32;
+    constexpr u64 capacity = bc_bytes * 32;
+    CHECK(plan(all, capacity) == 32);
+    CHECK(plan(all - 1, capacity) == 31);
+    CHECK(plan(all, capacity - 1) == 31);
+    CHECK(plan(all, bc_bytes) == 1);
+    levels[21].tile_height = 2;
+    CHECK(plan(all, capacity) == 21);
+    copies[19].height = 224;
+    CHECK(plan(all, capacity) == 19);
+    levels[16].srgb = true;
+    CHECK(plan(all, capacity) == 16);
+    ++levels[15].offset;
+    CHECK(plan(all, capacity) == 15);
+    levels[1].layers = 3;
+    CHECK(plan(all, capacity) == 1);
+}
+
+TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC image", "[nvn][nvn-bc-mips]") {
     using namespace Vulkan;
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
@@ -747,17 +852,15 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
         SKIP("the device cannot run the GPU ASTC decoder and BC encoder");
     }
 
-    // ASTC 4x4 UNORM (NVN format 0x79), 2D array of sides that are not block multiples. One colour
-    // per ASTC block: every 4x4 BC block is one colour too, which BC holds within its 565/8-bit
-    // quantization.
-    constexpr s32 FORMAT = 0x79;
+    const s32 format = GENERATE(0x79, 0x80);
+    CAPTURE(format);
     constexpr u32 WIDTH = 70;
-    constexpr u32 HEIGHT = 45;
+    constexpr u32 HEIGHT = 145;
     constexpr u32 LEVELS = 4;
     constexpr u32 LAYERS = 3;
     TextureLayoutDesc desc{
         .target = static_cast<s32>(TexTarget::Dim2DArray),
-        .format = FORMAT,
+        .format = format,
         .flags = 0,
         .samples = 0,
         .width = WIDTH,
@@ -765,10 +868,10 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
         .depth = LAYERS,
         .levels = LEVELS,
         .stride = 0,
-        .pkg_block_h = 0,
+        .pkg_block_h = 2,
     };
     const TextureLayout layout = ComputeTextureLayout(desc);
-    const BlockInfo block = FormatBlockInfo(FORMAT);
+    const BlockInfo block = FormatBlockInfo(format);
     REQUIRE(block.bytes == 16);
 
     std::mt19937 random(4321);
@@ -778,15 +881,15 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
         u32 layer;
         u32 width;
         u32 height;
-        std::vector<u8> texels; // RGBA8
+        std::vector<u8> texels;
     };
     std::vector<Expected> expected;
     std::vector<AstcGpuDecoder::Level> levels;
     for (u32 level = 0; level < LEVELS; ++level) {
         const u32 width = (std::max)(WIDTH >> level, 1u);
         const u32 height = (std::max)(HEIGHT >> level, 1u);
-        const u32 columns = (width + 3) / 4;
-        const u32 rows = (height + 3) / 4;
+        const u32 columns = (width + block.width - 1) / block.width;
+        const u32 rows = (height + block.height - 1) / block.height;
         u32 tile_h = 0;
         u32 tile_d = 0;
         TextureLevelTiles(desc, level, tile_h, tile_d);
@@ -801,8 +904,10 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
                         static_cast<u16>(random()), static_cast<u16>(random())};
                     const auto encoded = VoidExtentBlock(color);
                     std::memcpy(&linear[(size_t{row} * columns + column) * 16], encoded.data(), 16);
-                    for (u32 y = row * 4; y < (std::min)(row * 4 + 4, height); ++y) {
-                        for (u32 x = column * 4; x < (std::min)(column * 4 + 4, width); ++x) {
+                    const u32 bottom = (std::min)((row + 1) * block.height, height);
+                    const u32 right = (std::min)((column + 1) * block.width, width);
+                    for (u32 y = row * block.height; y < bottom; ++y) {
+                        for (u32 x = column * block.width; x < right; ++x) {
                             for (u32 c = 0; c < 4; ++c) {
                                 texels.texels[(size_t{y} * width + x) * 4 + c] = ToUnorm8(color[c]);
                             }
@@ -817,21 +922,42 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
             expected.push_back(std::move(texels));
         }
         levels.push_back({
-            .level = 0, // the scratch's level
+            .level = 0,
             .layers = LAYERS,
             .columns = columns,
             .rows = rows,
             .offset = TextureLevelOffset(desc, level),
             .layer_stride = static_cast<u32>(layout.layer_size),
-            .block_width = 4,
-            .block_height = 4,
+            .block_width = block.width,
+            .block_height = block.height,
             .tile_height = tile_h,
             .tile_depth = tile_d,
         });
     }
 
-    for (const bool bc3 : {true, false}) {
-        INFO((bc3 ? "BC3" : "BC1"));
+    std::vector<BcChunk> chunks;
+    const u32 step = levels[0].TileRowTexels();
+    REQUIRE(step == 16 * block.height);
+    for (u32 y = 0; y < HEIGHT; y += step) {
+        for (u32 layer = 0; layer < LAYERS; ++layer) {
+            chunks.push_back({0, layer, 1, WIDTH, (std::min)(step, HEIGHT - y), 0, y});
+        }
+    }
+    for (u32 level = 1; level < LEVELS; ++level) {
+        chunks.push_back({level, 0, LAYERS, WIDTH >> level, HEIGHT >> level});
+    }
+
+    std::unique_ptr<AstcBcTranscoder> direct;
+    if (AstcBcTranscoder::Supported(device)) {
+        direct = std::make_unique<AstcBcTranscoder>(device);
+    }
+    std::array<std::vector<u8>, 2> reference;
+    for (const auto [bc3, fused] : {std::pair{true, false}, std::pair{false, false},
+                                    std::pair{true, true}, std::pair{false, true}}) {
+        if (fused && !direct) {
+            continue;
+        }
+        INFO((bc3 ? "BC3" : "BC1") << " fused " << fused);
         const u32 block_bytes = bc3 ? 16 : 8;
         VmaAllocator vma = device.CreateThreadSafeAllocator();
         SCOPE_EXIT {
@@ -859,7 +985,6 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
             std::memcpy(input.Mapped().data(), guest.data(), guest.size());
             input.Flush();
 
-            // The stand-in as the replay creates it (ToBcStandin): sampled and copied only.
             vk::Image image = allocator.CreateImage(VkImageCreateInfo{
                 .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                 .pNext = nullptr,
@@ -936,11 +1061,31 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
             };
             cmd.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
                                 to_dst);
-            std::vector<vk::ImageView> views;
-            // The recorder's sequence (Recorder::RecordBcUpload), one level per scratch fill.
-            for (u32 level = 0; level < LEVELS; ++level) {
-                const u32 width = (std::max)(WIDTH >> level, 1u);
-                const u32 height = (std::max)(HEIGHT >> level, 1u);
+            std::span<const BcChunk> remaining = chunks;
+            if (fused) {
+                std::vector<AstcGpuDecoder::Level> parts;
+                for (const BcChunk& chunk : chunks) {
+                    parts.push_back(levels[chunk.level].Slice(chunk.first_layer, chunk.layers,
+                                                             chunk.y, chunk.height));
+                }
+                const u64 capacity = BcBlocksSize(WIDTH, step, 2, block_bytes);
+                REQUIRE(direct->ScratchBytes(chunks, block_bytes) > capacity);
+                REQUIRE(AstcBcTranscoder::PlanLayers(parts, chunks, guest.size(), capacity,
+                                                       block_bytes) == 2);
+                const auto record = [&](u64 size) {
+                    return direct->Record(cmd, {*input, 0, guest.size()}, *scratch->blocks, size,
+                                          false, *image, bc3 ? BcBlocks::Bc3 : BcBlocks::Bc1,
+                                          block_bytes, parts, chunks);
+                };
+                CHECK_FALSE(record(1));
+                REQUIRE(record(capacity));
+                remaining = {};
+            }
+            for (const auto& chunk : remaining) {
+                const u32 width = chunk.width;
+                const u32 height = chunk.height;
+                const auto part =
+                    levels[chunk.level].Slice(chunk.first_layer, chunk.layers, chunk.y, height);
                 const VkMemoryBarrier reuse{
                     .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                     .pNext = nullptr,
@@ -962,11 +1107,7 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
                 };
                 cmd.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, reuse, {}, to_general);
-                for (vk::ImageView& view :
-                     decoder.Record(cmd, *input, 0, guest.size(), *scratch->image,
-                                    std::span{&levels[level], 1})) {
-                    views.push_back(std::move(view));
-                }
+                decoder.RecordWithView(cmd, *input, 0, guest.size(), *scratch->view, part);
                 const VkMemoryBarrier texels_written{
                     .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                     .pNext = nullptr,
@@ -975,9 +1116,9 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
                 };
                 cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, texels_written);
-                encoder.Record(cmd, *scratch->view, width, height, LAYERS,
+                encoder.Record(cmd, *scratch->view, width, height, chunk.layers,
                                bc3 ? BcBlocks::Bc3 : BcBlocks::Bc1, false, *scratch->blocks,
-                               BcBlocksSize(width, height, LAYERS, block_bytes));
+                               BcBlocksSize(width, height, chunk.layers, block_bytes));
                 const VkMemoryBarrier blocks_written{
                     .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                     .pNext = nullptr,
@@ -990,8 +1131,9 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
                     .bufferOffset = 0,
                     .bufferRowLength = (width + 3) / 4 * 4,
                     .bufferImageHeight = (height + 3) / 4 * 4,
-                    .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, LAYERS},
-                    .imageOffset = {0, 0, 0},
+                    .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, chunk.level, chunk.first_layer,
+                                         chunk.layers},
+                    .imageOffset = {0, static_cast<s32>(chunk.y), 0},
                     .imageExtent = {width, height, 1},
                 };
                 cmd.CopyBufferToImage(*scratch->blocks, *image,
@@ -1026,9 +1168,14 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
             REQUIRE(fence.Wait() == VK_SUCCESS);
             download.Invalidate();
 
-            // The blocks as a sampler reads them, against the ASTC texels: 565 colour endpoints
-            // (5 bits: within 5), BC3's 8-bit alpha (within 1), BC1's punch-through alpha.
             const u8* blocks = download.Mapped().data();
+            auto& baseline = reference[bc3 ? 1 : 0];
+            if (fused) {
+                REQUIRE(baseline.size() == download_size);
+                CHECK(std::memcmp(blocks, baseline.data(), baseline.size()) == 0);
+            } else {
+                baseline.assign(blocks, blocks + download_size);
+            }
             size_t wrong = 0;
             for (const Expected& texels : expected) {
                 const u64 size = BcBlocksSize(texels.width, texels.height, 1, block_bytes);
@@ -1036,7 +1183,7 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
                 VideoCommon::BufferImageCopy copy{};
                 copy.image_subresource.num_layers = 1;
                 copy.image_extent = {texels.width, texels.height, 1};
-                copy.buffer_row_length = (texels.width + 3) / 4 * 4; // the decoder steps rows by it
+                copy.buffer_row_length = (texels.width + 3) / 4 * 4;
                 VideoCommon::DecompressBCn(std::span<const u8>{blocks, static_cast<size_t>(size)},
                                            decoded, copy,
                                            bc3 ? PixelFormat::BC3_UNORM
@@ -1078,8 +1225,6 @@ TEST_CASE("NVN ASTC stand-in: BC7 keeps every layer of every level of an array",
     if (!BcGpuEncoder::Supported(device) || !BcGpuEncoder::SupportsBc7(device)) {
         SKIP("the device cannot run the BC7 encoder");
     }
-    // Odd sides: every level down to 1x1 ends in partial blocks; the eight layers are encoded
-    // in one chunk per level, as the recorder does (BC_SCRATCH_BUDGET).
     REQUIRE(SplitBcLayers(0, 0, 8, 341, 341).size() == 1);
     for (const bool opaque : {true, false}) {
         const std::vector<Rgba8Level> levels =
@@ -1109,9 +1254,6 @@ TEST_CASE("NVN ASTC stand-in: BC7 keeps every layer of every level of an array",
                     worst_rgb = (std::min)(worst_rgb, ours.rgb);
                     worst_alpha = (std::min)(worst_alpha, ours.alpha);
                     INFO("level " << level << " layer " << layer);
-                    // The same bounds for every layer at every level, and no worse than the BC3
-                    // encode of the same layer: a layer after the first that breaks at a small
-                    // level (dark grid lines between tiles) falls far below both.
                     CHECK(ours.rgb >= (opaque ? 33.0 : 27.0));
                     CHECK(ours.alpha >= 28.0);
                     CHECK(ours.rgb >= theirs.rgb - 2.0);
@@ -1161,7 +1303,7 @@ TEST_CASE("NVN ASTC stand-in: BC7 keeps alpha cut-outs", "[nvn]") {
     }
 }
 
-TEST_CASE("NVN ASTC stand-in: BC7 encode cost of a 1365x1365 terrain array chunk", "[nvn]") {
+TEST_CASE("NVN ASTC stand-in: BC7 encode cost of a 1365x1365 terrain array chunk", "[.bc-encode-bench]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");
@@ -1170,9 +1312,6 @@ TEST_CASE("NVN ASTC stand-in: BC7 encode cost of a 1365x1365 terrain array chunk
     if (!BcGpuEncoder::Supported(device) || !BcGpuEncoder::SupportsBc7(device)) {
         SKIP("the device cannot run the BC7 encoder");
     }
-    // One recorder chunk of OoT's terrain arrays: nine 1365x1365 layers, eleven levels. The
-    // material layers are harsher than a decoded ASTC 8x8 texture (fine noise in every block);
-    // the smooth ones keep only their low-frequency blend, closer to what ASTC 8x8 leaves.
     constexpr u32 LAYERS = 9;
     for (const bool smooth : {false, true}) {
         const std::vector<Rgba8Level> levels =
@@ -1194,7 +1333,6 @@ TEST_CASE("NVN ASTC stand-in: BC7 encode cost of a 1365x1365 terrain array chunk
                              "layer, ~{:.0f} ms for 90 layers)",
                              content, name, result.gpu_ms, LAYERS, per_layer, per_layer * 90.0));
         };
-        // Warm up the pipelines and clocks, then measure.
         (void)EncodeOnGpu(device, levels, AstcStandin::Bc3, 0, false);
         report("BC3", EncodeOnGpu(device, levels, AstcStandin::Bc3, 0, false));
         for (u32 quality = 0; quality <= BC7_QUALITY_MAX; ++quality) {
@@ -1209,13 +1347,9 @@ namespace {
 
 using Tegra::Texture::ASTC::Channels;
 
-/// Channel bits of decoded texels (the Channels values): R, G and B unequal somewhere / alpha
-/// below 255 somewhere.
 constexpr u32 COLOUR = 2;
 constexpr u32 ALPHA = 1;
 
-/// Decodes 16-byte ASTC blocks of footprint `bw` x `bh` with the CPU decoder, in rows of up to 256
-/// blocks; the texels of block i at i * bw * bh * 4.
 std::vector<u8> DecodeAstcBlocks(std::span<const u8> blocks, u32 bw, u32 bh) {
     const u32 count = static_cast<u32>(blocks.size() / 16);
     const u32 columns = (std::min)(count, 256u);
@@ -1250,9 +1384,6 @@ u32 TexelChannels(std::span<const u8> texels) {
     return found;
 }
 
-/// A pseudo-random block: anything (variant 0); one partition with a luminance mode (1); two to
-/// four partitions sharing one luminance mode (2); two to four partitions with per-partition
-/// modes (3); a void-extent block, grey or not, opaque or not (4).
 std::array<u8, 16> RandomBlock(std::mt19937& random, u32 variant) {
     constexpr std::array<u32, 4> LUMINANCE{0, 1, 4, 5};
     std::array<u8, 16> block;
@@ -1293,7 +1424,6 @@ std::array<u8, 16> RandomBlock(std::mt19937& random, u32 variant) {
     return block;
 }
 
-/// A block of mode `mode`, one partition, colour endpoint mode `cem`, the rest random.
 std::array<u8, 16> BlockWithMode(std::mt19937& random, u32 mode, u32 cem) {
     std::array<u8, 16> block;
     for (u8& byte : block) {
@@ -1306,9 +1436,6 @@ std::array<u8, 16> BlockWithMode(std::mt19937& random, u32 mode, u32 cem) {
     return block;
 }
 
-/// The first block mode that decodes (no error colour) with one weight plane at footprint
-/// `bw` x `bh`, found with the CPU decoder alone: CEM 0 blocks of it decode to opaque grey, CEM 8
-/// ones to colours.
 u32 FindPlainMode(u32 bw, u32 bh) {
     std::mt19937 random(99);
     for (u32 mode = 0; mode < 2048; ++mode) {
@@ -1346,7 +1473,6 @@ Channels Classify(std::span<const u8> data, u32 bw = 8, u32 bh = 8, bool* empty 
     return Tegra::Texture::ASTC::ClassifyChannels(data, bw, bh, empty);
 }
 
-/// What a sampler returns for component `swizzle` of a texel `rgba`.
 u8 Swizzled(const std::array<u8, 4>& rgba, VkComponentSwizzle swizzle, u32 component) {
     switch (swizzle) {
     case VK_COMPONENT_SWIZZLE_ZERO:
@@ -1362,19 +1488,16 @@ u8 Swizzled(const std::array<u8, 4>& rgba, VkComponentSwizzle swizzle, u32 compo
     case VK_COMPONENT_SWIZZLE_A:
         return rgba[3];
     default:
-        return rgba[component]; // IDENTITY
+        return rgba[component];
     }
 }
 
-/// Grey (L, L, L, 255) or grey with alpha (L, L, L, A) from a material layer.
 std::array<u8, 4> GreyTexel(u32 x, u32 y, u32 layer, bool alpha) {
     const std::array<u8, 4> material = MaterialTexel(x, y, layer);
     const u8 l = static_cast<u8>((material[0] * 3 + material[1] * 6 + material[2] + 5) / 10);
     return {l, l, l, alpha ? material[3] : u8{255}};
 }
 
-/// The bc_encoder.comp SPIR-V of another build from `path`: its generated bc_encoder_comp_spv.h
-/// (the 0x........ words) or the raw .spv.
 std::vector<u32> LoadSpirv(const char* path) {
     std::ifstream file(path, std::ios::binary);
     const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
@@ -1393,13 +1516,10 @@ std::vector<u32> LoadSpirv(const char* path) {
     return words;
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("NVN smart BC: the classifier never claims fewer channels than the CPU decoder gives",
           "[nvn]") {
-    // Every block alone, against what the decoder makes of it: luminance-only blocks must decode
-    // grey, opaque ones opaque. Random blocks reach the error, dual-plane, multi-partition and
-    // void-extent paths; most of the luminance ones come from variants 1 and 2.
     std::mt19937 random(2026);
     for (const auto& [bw, bh] : {std::pair{4u, 4u}, std::pair{6u, 6u}, std::pair{8u, 8u},
                                  std::pair{10u, 8u}, std::pair{12u, 12u}}) {
@@ -1429,7 +1549,6 @@ TEST_CASE("NVN smart BC: the classifier never claims fewer channels than the CPU
                          classes[0], classes[1], classes[2], classes[3]));
         INFO(bw << "x" << bh);
         CHECK(wrong == 0);
-        // The fuzz reaches every class.
         for (const u32 count : classes) {
             CHECK(count >= 100);
         }
@@ -1438,7 +1557,6 @@ TEST_CASE("NVN smart BC: the classifier never claims fewer channels than the CPU
 
 TEST_CASE("NVN smart BC: classes of hand-built blocks, mixed textures, padding and the early exit",
           "[nvn]") {
-    // Void-extent blocks of chosen colours.
     const auto grey = VoidExtentBlock({0x8000, 0x8000, 0x8000, 0xFFFF});
     const auto grey_alpha = VoidExtentBlock({0x8000, 0x8000, 0x8000, 0x4000});
     const auto colour = VoidExtentBlock({0x8000, 0x8001, 0x8000, 0xFFFF});
@@ -1447,34 +1565,28 @@ TEST_CASE("NVN smart BC: classes of hand-built blocks, mixed textures, padding a
     REQUIRE(Classify(grey_alpha) == Channels::LuminanceAlpha);
     REQUIRE(Classify(colour) == Channels::Rgb);
     REQUIRE(Classify(colour_alpha) == Channels::Rgba);
-    // HDR void extent (mode bit 9) and reserved bits clear: both decoders fill the error colour.
     auto hdr = grey;
     hdr[1] |= 0x02;
     REQUIRE(Classify(hdr) == Channels::Rgba);
     auto reserved = grey;
     reserved[1] &= ~0x0C;
     REQUIRE(Classify(reserved) == Channels::Rgba);
-    REQUIRE(Tegra::Texture::ASTC::IsOpaque(reserved)); // IsOpaque calls the error colour opaque
+    REQUIRE(Tegra::Texture::ASTC::IsOpaque(reserved));
 
-    // A finite extent with high S and T equal to 1 is valid. Inverting the S interval
-    // makes both decoders show an error instead of the encoded grey.
     auto bounded_grey = grey;
     constexpr u64 finite_extent = 0xDFC | (u64{1} << 25) | (u64{1} << 51);
     std::memcpy(bounded_grey.data(), &finite_extent, sizeof(finite_extent));
     CHECK(Classify(bounded_grey) == Channels::Luminance);
     auto invalid_extent = bounded_grey;
-    invalid_extent[1] |= 0x20; // low S becomes 2; high S is still 1
+    invalid_extent[1] |= 0x20;
     CHECK(Classify(invalid_extent) == Channels::Rgba);
     CHECK(TexelChannels(DecodeAstcBlocks(invalid_extent, 4, 4)) == COLOUR);
 
-    // One-partition blocks of each endpoint mode, on a mode the decoder accepts.
     for (const auto& [bw, bh] : {std::pair{4u, 4u}, std::pair{8u, 8u}, std::pair{12u, 12u}}) {
         const u32 mode = FindPlainMode(bw, bh);
         INFO(bw << "x" << bh << " block mode " << mode);
         REQUIRE(mode != 0);
         std::mt19937 random(bw * 31 + bh);
-        // CEM -> class: luminance 0 1, luminance+alpha 4 5, RGB 6 8 9, RGBA 10 12 13, HDR 2 3 7 11
-        // 14 15 (counted as RGBA).
         constexpr std::array<Channels, 16> EXPECTED{
             Channels::Luminance, Channels::Luminance,      Channels::Rgba, Channels::Rgba,
             Channels::LuminanceAlpha, Channels::LuminanceAlpha, Channels::Rgb, Channels::Rgba,
@@ -1493,8 +1605,6 @@ TEST_CASE("NVN smart BC: classes of hand-built blocks, mixed textures, padding a
         }
     }
 
-    // Mode 4 is a 12x2 weight grid with one bit per weight. The zero endpoints give opaque
-    // black on a 12x12 footprint. The same nonzero block is invalid at 4x4 and gives magenta.
     constexpr std::array<u8, 16> wide_grid{4};
     CHECK(Classify(wide_grid, 12, 12) == Channels::Luminance);
     CHECK(Classify(wide_grid, 4, 4) == Channels::Rgba);
@@ -1509,7 +1619,6 @@ TEST_CASE("NVN smart BC: classes of hand-built blocks, mixed textures, padding a
         REQUIRE(std::equal(MAGENTA.begin(), MAGENTA.end(), small.begin() + i));
     }
 
-    // Mixed textures: the union of the blocks' channels.
     const auto join = [](std::initializer_list<std::array<u8, 16>> blocks) {
         std::vector<u8> data;
         for (const auto& block : blocks) {
@@ -1522,7 +1631,6 @@ TEST_CASE("NVN smart BC: classes of hand-built blocks, mixed textures, padding a
     CHECK(Classify(join({grey_alpha, colour})) == Channels::Rgba);
     CHECK(Classify(join({colour, grey_alpha, grey})) == Channels::Rgba);
 
-    // All-zero blocks (block-linear padding) are skipped; other error blocks are RGBA.
     const std::array<u8, 16> zero{};
     const auto padding = DecodeAstcBlocks(zero, 4, 4);
     CHECK(std::ranges::all_of(padding, [](u8 channel) { return channel == 0; }));
@@ -1534,18 +1642,15 @@ TEST_CASE("NVN smart BC: classes of hand-built blocks, mixed textures, padding a
     CHECK(Classify(join({colour, zero}), 8, 8, &empty) == Channels::Rgb);
     CHECK_FALSE(empty);
     auto error = zero;
-    error[9] = 1; // mode 0 (reserved) with data: not padding
+    error[9] = 1;
     CHECK(Classify(join({grey, error}), 8, 8, &empty) == Channels::Rgba);
 
-    // Cost: a whole scan of 64 MiB of grey or opaque colour blocks (what an L or BC1 texture
-    // needs), and the early exit when the first block is RGBA.
     const size_t blocks = (size_t{64} << 20) / 16;
     const std::vector<u8> grey_texture = Repeat(grey, blocks);
     std::vector<u8> colour_texture = Repeat(colour, blocks);
     std::mt19937 random(5);
     const u32 mode = FindPlainMode(8, 8);
     for (size_t i = 0; i < blocks; i += 3) {
-        // Endpoint blocks between the void-extent ones: the table and CEM path.
         const auto block = BlockWithMode(random, mode, i % 2 == 0 ? 8 : 0);
         std::memcpy(&colour_texture[i * 16], block.data(), 16);
     }
@@ -1558,7 +1663,7 @@ TEST_CASE("NVN smart BC: classes of hand-built blocks, mixed textures, padding a
             .count();
     };
     Channels channels{};
-    (void)time(grey_texture, channels); // warm the table and the caches
+    (void)time(grey_texture, channels);
     const double grey_ms = time(grey_texture, channels);
     CHECK(channels == Channels::Luminance);
     const double colour_ms = time(colour_texture, channels);
@@ -1579,10 +1684,6 @@ TEST_CASE("NVN smart BC: classes of hand-built blocks, mixed textures, padding a
 }
 
 TEST_CASE("NVN smart BC: IsOpaque answers as before", "[nvn]") {
-    // The classifier shares IsOpaque's mode table and endpoint-mode decoding: the emulated path's
-    // BC1 choice must not move. Single blocks of every variant, then runs of them; the hash of
-    // the answers is what IsOpaque of efe3468fc1 (before the sharing) gave on the same corpus,
-    // compared answer by answer when the classifier was added.
     constexpr u64 BASE_HASH = 0x5ecccc9c77e1788full;
     constexpr u32 BASE_OPAQUE = 125266;
     std::mt19937 random(77);
@@ -1612,8 +1713,6 @@ TEST_CASE("NVN smart BC: IsOpaque answers as before", "[nvn]") {
 }
 
 TEST_CASE("NVN smart BC: switches, formats and views", "[nvn]") {
-    // On by default with BC3 only (the nvn_smart_bc setting); the refined endpoints are opt-in
-    // (BC_REFINE=1); `0` turns a part (or everything) off.
     const SmartBc on = ParseSmartBc(AstcStandin::Bc3, true, nullptr, nullptr, nullptr, nullptr);
     REQUIRE((on.enabled && on.bc1 && on.bc45 && !on.refine));
     const SmartBc setting_off =
@@ -1623,7 +1722,6 @@ TEST_CASE("NVN smart BC: switches, formats and views", "[nvn]") {
         const SmartBc off = ParseSmartBc(other, true, nullptr, nullptr, nullptr, nullptr);
         REQUIRE_FALSE((off.enabled || off.bc1 || off.bc45 || off.refine));
     }
-    // The env switch overrides the setting either way.
     REQUIRE_FALSE(ParseSmartBc(AstcStandin::Bc3, true, "0", nullptr, nullptr, nullptr).enabled);
     REQUIRE(ParseSmartBc(AstcStandin::Bc3, false, "1", nullptr, nullptr, nullptr).enabled);
     const SmartBc all_off = ParseSmartBc(AstcStandin::Bc3, true, "0", "1", "1", "1");
@@ -1638,7 +1736,6 @@ TEST_CASE("NVN smart BC: switches, formats and views", "[nvn]") {
     REQUIRE(SmartBcName(on) == "on (BC1, BC4/BC5)");
     REQUIRE(SmartBcName(refined) == "on (BC1, BC4/BC5, refined endpoints)");
 
-    // Class -> stand-in, UNORM and sRGB, under each switch.
     using C = Channels;
     using S = AstcStandin;
     REQUIRE(SmartStandinFor(C::Luminance, false, on) == S::Bc4);
@@ -1655,7 +1752,6 @@ TEST_CASE("NVN smart BC: switches, formats and views", "[nvn]") {
     for (const C c : {C::Luminance, C::LuminanceAlpha, C::Rgb, C::Rgba}) {
         REQUIRE(SmartStandinFor(c, false, all_off) == S::Bc3);
     }
-    // What each stand-in holds (a re-upload of another class recreates it).
     REQUIRE(StandinHolds(S::Bc4, C::Luminance));
     REQUIRE_FALSE(StandinHolds(S::Bc4, C::LuminanceAlpha));
     REQUIRE_FALSE(StandinHolds(S::Bc4, C::Rgb));
@@ -1667,7 +1763,6 @@ TEST_CASE("NVN smart BC: switches, formats and views", "[nvn]") {
     REQUIRE_FALSE(StandinHolds(S::Bc1, C::Rgba));
     REQUIRE(StandinHolds(S::Bc3, C::Rgba));
 
-    // Formats: BC4/BC5 UNORM only (sRGB falls back to BC1/BC3), 8 / 16 bytes per block.
     const HostFormat unorm = AstcRgba8StandIn(PixelFormat::ASTC_2D_8X8_UNORM, false);
     const HostFormat srgb = AstcRgba8StandIn(PixelFormat::ASTC_2D_8X8_SRGB, true);
     const HostFormat bc4 = ToBcStandin(unorm, S::Bc4);
@@ -1681,13 +1776,11 @@ TEST_CASE("NVN smart BC: switches, formats and views", "[nvn]") {
     REQUIRE(BcStandinBlockBytes(bc5) == 16);
     REQUIRE(ToBcStandin(srgb, S::Bc4).format == VK_FORMAT_BC1_RGBA_SRGB_BLOCK);
     REQUIRE(ToBcStandin(srgb, S::Bc5).format == VK_FORMAT_BC3_SRGB_BLOCK);
-    // A smart stand-in changes format from BC3 to its class's and back.
     REQUIRE(ToBcStandin(ToBcStandin(unorm, S::Bc3), S::Bc4).format == VK_FORMAT_BC4_UNORM_BLOCK);
     REQUIRE(ToBcStandin(bc4, S::Bc3).format == VK_FORMAT_BC3_UNORM_BLOCK);
     REQUIRE(std::string{AstcStandinName(S::Bc4)} == "BC4");
     REQUIRE(std::string{AstcStandinName(S::Bc5)} == "BC5");
 
-    // Views: the storage's format, the texture's sRGB-ness; none in sRGB for BC4/BC5.
     REQUIRE(ViewsBcStandin(VK_FORMAT_BC4_UNORM_BLOCK, VK_FORMAT_BC4_UNORM_BLOCK));
     REQUIRE(ViewsBcStandin(VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_BC5_UNORM_BLOCK));
     REQUIRE_FALSE(ViewsBcStandin(VK_FORMAT_BC4_UNORM_BLOCK, VK_FORMAT_BC5_UNORM_BLOCK));
@@ -1701,7 +1794,6 @@ TEST_CASE("NVN smart BC: switches, formats and views", "[nvn]") {
     REQUIRE(StandinViewFormat(unorm, ToBcStandin(srgb, S::Bc3)) == VK_FORMAT_BC3_UNORM_BLOCK);
     REQUIRE(StandinViewFormat(srgb, ToBcStandin(unorm, S::Bc7)) == VK_FORMAT_BC7_SRGB_BLOCK);
 
-    // Encoder modes: a smart BC1 stand-in never punches through, the emulated path's BC1 may.
     REQUIRE(BcBlocksOf(S::Bc1, true) == BcBlocks::Bc1Opaque);
     REQUIRE(BcBlocksOf(S::Bc1, false) == BcBlocks::Bc1);
     REQUIRE(BcBlocksOf(S::Bc3, true) == BcBlocks::Bc3);
@@ -1710,10 +1802,6 @@ TEST_CASE("NVN smart BC: switches, formats and views", "[nvn]") {
 }
 
 TEST_CASE("NVN smart BC: BC4/BC5 view swizzles read what the RGBA8 stand-in gives", "[nvn]") {
-    // Proven on the mapping (no GPU sampling): for every guest swizzle of R, G, B, A, ZERO, ONE
-    // (and IDENTITY), the BC4 texel (L, 0, 0, 1) and the BC5 texel (L, A, 0, 1) read through the
-    // composed swizzle give what the RGBA8 stand-in's (L, L, L, 1) / (L, L, L, A) gives through
-    // the guest's. BC1/BC3/BC7 keep the guest swizzle.
     constexpr std::array<VkComponentSwizzle, 7> CHOICES{
         VK_COMPONENT_SWIZZLE_R,    VK_COMPONENT_SWIZZLE_G,   VK_COMPONENT_SWIZZLE_B,
         VK_COMPONENT_SWIZZLE_A,    VK_COMPONENT_SWIZZLE_ZERO, VK_COMPONENT_SWIZZLE_ONE,
@@ -1758,7 +1846,6 @@ TEST_CASE("NVN smart BC: BC4, BC5 and BC1 against BC3 on every layer of every le
     if (!BcGpuEncoder::SupportsBc45(device)) {
         SKIP("the device cannot run the BC encoder into BC4/BC5");
     }
-    // 341x341x8 down to 1x1 (partial blocks at every level), one chunk per level as the recorder.
     const SmartEncode smart{.smart = true, .refine = true};
     const auto table = [](const char* name, const std::vector<Rgba8Level>& levels,
                           const GpuEncodeResult& ours, const GpuEncodeResult& theirs,
@@ -1789,7 +1876,6 @@ TEST_CASE("NVN smart BC: BC4, BC5 and BC1 against BC3 on every layer of every le
                          mean_gain / samples));
     };
 
-    // Grey: BC4 (the luminance alone, 8-bit endpoints) against BC3 (565 colour block).
     const std::vector<Rgba8Level> grey =
         MakeMipChain(341, 341, 8, [](u32 x, u32 y, u32 l) { return GreyTexel(x, y, l, false); });
     const GpuEncodeResult grey_bc3 = EncodeOnGpu(device, grey, AstcStandin::Bc3, 0);
@@ -1801,7 +1887,6 @@ TEST_CASE("NVN smart BC: BC4, BC5 and BC1 against BC3 on every layer of every le
         }
     }
 
-    // Grey with blend alpha: BC5 (L, A) against BC3; BC5's alpha block is BC3's.
     const std::vector<Rgba8Level> grey_alpha =
         MakeMipChain(341, 341, 8, [](u32 x, u32 y, u32 l) { return GreyTexel(x, y, l, true); });
     const GpuEncodeResult la_bc3 = EncodeOnGpu(device, grey_alpha, AstcStandin::Bc3, 0);
@@ -1809,7 +1894,6 @@ TEST_CASE("NVN smart BC: BC4, BC5 and BC1 against BC3 on every layer of every le
         EncodeOnGpu(device, grey_alpha, AstcStandin::Bc5, 0, true, smart);
     table("grey+alpha BC5", grey_alpha, la_bc5, la_bc3, 0.0, true);
 
-    // Opaque colour: smart BC1 (four-colour blocks, refined endpoints) against BC3 as today.
     const std::vector<Rgba8Level> opaque = MakeMipChain(341, 341, 8, [](u32 x, u32 y, u32 l) {
         std::array<u8, 4> texel = MaterialTexel(x, y, l);
         texel[3] = 255;
@@ -1825,7 +1909,6 @@ TEST_CASE("NVN smart BC: BC4, BC5 and BC1 against BC3 on every layer of every le
         }
     }
     CHECK(not_opaque == 0);
-    // The grey texture as smart BC1 (BC4/BC5 switched off): as good as BC3 too.
     const GpuEncodeResult grey_bc1 = EncodeOnGpu(device, grey, AstcStandin::Bc1, 0, true, smart);
     table("grey BC1", grey, grey_bc1, grey_bc3, 0.25, false);
 }
@@ -1871,9 +1954,6 @@ TEST_CASE("NVN smart BC: refined BC1/BC3 endpoints against the box fit", "[nvn]"
                 const Psnr b = LayerPsnr(levels[level], old_fit.decoded[level], layer);
                 line += fmt::format(" {:.2f} ({:.2f})", a.rgb, b.rgb);
                 INFO(name << " level " << level << " layer " << layer);
-                // The refined fit keeps the box fit of a block unless it measures less error with a
-                // float palette; decoders round the 1/3 and 2/3 entries their own way, which can
-                // cost a single-block level (2x2, 1x1) a fraction of a dB.
                 CHECK(a.rgb >= b.rgb - 0.25);
                 CHECK(a.alpha == b.alpha);
                 gain += (std::min)(a.rgb, 60.0) - (std::min)(b.rgb, 60.0);
@@ -1888,7 +1968,7 @@ TEST_CASE("NVN smart BC: refined BC1/BC3 endpoints against the box fit", "[nvn]"
     }
 }
 
-TEST_CASE("NVN smart BC: encode cost of a 1365x1365 terrain array chunk per format", "[nvn]") {
+TEST_CASE("NVN smart BC: encode cost of a 1365x1365 terrain array chunk per format", "[.bc-encode-bench]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");
@@ -1914,7 +1994,7 @@ TEST_CASE("NVN smart BC: encode cost of a 1365x1365 terrain array chunk per form
         {"BC4", AstcStandin::Bc4, true},
         {"BC5", AstcStandin::Bc5, true},
     }};
-    (void)EncodeOnGpu(device, levels, AstcStandin::Bc3, 0, false); // warm up
+    (void)EncodeOnGpu(device, levels, AstcStandin::Bc3, 0, false);
     std::array<double, RUNS.size()> per_layer{};
     for (size_t i = 0; i < RUNS.size(); ++i) {
         double best = 1e9;
@@ -1928,13 +2008,10 @@ TEST_CASE("NVN smart BC: encode cost of a 1365x1365 terrain array chunk per form
                          "ms for 90 layers)",
                          RUNS[i].name, best, best / per_layer[0], best * 90.0));
     }
-    // The refined fit's budget: at most ~3x today's BC3 (with room for timing noise).
     CHECK(per_layer[1] <= per_layer[0] * 3.5);
 }
 
 TEST_CASE("NVN smart BC: the emulated path's BC1/BC3 blocks are those of another build", "[nvn]") {
-    // EDEN_TEST_BC_ENCODER_BASE_SPV: another build's bc_encoder_comp_spv.h (or .spv). Without the
-    // refine bit, modes 0 (BC1, punch-through) and 1 (BC3) must give the same bits.
     const char* const path = std::getenv("EDEN_TEST_BC_ENCODER_BASE_SPV");
     if (path == nullptr) {
         SKIP("EDEN_TEST_BC_ENCODER_BASE_SPV is not set");

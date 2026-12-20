@@ -19,4 +19,4 @@ std::filesystem::path CreatePipelineCacheDir(const std::filesystem::path& shader
     return base_dir;
 }
 
-} // namespace Vulkan
+}

@@ -14,4 +14,4 @@ namespace Service::RO {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::RO
+}

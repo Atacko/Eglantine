@@ -44,7 +44,7 @@ struct ShaderCacheTestAccess {
         return cache.IsRejected(address);
     }
 };
-} // namespace VideoCommon
+}
 
 using VideoCommon::ShaderCacheTestAccess;
 
@@ -144,7 +144,6 @@ TEST_CASE("Debug server rejections drop matching native programs", "[shader_inva
     REQUIRE_FALSE(ShaderCacheTestAccess::Find(*cache, by_key));
     REQUIRE_FALSE(ShaderCacheTestAccess::Find(*cache, by_hash));
     REQUIRE(ShaderCacheTestAccess::Find(*cache, kept));
-    // Only lowered native programs are matched; a Maxwell program with the same hash stays.
     REQUIRE(ShaderCacheTestAccess::Find(*cache, maxwell));
     REQUIRE(ShaderCacheTestAccess::IsRejected(*cache, earlier));
 

@@ -9,4 +9,4 @@ namespace Kernel {
 
 constexpr inline KPhysicalAddress MainMemoryAddress = 0x80000000;
 
-} // namespace Kernel
+}

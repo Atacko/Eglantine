@@ -25,10 +25,8 @@ public:
 private:
     FileSys::VirtualFile backend;
 
-    static constexpr s64 ReadBytesPerSecond = 40'000'000;
-    static constexpr s64 Switch2ReadBytesPerSecond = 100'000'000;
-    static constexpr s64 MaxChargedReadSize = 64 * 1024;
     std::chrono::steady_clock::time_point next_read_tick{};
+    s64 det_next_free_ns{};
 
     Result Read(
         OutBuffer<BufferAttr_HipcMapAlias | BufferAttr_HipcMapTransferAllowsNonSecure> out_bytes,
@@ -36,4 +34,4 @@ private:
     Result GetSize(Out<u64> out_size);
 };
 
-} // namespace Service::FileSystem
+}

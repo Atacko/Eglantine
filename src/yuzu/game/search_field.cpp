@@ -13,6 +13,7 @@
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QFocusEvent>
 #include <QKeyEvent>
 #include <QMenu>
 #include <QPainter>
@@ -38,7 +39,6 @@ constexpr std::array<Settings::GameListMode, 3> Modes{
 constexpr std::array<const char*, 3> ModeIcons{"layout-list", "layout-grid",
                                                "gallery-horizontal-end"};
 
-/// The icon size slider counts GameIconSizeStep steps up from the smallest size.
 u32 IconSizeAt(int step) {
     return UISettings::MinGameIconSize + static_cast<u32>(step) * UISettings::GameIconSizeStep;
 }
@@ -71,9 +71,6 @@ QColor WithAlpha(QColor color, int alpha) {
     return color;
 }
 
-/// Icon-only bar button (view modes), painted like the details panel's small tool buttons: a styled
-/// QToolButton has its frame and icon laid out by the platform style, which draws the surface
-/// inset and scales the glyph down, so the pill and the glyph are drawn here instead.
 class BarButton : public QToolButton {
 public:
     BarButton(int icon_size, QWidget* parent) : QToolButton{parent} {
@@ -108,8 +105,14 @@ protected:
         p.drawRoundedRect(box, 8, 8);
 
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(hasFocus() ? accent : border, 1));
+        p.setPen(QPen(border, 1));
         p.drawRoundedRect(box, 8, 8);
+
+        if (hasFocus() && keyboard_focus) {
+            p.setPen(QPen(text, 2, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(width() / 2.0 - 4, height() - 3),
+                       QPointF(width() / 2.0 + 4, height() - 3));
+        }
 
         const QSize glyph = iconSize();
         const QRect glyph_rect(
@@ -127,10 +130,24 @@ protected:
         update();
         QToolButton::leaveEvent(event);
     }
+
+    void focusInEvent(QFocusEvent* event) override {
+        keyboard_focus = event->reason() == Qt::TabFocusReason ||
+                         event->reason() == Qt::BacktabFocusReason;
+        QToolButton::focusInEvent(event);
+        update();
+    }
+
+    void focusOutEvent(QFocusEvent* event) override {
+        keyboard_focus = false;
+        QToolButton::focusOutEvent(event);
+        update();
+    }
+
+private:
+    bool keyboard_focus = false;
 };
 
-/// The sort drop-down, painted like the settings' combo boxes (button fill, rounded, chevron at
-/// the end) so it reads as clickable next to the search box.
 class SortButton : public QToolButton {
 public:
     explicit SortButton(QWidget* parent) : QToolButton{parent} {
@@ -191,26 +208,20 @@ protected:
     }
 };
 
-} // namespace
+}
 
-// TODO: Remove GameList dependence?
 GameListSearchField::KeyReleaseEater::KeyReleaseEater(GameList* gamelist_, QObject* parent)
     : QObject(parent), gamelist{gamelist_} {}
 
-// EventFilter in order to process systemkeys while editing the searchfield
 bool GameListSearchField::KeyReleaseEater::eventFilter(QObject* obj, QEvent* event) {
-    // If it isn't a KeyRelease event then continue with standard event processing
     if (event->type() != QEvent::KeyRelease)
         return QObject::eventFilter(obj, event);
 
     QKeyEvent* keyEvent = static_cast<QKeyEvent*>(event);
     QString edit_filter_text = gamelist->search_field->edit_filter->text().toLower();
 
-    // If the searchfield's text hasn't changed special function keys get checked
-    // If no function key changes the searchfield's text the filter doesn't need to get reloaded
     if (edit_filter_text == edit_filter_text_old) {
         switch (keyEvent->key()) {
-        // Escape: Resets the searchfield
         case Qt::Key_Escape: {
             if (edit_filter_text_old.isEmpty()) {
                 return QObject::eventFilter(obj, event);
@@ -220,16 +231,11 @@ bool GameListSearchField::KeyReleaseEater::eventFilter(QObject* obj, QEvent* eve
             }
             break;
         }
-        // Return and Enter
-        // If the enter key gets pressed first checks how many and which entry is visible
-        // If there is only one result launch this game
         case Qt::Key_Return:
         case Qt::Key_Enter: {
             if (gamelist->search_field->visible == 1) {
                 const QString file_path = gamelist->GetLastFilterResultItem();
 
-                // To avoid loading error dialog loops while confirming them using enter
-                // Also users usually want to run a different game after closing one
                 gamelist->search_field->edit_filter->clear();
                 edit_filter_text.clear();
                 emit gamelist->GameChosen(file_path);
@@ -278,7 +284,6 @@ GameListSearchField::GameListSearchField(GameList* parent) : QWidget{parent} {
     layout_filter->setContentsMargins(SideMargin, 8, SideMargin, 8);
     layout_filter->setSpacing(ControlSpacing);
 
-    // View modes, as an exclusive row of icon buttons.
     mode_group = new QButtonGroup(this);
     mode_group->setExclusive(true);
     for (int i = 0; i < static_cast<int>(Modes.size()); ++i) {
@@ -347,6 +352,7 @@ void GameListSearchField::SyncState(Settings::GameListMode mode, int column, Qt:
     {
         const QSignalBlocker blocker(icon_size_slider);
         const u32 size = UISettings::GameIconSize(mode);
+        icon_size_slider->setMaximum(IconSizeStep(UISettings::MaxGameIconSizeForMode(mode)));
         icon_size_slider->setValue(IconSizeStep(size));
         icon_size_slider->setToolTip(tr("Icon size: %1 px").arg(size));
     }
@@ -392,8 +398,6 @@ void GameListSearchField::RebuildSortMenu() {
 }
 
 void GameListSearchField::RefreshResultPalette() {
-    // Muted like the details panel's secondary text. The application palette is the source so a
-    // label muted under the previous theme does not keep that theme's ink after a switch.
     QPalette pal = label_filter_result->palette();
     QColor color = QApplication::palette().color(QPalette::WindowText);
     color.setAlpha(160);
@@ -403,8 +407,6 @@ void GameListSearchField::RefreshResultPalette() {
 
 void GameListSearchField::RefreshStyles() {
     const QPalette& pal = palette();
-    // The search box keeps the application style sheet, so it is sized like the settings'
-    // inputs; the other controls take its height to line up with it.
     edit_filter->ensurePolished();
     const int height = edit_filter->sizeHint().height();
     sort_button->setFixedHeight(height);
@@ -427,8 +429,6 @@ void GameListSearchField::changeEvent(QEvent* event) {
         RetranslateUI();
     }
     if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) {
-        // Setting child style sheets while Qt is still applying the change crashes it, so the
-        // palette and styles follow on the next event loop turn.
         if (!style_refresh_queued) {
             style_refresh_queued = true;
             QMetaObject::invokeMethod(

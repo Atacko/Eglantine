@@ -23,7 +23,7 @@ constexpr u32 OUTPUT_TILE_SHIFT = 5;
     return (size + (1u << shift) - 1) >> shift;
 }
 
-} // Anonymous namespace
+}
 
 LsfgBeta::LsfgBeta(const Device& device, MemoryAllocator& memory_allocator,
                    const LsfgShaders& shaders, LsfgResources& resources,
@@ -144,4 +144,4 @@ void LsfgBeta::Dispatch(vk::CommandBuffer cmdbuf, u64 frame_count) {
                     GroupCount(extent.height, OUTPUT_TILE_SHIFT), 1);
 }
 
-} // namespace Vulkan
+}

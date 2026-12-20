@@ -81,7 +81,6 @@ void WriteStorageByCasLoop(EmitContext& ctx, const IR::Value& binding, const IR:
                        bit_count);
 }
 
-/// A 8/16-bit load of VTX-HLE raw global memory: the aligned word that holds it, then the field.
 Id LoadRawSubword(EmitContext& ctx, Id address, u32 bits, bool is_signed) {
     if (!ctx.raw_global_memory) {
         throw NotImplementedException("SPIR-V Instruction");
@@ -96,7 +95,6 @@ Id LoadRawSubword(EmitContext& ctx, Id address, u32 bits, bool is_signed) {
                : ctx.OpBitFieldUExtract(ctx.U32[1], word, bit_offset, ctx.Const(bits));
 }
 
-/// A 8/16-bit store to VTX-HLE raw global memory: the field of the aligned word that holds it.
 void WriteRawSubword(EmitContext& ctx, Id address, Id value, u32 bits) {
     if (!ctx.raw_global_memory || !Sirit::ValidId(ctx.raw_global_subword_write_func)) {
         throw NotImplementedException("SPIR-V Instruction");
@@ -108,7 +106,7 @@ void WriteRawSubword(EmitContext& ctx, Id address, Id value, u32 bits) {
     ctx.OpFunctionCall(ctx.void_id, ctx.raw_global_subword_write_func, word_address, value,
                        bit_offset, ctx.Const(bits));
 }
-} // Anonymous namespace
+}
 
 Id EmitLoadGlobalU8(EmitContext& ctx, Id address) {
     return LoadRawSubword(ctx, address, 8, false);
@@ -242,9 +240,6 @@ Id EmitLoadStorage32(EmitContext& ctx, const IR::Value& binding, const IR::Value
     return LoadStorage32(ctx, binding, offset);
 }
 
-// Offsets are relative to a binding aligned only to the device's storage buffer alignment (4 bytes
-// on AMD), so the vector view (offset >> 3 or 4) is exact only for offsets known to be multiples of
-// the access size; otherwise it reads the vector before the access.
 static bool VectorViewIsExact(EmitContext& ctx, const IR::Value& offset, u32 size) {
     if (!ctx.profile.support_descriptor_aliasing) {
         return false;
@@ -355,4 +350,4 @@ void EmitWriteStorage128(EmitContext& ctx, const IR::Value& binding, const IR::V
     }
 }
 
-} // namespace Shader::Backend::SPIRV
+}

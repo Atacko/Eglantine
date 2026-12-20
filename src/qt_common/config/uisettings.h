@@ -16,6 +16,7 @@
 #include <vector>
 #include <QByteArray>
 #include <QMetaType>
+#include <QSize>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -39,7 +40,7 @@ extern template class Setting<u32>;
 extern template class Setting<u8, true>;
 extern template class Setting<u8>;
 extern template class Setting<unsigned long long>;
-} // namespace Settings
+}
 #endif
 
 namespace UISettings {
@@ -62,7 +63,6 @@ struct Theme {
     const char* id;
     bool dark;
     bool branded;
-    /// GPU accuracy status badge fills; 0 uses the palette accent.
     u32 gpu_fast_color = 0;
     u32 gpu_accurate_color = 0;
 };
@@ -85,7 +85,7 @@ struct GameDir {
 };
 
 struct Values {
-    Settings::Linkage linkage{1000};
+    Settings::Linkage linkage{1000, Settings::RestartRequirement::None};
 
     QByteArray geometry;
     QByteArray state;
@@ -93,9 +93,11 @@ struct Values {
     QByteArray renderwindow_geometry;
 
     QByteArray gamelist_header_state;
+    QSize game_properties_size;
 
     Setting<bool> single_window_mode{linkage, true, "singleWindowMode", Category::Ui};
     Setting<bool> fullscreen{linkage, false, "fullscreen", Category::Ui};
+    Setting<bool> fill_display_in_fullscreen{linkage, false, "fillDisplayInFullscreen", Category::Ui};
     Setting<bool> show_filter_bar{linkage, true, "showFilterBar", Category::Ui};
     Setting<bool> show_status_bar{linkage, true, "showStatusBar", Category::Ui};
     Setting<bool> show_session_timer{linkage, true, "showSessionTimer", Category::Ui};
@@ -127,7 +129,6 @@ struct Values {
     Setting<bool> hide_mouse{
         linkage, true, "hideInactiveMouse", Category::UiGeneral, Settings::Specialization::Default,
         true,    true};
-    // Set when Vulkan is known to crash the application
     bool has_broken_vulkan = false;
 
     Setting<bool> select_user_on_boot{linkage,
@@ -137,19 +138,16 @@ struct Values {
                                       Settings::Specialization::Default,
                                       true,
                                       true};
+    Setting<bool> start_in_home_menu{linkage, false, "start_in_home_menu", Category::UiGeneral};
 
     Setting<bool> check_for_updates{linkage, true, "check_for_updates", Category::UiGeneral};
 
-    // Unset until a tagged release or daily build first runs, then only the user changes it
     Setting<Settings::UpdateChannel> update_channel{linkage, Settings::UpdateChannel::Unset,
                                                     "update_channel", Category::UiGeneral};
-    // Which build updates and tester builds download; Auto keeps the one this build is
     Setting<Settings::UpdateVariant> update_variant{linkage, Settings::UpdateVariant::Auto,
                                                     "update_variant", Category::UiGeneral};
-    // Tag of the release the user chose not to be reminded of
     Setting<std::string> skipped_update{linkage, {}, "skipped_update", Category::Ui};
 
-    // Linux/MinGW may support (requires libdl support)
     SwitchableSetting<bool> enable_gamemode{linkage,
 #ifndef _MSC_VER
                                             true,
@@ -158,18 +156,23 @@ struct Values {
 #endif
                                             "enable_gamemode", Category::UiGeneral};
 #ifdef __unix__
-    SwitchableSetting<bool> gui_force_x11{linkage, false, "gui_force_x11", Category::UiGeneral};
+    SwitchableSetting<bool> gui_force_x11{linkage,
+                                          false,
+                                          "gui_force_x11",
+                                          Category::UiGeneral,
+                                          Settings::Specialization::Default,
+                                          true,
+                                          false,
+                                          static_cast<Settings::BasicSetting*>(nullptr),
+                                          Settings::RestartRequirement::Emulator};
     Setting<bool> gui_hide_backend_warning{linkage, false, "gui_hide_backend_warning",
                                            Category::UiGeneral};
 #endif
 
-    // Discord RPC
     Setting<bool> enable_discord_presence{linkage, true, "enable_discord_presence", Category::Ui};
 
-    // logging
     Setting<bool> show_console{linkage, false, "showConsole", Category::Ui};
 
-    // Screenshots
     Setting<bool> enable_screenshot_save_as{linkage, false, "enable_screenshot_save_as",
                                             Category::Screenshots};
     Setting<u32> screenshot_height{linkage, 0, "screenshot_height", Category::Screenshots};
@@ -181,17 +184,14 @@ struct Values {
     QStringList recent_files;
     Setting<std::string> language{linkage, {}, "language", Category::Paths};
 
-    // Optional key that enables the SteamGridDB icon fallback
     Setting<std::string> steamgriddb_api_key{linkage, {}, "steamgriddb_api_key", Category::Ui};
 
     std::string theme;
 
-    // Shortcut name <Shortcut, context>
     std::vector<Shortcut> shortcuts;
 
     Setting<u32> callout_flags{linkage, 0, "calloutFlags", Category::Ui};
 
-    // multiplayer settings
     Setting<std::string> multiplayer_nickname{linkage, {}, "nickname", Category::Multiplayer};
     Setting<std::string> multiplayer_filter_text{linkage, {}, "filter_text", Category::Multiplayer};
     Setting<bool> multiplayer_filter_games_owned{linkage, false, "filter_games_owned",
@@ -215,10 +215,7 @@ struct Values {
         linkage, {}, "room_description", Category::Multiplayer};
     std::pair<std::vector<std::string>, std::vector<std::string>> multiplayer_ban_list;
 
-    // Game List
     Setting<bool> show_add_ons{linkage, true, "show_add_ons", Category::UiGameList};
-    /// Icon sizes per game list mode; game_icon_size is the tree's. Read them through
-    /// GameIconSize(), which keeps old configs (None, Small) inside the current range.
     Setting<u32, true> game_icon_size{linkage, 64, 0, 512, "game_icon_size", Category::UiGameList};
     Setting<u32, true> grid_icon_size{linkage, 128, 0, 512, "grid_icon_size", Category::UiGameList};
     Setting<u32, true> carousel_icon_size{
@@ -230,29 +227,20 @@ struct Values {
     Setting<Settings::GameListMode> game_list_mode{linkage, Settings::GameListMode::TreeView,
                                                    "game_list_mode", Category::UiGameList};
     Setting<bool> show_game_name{linkage, true, "show_game_name", Category::UiGameList};
-    /// Draws the Switch / Switch 2 frame around game icons in the grid and carousel views.
     Setting<bool> game_icon_borders{linkage, true, "game_icon_borders", Category::UiGameList};
-    /// The frame game cards wear when icon borders are on: 0 the console border, 1 the
-    /// cartridge.
     Setting<u8> game_cartridge_kind{linkage, 0, "game_cartridge_kind", Category::UiGameList};
-    /// The carousel shows the centered game's banner, blurred, behind the cards when it has one.
     Setting<bool> carousel_banner_background{linkage, false, "carousel_banner_background",
                                              Category::UiGameList};
-    /// How many stacked cards the carousel shows on each side of the centered one.
     Setting<u8> carousel_side_count{linkage, 6, "carousel_side_count", Category::UiGameList};
-    /// Widths the home screen sidebars were dragged to, in logical pixels.
     Setting<u32, true> home_details_panel_width{
         linkage, 340, 280, 800, "home_details_panel_width", Category::UiGameList};
     Setting<u32, true> home_customize_panel_width{
         linkage, 340, 280, 800, "home_customize_panel_width", Category::UiGameList};
     Setting<std::string> home_background{linkage, {}, "home_background", Category::UiGameList};
     QStringList recent_home_backgrounds;
-    /// The home screen background's fill: 0 picture, 1 solid color, 2 two-color gradient.
     Setting<u8> home_background_kind{linkage, 0, "home_background_kind", Category::UiGameList};
-    /// The solid background color, or the gradient's start color, as "#rrggbb".
     Setting<std::string> home_background_color{linkage, "#313946", "home_background_color",
                                                Category::UiGameList};
-    /// The gradient's end color, as "#rrggbb".
     Setting<std::string> home_background_color2{linkage, "#15171e", "home_background_color2",
                                                 Category::UiGameList};
 
@@ -265,26 +253,19 @@ struct Values {
     Setting<bool> show_shader_status_overlay{linkage, false, "show_shader_status_overlay",
                                              Category::UiGameList};
 
-    // perf overlay
     Setting<bool> show_perf_overlay{linkage, false, "show_perf_overlay", Category::UiGameList};
-    /// Item order and visibility for the overlay; a leading '-' hides an item. The default must
-    /// match PerfOverlayDefaultLayout in yuzu/render/perf_overlay_layout.h.
     Setting<std::string> perf_overlay_layout{
         linkage, "stats,graph,-specs,resources,-temps,threads,limiter", "perf_overlay_layout",
         Category::UiGameList};
-    /// The overlay's starting corner: 0 top left, 1 top right, 2 bottom left, 3 bottom right.
     Setting<u8> perf_overlay_position{linkage, 0, "perf_overlay_position", Category::UiGameList};
 
-    // Size & File Types Column
     Setting<bool> show_size{linkage, true, "show_size", Category::UiGameList};
     Setting<bool> show_types{linkage, true, "show_types", Category::UiGameList};
 
-    // Play time
     Setting<bool> show_play_time{linkage, true, "show_play_time", Category::UiGameList};
 
     Setting<bool> show_path{linkage, true, "show_path", Category::UiGameList};
 
-    // misc
     Setting<bool> show_fw_warning{linkage, true, "show_fw_warning", Category::Miscellaneous};
     Setting<bool> check_legacy_paths{linkage, true, "check_legacy_paths", Category::UiGeneral};
 
@@ -297,28 +278,27 @@ extern Values values;
 
 u32 CalculateWidth(u32 height, Settings::AspectRatio ratio);
 
-/// Game icon sizes run from MinGameIconSize to MaxGameIconSize in GameIconSizeStep steps.
 constexpr u32 MinGameIconSize = 64;
 constexpr u32 MaxGameIconSize = 256;
 constexpr u32 GameIconSizeStep = 32;
 
+constexpr u32 MaxGameIconSizeForMode(Settings::GameListMode mode) {
+    return mode == Settings::GameListMode::CarouselView ? 512 : MaxGameIconSize;
+}
+
 Settings::Setting<u32, true>& GameIconSizeSetting(Settings::GameListMode mode);
-/// The mode's icon size, snapped into the range above.
 u32 GameIconSize(Settings::GameListMode mode);
-/// The icon size of the current game list mode.
 u32 GameIconSize();
 
 void SaveWindowState();
 void RestoreWindowState(std::unique_ptr<QtConfig>& qtConfig);
 
-// sync with uisettings.cpp
-extern const std::array<Shortcut, 32> default_hotkeys;
+extern const std::array<Shortcut, 36> default_hotkeys;
 
-} // namespace UISettings
+}
 
 Q_DECLARE_METATYPE(UISettings::GameDir*);
 
-// These metatype declarations cannot be in common/settings.h because core is devoid of QT
 Q_DECLARE_METATYPE(Settings::CpuAccuracy);
 Q_DECLARE_METATYPE(Settings::GpuAccuracy);
 Q_DECLARE_METATYPE(Settings::DmaAccuracy);

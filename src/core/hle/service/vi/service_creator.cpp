@@ -38,4 +38,4 @@ Result GetApplicationDisplayService(
     R_SUCCEED();
 }
 
-} // namespace Service::VI
+}

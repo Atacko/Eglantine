@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <limits>
 #include "audio_core/audio_core.h"
 #include "audio_core/audio_manager.h"
 #include "audio_core/device/audio_buffer.h"
@@ -11,6 +12,7 @@
 #include "audio_core/sink/sink_stream.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/det_mode.h"
 #include "core/guest_memory.h"
 #include "core/memory.h"
 
@@ -71,6 +73,10 @@ void DeviceSession::Finalize() {
 void DeviceSession::Start() {
     if (stream) {
         stream->Start();
+        if (Core::Det::g_mode_requested) {
+            det_last_ns = system.CoreTiming().HostSafeNow().count();
+            det_frame_remainder = 0;
+        }
         system.CoreTiming().ScheduleLoopingEvent(std::chrono::nanoseconds::zero(), INCREMENT_TIME,
                                                  thread_event);
     }
@@ -86,6 +92,9 @@ void DeviceSession::Stop() {
 void DeviceSession::ClearBuffers() {
     if (stream) {
         stream->ClearQueue();
+        if (Core::Det::g_mode_requested) {
+            det_played.store(det_appended.load());
+        }
     }
 }
 
@@ -97,6 +106,9 @@ void DeviceSession::AppendBuffers(std::span<const AudioBuffer> buffers) {
             .tag = buffer.tag,
             .consumed = false,
         };
+        if (Core::Det::g_mode_requested) {
+            det_appended += new_buffer.frames;
+        }
 
         tmp_samples.resize_destructive(buffer.size / sizeof(s16));
         if (type == Sink::StreamType::In) {
@@ -112,6 +124,9 @@ void DeviceSession::AppendBuffers(std::span<const AudioBuffer> buffers) {
 void DeviceSession::ReleaseBuffer(const AudioBuffer& buffer) const {
     if (type == Sink::StreamType::In) {
         auto samples{stream->ReleaseBuffer(buffer.size / sizeof(s16))};
+        if (Core::Det::ModeActive()) {
+            std::fill(samples.begin(), samples.end(), s16{0});
+        }
         handle->GetMemory().WriteBlockUnsafe(buffer.samples, samples.data(), buffer.size);
     }
 }
@@ -126,17 +141,64 @@ void DeviceSession::SetVolume(f32 volume) const {
     }
 }
 
+u64 DeviceSession::GetStreamPlayedSampleCountForSaveState() const {
+    if (Core::Det::ModeActive()) {
+        return det_played.load();
+    }
+    return stream ? stream->GetPlayedSampleCountForSaveState() : 0;
+}
+
+void DeviceSession::SetPlayedSampleCountForSaveState(u64 count) {
+    if (stream) {
+        stream->SetPlayedSampleCountForSaveState(count);
+    }
+    if (Core::Det::g_mode_requested) {
+        det_played.store(count);
+        det_appended.store(count);
+        det_last_ns = std::numeric_limits<s64>::max();
+        det_frame_remainder = 0;
+    }
+    played_sample_count = Core::Det::ModeActive() && type == Sink::StreamType::Out
+                              ? count + 240 * 5
+                              : count;
+}
+
 u64 DeviceSession::GetPlayedSampleCount() const {
     return played_sample_count;
 }
 
-std::optional<std::chrono::nanoseconds> DeviceSession::ThreadFunc() {
-    played_sample_count = stream->GetExpectedPlayedSampleCount();
-    if (type == Sink::StreamType::Out) {
-        system.AudioCore().GetAudioManager().SetEvent(Event::Type::AudioOutManager, true);
-    } else {
-        system.AudioCore().GetAudioManager().SetEvent(Event::Type::AudioInManager, true);
+void DeviceSession::SkipUnregisteredFrames(u64 frames) {
+    if (Core::Det::g_mode_requested && frames != 0) {
+        det_appended += frames;
     }
+}
+
+std::optional<std::chrono::nanoseconds> DeviceSession::ThreadFunc() {
+    const auto manager = type == Sink::StreamType::Out ? Event::Type::AudioOutManager
+                                                       : Event::Type::AudioInManager;
+    if (Core::Det::ModeActive()) {
+        const s64 now = system.CoreTiming().GetGlobalTimeNs().count();
+        const s64 elapsed = (std::max)(now - det_last_ns, s64{0});
+        det_last_ns = now;
+        const u64 scaled = static_cast<u64>(elapsed) * 48000 + det_frame_remainder;
+        const u64 advance = scaled / 1'000'000'000;
+        det_frame_remainder = scaled % 1'000'000'000;
+        u64 played = det_played.load();
+        u64 next = 0;
+        do {
+            next = (std::min)(played + advance, det_appended.load());
+        } while (!det_played.compare_exchange_weak(played, next));
+        played_sample_count = type == Sink::StreamType::Out ? next + 240 * 5 : next;
+        Core::Det::DeferToCpuThread([&system = system, manager] {
+            system.AudioCore().GetAudioManager().RunManagerNow(manager);
+        });
+        return std::nullopt;
+    }
+    if (!stream) {
+        return std::nullopt;
+    }
+    played_sample_count = stream->GetExpectedPlayedSampleCount();
+    system.AudioCore().GetAudioManager().SetEvent(manager, true);
     return std::nullopt;
 }
 
@@ -144,4 +206,4 @@ void DeviceSession::SetRingSize(u32 ring_size) {
     stream->SetRingSize(ring_size);
 }
 
-} // namespace AudioCore
+}

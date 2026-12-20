@@ -54,7 +54,6 @@ void FSR3::CreateImages(const Device& device) {
             CreateWrappedImageView(device, images.images[Rcas], VK_FORMAT_R16G16B16A16_SFLOAT);
     }
 
-    // Allocate a history image for temporal accumulation feedback.
     m_prev_frame_image =
         CreateWrappedImage(m_memory_allocator, m_extent, VK_FORMAT_R16G16B16A16_SFLOAT);
     m_prev_frame_view =
@@ -88,7 +87,6 @@ void FSR3::CreateShaders(const Device& device) {
 }
 
 void FSR3::CreateDescriptorPool(const Device& device) {
-    // EASU: 1 descriptor, RCAS: 1 descriptor ΓåÆ 2 per invocation
     m_descriptor_pool = CreateWrappedDescriptorPool(device, 2 * m_image_count, 2 * m_image_count);
 }
 
@@ -192,8 +190,6 @@ VkImageView FSR3::Draw(const Device& device, Scheduler& scheduler, size_t image_
                      input_image_height, output_image_width, output_image_height, viewport_x,
                      viewport_y);
 
-    // FSR 3 uses a slightly reduced default sharpening compared to FSR 1
-    // to avoid over-sharpening on temporally accumulated detail.
     const float sharpening =
         static_cast<float>(Settings::values.fsr_sharpening_slider.GetValue()) / 100.0f * 0.8f;
     FsrRcasCon(rcas_con.data(), sharpening);
@@ -203,7 +199,6 @@ VkImageView FSR3::Draw(const Device& device, Scheduler& scheduler, size_t image_
 
     scheduler.RequestOutsideRenderPassOperationContext();
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
-        // ΓöÇΓöÇ Pass 1: EASU (edge-adaptive spatial upsampling) ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
         TransitionImageLayout(cmdbuf, source_image, VK_IMAGE_LAYOUT_GENERAL);
         TransitionImageLayout(cmdbuf, easu_image, VK_IMAGE_LAYOUT_GENERAL);
         BeginRenderPass(cmdbuf, renderpass, easu_framebuffer, extent);
@@ -214,7 +209,6 @@ VkImageView FSR3::Draw(const Device& device, Scheduler& scheduler, size_t image_
         cmdbuf.Draw(3, 1, 0, 0);
         cmdbuf.EndRenderPass();
 
-        // ΓöÇΓöÇ Pass 2: RCAS (robust contrast-adaptive sharpening) ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
         TransitionImageLayout(cmdbuf, easu_image, VK_IMAGE_LAYOUT_GENERAL);
         TransitionImageLayout(cmdbuf, rcas_image, VK_IMAGE_LAYOUT_GENERAL);
         BeginRenderPass(cmdbuf, renderpass, rcas_framebuffer, extent);
@@ -271,8 +265,6 @@ VkImageView FSR3::Record(const Device& device, vk::CommandBuffer cmdbuf, size_t 
                      input_image_height, output_image_width, output_image_height, viewport_x,
                      viewport_y);
 
-    // FSR 3 uses a slightly reduced default sharpening compared to FSR 1
-    // to avoid over-sharpening on temporally accumulated detail.
     const float sharpening =
         static_cast<float>(Settings::values.fsr_sharpening_slider.GetValue()) / 100.0f * 0.8f;
     FsrRcasCon(rcas_con.data(), sharpening);
@@ -289,7 +281,6 @@ VkImageView FSR3::Record(const Device& device, vk::CommandBuffer cmdbuf, size_t 
     images.record_ready = true;
 
     {
-        // ΓöÇΓöÇ Pass 1: EASU (edge-adaptive spatial upsampling) ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
         TransitionImageLayout(cmdbuf, source_image, VK_IMAGE_LAYOUT_GENERAL);
         TransitionImageLayout(cmdbuf, easu_image, VK_IMAGE_LAYOUT_GENERAL, old_layout);
         BeginRenderPass(cmdbuf, renderpass, easu_framebuffer, extent);
@@ -300,7 +291,6 @@ VkImageView FSR3::Record(const Device& device, vk::CommandBuffer cmdbuf, size_t 
         cmdbuf.Draw(3, 1, 0, 0);
         cmdbuf.EndRenderPass();
 
-        // ΓöÇΓöÇ Pass 2: RCAS (robust contrast-adaptive sharpening) ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
         TransitionImageLayout(cmdbuf, easu_image, VK_IMAGE_LAYOUT_GENERAL);
         TransitionImageLayout(cmdbuf, rcas_image, VK_IMAGE_LAYOUT_GENERAL, old_layout);
         BeginRenderPass(cmdbuf, renderpass, rcas_framebuffer, extent);
@@ -318,4 +308,4 @@ VkImageView FSR3::Record(const Device& device, vk::CommandBuffer cmdbuf, size_t 
     return *images.image_views[Rcas];
 }
 
-} // namespace Vulkan
+}

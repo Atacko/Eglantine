@@ -12,8 +12,6 @@
 
 namespace Service::Set {
 
-// Raw key codes map extracted from the settings sysmodule FW 16.2.0
-// This is nn::kpr::KeyCodeMap
 using KeyCodeMap = std::array<u8, 0x1000>;
 
 constexpr KeyCodeMap KeyCodeMapChineseTraditional = {
@@ -973,4 +971,4 @@ constexpr KeyCodeMap KeyCodeMapEnglishUsInternational = {
     0x3D, 0x00, 0x3D, 0x00, 0x3D, 0x00, 0x3D, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
-} // namespace Service::Set
+}

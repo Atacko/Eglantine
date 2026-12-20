@@ -165,10 +165,8 @@ void LifecycleManager::OnOperationAndPerformanceModeChanged(Kernel::KernelCore& 
 }
 
 void LifecycleManager::SignalSystemEventIfNeeded(Kernel::KernelCore& kernel) {
-    // Check our cached value for the system event.
     const bool applet_message_available = m_applet_message_available;
 
-    // If it's not current, we need to do an update, either clearing or signaling.
     if (applet_message_available != this->ShouldSignalSystemEvent()) {
         if (!applet_message_available) {
             m_system_event.Signal(kernel);
@@ -205,13 +203,11 @@ void LifecycleManager::SetFocusHandlingMode(bool suspend) {
     case FocusHandlingMode::AlwaysSuspend:
     case FocusHandlingMode::SuspendHomeSleep:
         if (!suspend) {
-            // Disallow suspension.
             m_focus_handling_mode = FocusHandlingMode::NoSuspend;
         }
         break;
     case FocusHandlingMode::NoSuspend:
         if (suspend) {
-            // Allow suspension temporally.
             m_focus_handling_mode = FocusHandlingMode::SuspendHomeSleep;
         }
         break;
@@ -222,14 +218,12 @@ void LifecycleManager::SetOutOfFocusSuspendingEnabled(bool enabled) {
     switch (m_focus_handling_mode) {
     case FocusHandlingMode::AlwaysSuspend:
         if (!enabled) {
-            // Allow suspension temporally.
             m_focus_handling_mode = FocusHandlingMode::SuspendHomeSleep;
         }
         break;
     case FocusHandlingMode::SuspendHomeSleep:
     case FocusHandlingMode::NoSuspend:
         if (enabled) {
-            // Allow suspension.
             m_focus_handling_mode = FocusHandlingMode::AlwaysSuspend;
         }
         break;
@@ -237,13 +231,10 @@ void LifecycleManager::SetOutOfFocusSuspendingEnabled(bool enabled) {
 }
 
 void LifecycleManager::RemoveForceResumeIfPossible() {
-    // If resume is not forced, we have nothing to do.
     if (m_suspend_mode != SuspendMode::ForceResume) {
         return;
     }
 
-    // Check activity state.
-    // If we are already resumed, we can remove the forced state.
     switch (m_activity_state) {
     case ActivityState::ForegroundVisible:
     case ActivityState::ForegroundObscured:
@@ -254,17 +245,13 @@ void LifecycleManager::RemoveForceResumeIfPossible() {
         break;
     }
 
-    // Check focus handling mode.
     switch (m_focus_handling_mode) {
     case FocusHandlingMode::AlwaysSuspend:
     case FocusHandlingMode::SuspendHomeSleep:
-        // If the applet allows suspension, we can remove the forced state.
         m_suspend_mode = SuspendMode::NoOverride;
         break;
 
     case FocusHandlingMode::NoSuspend:
-        // If the applet is not an application, we can remove the forced state.
-        // Only applications can be forced to resume.
         if (!m_is_application) {
             m_suspend_mode = SuspendMode::NoOverride;
         }
@@ -272,69 +259,54 @@ void LifecycleManager::RemoveForceResumeIfPossible() {
 }
 
 bool LifecycleManager::IsRunnable() const {
-    // If suspend is forced, return that.
     if (m_forced_suspend) {
         return false;
     }
 
-    // Check suspend mode override.
     switch (m_suspend_mode) {
     case SuspendMode::NoOverride:
-        // Continue processing.
         break;
 
     case SuspendMode::ForceResume:
-        // The applet is runnable during forced resumption when its exit is requested.
         return m_has_requested_exit;
 
     case SuspendMode::ForceSuspend:
-        // The applet is never runnable during forced suspension.
         return false;
     }
 
-    // Always run if exit is requested.
     if (m_has_requested_exit) {
         return true;
     }
 
     if (m_activity_state == ActivityState::ForegroundVisible) {
-        // The applet is runnable now.
         return true;
     }
 
     if (m_activity_state == ActivityState::ForegroundObscured) {
         switch (m_focus_handling_mode) {
         case FocusHandlingMode::AlwaysSuspend:
-            // The applet is not runnable while running the applet.
             return false;
 
         case FocusHandlingMode::SuspendHomeSleep:
-            // The applet is runnable while running the applet.
             return true;
 
         case FocusHandlingMode::NoSuspend:
-            // The applet is always runnable.
             return true;
         }
     }
 
-    // The activity is a suspended one.
-    // The applet should be suspended unless it has disabled suspension.
     return m_focus_handling_mode == FocusHandlingMode::NoSuspend;
 }
 
 FocusState LifecycleManager::GetFocusStateWhileForegroundObscured() const {
     switch (m_focus_handling_mode) {
     case FocusHandlingMode::AlwaysSuspend:
-        // The applet never learns it has lost focus.
         return FocusState::InFocus;
 
     case FocusHandlingMode::SuspendHomeSleep:
-        // The applet learns it has lost focus when launching a child applet.
         return FocusState::NotInFocus;
 
     case FocusHandlingMode::NoSuspend:
-        // The applet always learns it has lost focus.
         return FocusState::NotInFocus;
 
     default:
@@ -345,15 +317,12 @@ FocusState LifecycleManager::GetFocusStateWhileForegroundObscured() const {
 FocusState LifecycleManager::GetFocusStateWhileBackground(bool is_obscured) const {
     switch (m_focus_handling_mode) {
     case FocusHandlingMode::AlwaysSuspend:
-        // The applet never learns it has lost focus.
         return FocusState::InFocus;
 
     case FocusHandlingMode::SuspendHomeSleep:
-        // The applet learns it has lost focus when launching a child applet.
         return is_obscured ? FocusState::NotInFocus : FocusState::InFocus;
 
     case FocusHandlingMode::NoSuspend:
-        // The applet always learns it has lost focus.
         return m_is_application ? FocusState::Background : FocusState::NotInFocus;
 
     default:
@@ -365,8 +334,6 @@ bool LifecycleManager::UpdateRequestedFocusState() {
     FocusState new_state{};
 
     if (m_suspend_mode == SuspendMode::NoOverride) {
-        // With no forced suspend or resume, we take the focus state designated
-        // by the combination of the activity flag and the focus handling mode.
         switch (m_activity_state) {
         case ActivityState::ForegroundVisible:
             new_state = FocusState::InFocus;
@@ -388,24 +355,20 @@ bool LifecycleManager::UpdateRequestedFocusState() {
             UNREACHABLE();
         }
     } else {
-        // With forced suspend or resume, the applet is guaranteed to be background.
         new_state = this->GetFocusStateWhileBackground(false);
     }
 
     if (new_state != m_requested_focus_state) {
-        // Mark the focus state as ready for update.
         m_requested_focus_state = new_state;
 
         if (m_is_application) {
             m_has_focus_state_changed = true;
         }
 
-        // We changed the focus state.
         return true;
     }
 
-    // We didn't change the focus state.
     return false;
 }
 
-} // namespace Service::AM
+}

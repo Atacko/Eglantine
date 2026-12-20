@@ -85,7 +85,7 @@ void LOP(TranslatorVisitor& v, u64 insn, const IR::U32& op_b) {
     LOP(v, insn, op_b, lop.x != 0, lop.cc != 0, lop.inv_a != 0, lop.inv_b != 0, lop.bit_op,
         lop.pred_op, lop.dest_pred);
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::LOP_reg(u64 insn) {
     LOP(*this, insn, GetReg20(insn));
@@ -112,4 +112,4 @@ void TranslatorVisitor::LOP32I(u64 insn) {
     LOP(*this, insn, GetImm32(insn), lop32i.x != 0, lop32i.cc != 0, lop32i.inv_a != 0,
         lop32i.inv_b != 0, lop32i.bit_op);
 }
-} // namespace Shader::Maxwell
+}

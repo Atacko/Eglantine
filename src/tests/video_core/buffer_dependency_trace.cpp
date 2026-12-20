@@ -14,7 +14,7 @@ using Producer = Trace::Producer;
 using Input = Trace::Input;
 constexpr DAddr Base = 0x1000;
 constexpr u64 Consumer = 0xabc;
-} // namespace
+}
 
 TEST_CASE("Buffer dependency trace splits overlapping declared writes and unknown gaps",
           "[buffer_dependency_trace]") {
@@ -39,7 +39,7 @@ TEST_CASE("Buffer dependency trace splits overlapping declared writes and unknow
     trace.BeginDispatch(0xdef);
     trace.ReadDirty(Base, 20, Input::Storage, 8, false);
     trace.EndDispatch();
-    CHECK(trace.Edges().size() == 4); // A non-writer dispatch never commits its input observations.
+    CHECK(trace.Edges().size() == 4);
     trace.Forget(Base + 5, 2);
     trace.BeginDispatch(0xdef);
     trace.ReadDirty(Base + 4, 4, Input::Storage, 8, false);

@@ -36,6 +36,7 @@
 #include "video_core/gpu_split.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2.h"
+#include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/nx2_sampler.h"
@@ -58,11 +59,10 @@ void Pause() {
 
 [[maybe_unused]] std::atomic<u32> g_back_thread_id{};
 
-} // Anonymous namespace
+}
 
 void GpuSplit::CheckOwner(const char* where) {
 #ifdef _WIN32
-    // Also while the back is idle: its idle hook submits (Scheduler::FlushDeferred).
     if (!instance.back_running.load(std::memory_order_acquire)) {
         return;
     }
@@ -93,7 +93,6 @@ void GpuSplit::CheckOwner(const char* where) {
     LOG_ERROR(HW_GPU, "GPU split owner check: {} on thread {} while the back runs; stack:{}",
               where, thread, stack);
 #else
-    // Also while the back is idle: its idle hook submits (Scheduler::FlushDeferred).
     if (on_back_thread || !instance.back_running.load(std::memory_order_acquire)) {
         return;
     }
@@ -148,9 +147,6 @@ void GpuSplit::MaybeStart(Core::System& system_) {
     if (!wanted || !Tegra::g_nx2_ampere.load(std::memory_order_relaxed)) {
         return;
     }
-    // The front reads command lists straight from guest memory; a read that flushes the caches
-    // first (safe DMA, accurate GPU) would touch back-owned state. The settings can change
-    // mid-game: hand the engines back to the front (and start again when they allow it).
     const bool safe_reads = Settings::IsDMALevelDefault() ? Settings::IsGPULevelHigh()
                                                           : Settings::IsDMALevelSafe();
     const bool allowed = !safe_reads && !Settings::IsGPULevelHigh() &&
@@ -172,7 +168,6 @@ void GpuSplit::MaybeStart(Core::System& system_) {
     active = true;
     eager_publish = Nx2Perf::On(Nx2Perf::Opt::EagerPublish);
 #ifdef ARCHITECTURE_x86_64
-    // Front macros run compiled (macro_turing_jit.h) only.
     const char* jit = std::getenv("EDEN_NX2_MME_JIT");
     front_macros = mode == '2' && (jit == nullptr || jit[0] != '0');
 #endif
@@ -189,10 +184,6 @@ void GpuSplit::Stop() {
     wake.notify_one();
     back_thread.join();
     active = false;
-    // The split is static and outlives the emulation session. The next session's back thread
-    // starts reading at 0: with the old positions kept it skipped through the new, empty ring a
-    // wrap at a time and never reached the old write position (the next game's first GPU work
-    // never ran, it waited on its syncpoint forever), and the engines it held were freed.
     ring.reset();
     write_position = 0;
     last_writer_position = 0;
@@ -223,7 +214,6 @@ void GpuSplit::Stop() {
 u64* GpuSplit::ReserveSlow(size_t words) {
     size_t index = write_position & RingMask;
     if (index + words > RingWords) {
-        // Entries never wrap: skip to the start of the ring.
         const size_t rest = RingWords - index;
         WaitForSpace(rest);
         ring[index] = static_cast<u64>(Kind::Wrap);
@@ -288,8 +278,6 @@ void GpuSplit::Drain(DrainSite site) {
     hook_requested.store(true, std::memory_order_release);
     Nx2Profile::Scope scope{Nx2Profile::Zone::SplitDrain};
     const u64 start = Nx2Profile::Enabled() ? Nx2Profile::Now() : 0;
-    // Everything consumed is not enough: the back submits deferred work (Scheduler::DeferFlush)
-    // from its idle hook afterwards, and the caller may use the scheduler once this returns.
     bool hook_asked = false;
     for (u32 spins = 0;; ++spins) {
         consumed_cache = consumed.load(std::memory_order_acquire);
@@ -369,8 +357,6 @@ void GpuSplit::SleepForBack(u64 target, bool wait_for_idle) {
         std::this_thread::yield();
         return;
     }
-    // The back checks front_waiting after publishing progress or going quiet. Recheck after
-    // registering and taking the wake snapshot so progress before or during registration counts.
     front_waiting.store(true, std::memory_order_seq_cst);
     const u32 seen = front_wake.load(std::memory_order_seq_cst);
     if (back_running.load(std::memory_order_seq_cst) &&
@@ -393,8 +379,6 @@ void GpuSplit::MultiMethod(Tegra::Engines::EngineInterface* engine, u32 method, 
                            u32 amount, u32 methods_pending, const GPUVAddr* segment,
                            Effect effect) {
     SelectEngine(engine);
-    // Long runs (constant buffer and inline uploads) go in pieces, as when a method's data
-    // continues in the next GPFIFO entry.
     while (amount > 0) {
         const u32 piece = std::min(amount, MaxMultiWords);
         const size_t head = segment != nullptr ? 3 : 2;
@@ -420,7 +404,7 @@ void GpuSplit::DeferFunction(std::function<void()>&& func) {
     Defer([heap] {
         (*heap)();
         delete heap;
-    });
+    }, Effect::Unknown, FastDrawNeutral);
     last_function_position = write_position;
 }
 
@@ -429,8 +413,6 @@ bool GpuSplit::NoteWrite(const Tegra::MemoryManager& memory, GPUVAddr address, u
     if (size == 0 || !Nx2Perf::On(Nx2Perf::Opt::MacroReadEarly)) {
         return false;
     }
-    // While a queued function may still change the GPU mappings, the back may translate the
-    // address differently. Sparse pages are written through their own backing.
     const bool sparse = address < Tegra::g_nx2_sparse_high.load(std::memory_order_relaxed) &&
                         Tegra::g_nx2_sparse_low.load(std::memory_order_relaxed) < address + size;
     if (last_function_position > consumed_cache || sparse) {
@@ -475,7 +457,6 @@ void GpuSplit::NoteConstBufferWrite(const Tegra::MemoryManager& memory, GPUVAddr
                                     const u32* words, u32 count, u32 stored) {
     const bool noted =
         NoteWrite(memory, address, u64{count} * sizeof(u32), WriteKind::ConstantBuffer);
-    // Not noted by range: an unknown write, which early reads wait for anyway.
     if (!noted || stored == 0 || !Nx2Perf::On(Nx2Perf::Opt::MacroReadCbOverlay)) {
         return;
     }
@@ -483,7 +464,6 @@ void GpuSplit::NoteConstBufferWrite(const Tegra::MemoryManager& memory, GPUVAddr
         cb_words_lost = write_position;
         return;
     }
-    // NoteWrite translated these pages with no queued function pending: as the back will.
     constexpr GPUVAddr page_mask = ~GPUVAddr{0xfff};
     GPUVAddr page = ~GPUVAddr{0};
     u64 device_page = 0;
@@ -536,8 +516,6 @@ u64 GpuSplit::RetireWrites() {
 }
 
 void GpuSplit::ExecuteRepeated(u64 head) {
-    // Only Maxwell3D's draw.begin is sent with a count (Maxwell3D::FrontWrite), without a
-    // segment. Every path below would consume the sink and call it, once per entry.
     using Tegra::Engines::Maxwell3D;
     auto* const maxwell3d = static_cast<Maxwell3D*>(back_engine);
     Nx2Profile::Scope method_scope{Nx2Profile::Zone::Method};
@@ -632,6 +610,11 @@ size_t GpuSplit::Execute(const u64* entry, size_t words) {
 
 YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
     const u64 head = entry[0];
+    const auto note_engine_method = [this] {
+        if (back_engine != nullptr && !back_engine->reports_fast_draw_breaks) {
+            Nx2FastDraw::Break(Nx2FastDraw::Reason::OtherEngine);
+        }
+    };
     switch (static_cast<Kind>(head & 0xf)) {
     case Kind::Wrap:
         return 0;
@@ -639,6 +622,7 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
         back_engine = reinterpret_cast<Tegra::Engines::EngineInterface*>(entry[1]);
         return 2;
     case Kind::StateBlock: {
+        note_engine_method();
         const u32 method = static_cast<u32>((head >> 8) & 0xffff);
         const u32 count = static_cast<u32>(head >> 32);
         auto* const maxwell3d = static_cast<Tegra::Engines::Maxwell3D*>(back_engine);
@@ -647,11 +631,13 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
         return 1 + (count + 1) / 2;
     }
     case Kind::StateMethod: {
+        note_engine_method();
         auto* const maxwell3d = static_cast<Tegra::Engines::Maxwell3D*>(back_engine);
         maxwell3d->ConsumeSink(*system);
         return maxwell3d->CallStateMethodRun(entry, words, true);
     }
     case Kind::Method: {
+        note_engine_method();
         if ((head & RepeatMask) != 0) [[unlikely]] {
             ExecuteRepeated(head);
             return 1;
@@ -666,7 +652,6 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
             if (batch_inline) {
                 auto* const compute = static_cast<Tegra::Engines::KeplerCompute*>(engine);
                 compute->ConsumeSink(*system);
-                // Consecutive data words of one linear transfer, with no intervening observer.
                 size_t count = 1;
                 while (count < 64 && count < words &&
                        static_cast<u32>(entry[count]) == static_cast<u32>(head) &&
@@ -713,18 +698,15 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
         [[fallthrough]];
     }
     case Kind::MaxwellMethod: {
+        note_engine_method();
         const u32 method = static_cast<u32>((head >> 8) & 0xffff);
         const u32 argument = static_cast<u32>(head >> 32);
         auto* const engine = back_engine;
-        // Nx2Perf: as below without the profile zones (off with fast_maxwell3d) and the
-        // virtual call.
         using Tegra::Engines::Maxwell3D;
         auto* const maxwell3d = static_cast<Maxwell3D*>(engine);
         constexpr u32 cb_data = MAXWELL3D_REG_INDEX(const_buffer.buffer);
         if (method - cb_data < 16 && (head & HasSegment) == 0 &&
             Nx2Perf::On(Nx2Perf::Opt::CbBatch)) {
-            // Single constant buffer words in a row (macros write them one by one) go up in
-            // one write. They are executable: each entry would only consume the sink first.
             u32 count = 1;
             while (count < Maxwell3D::MaxConstBufferBatch && count < words) {
                 const u64 next = entry[count];
@@ -738,7 +720,7 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
             }
             maxwell3d->ConsumeSink(*system);
             if (count == 1) {
-                maxwell3d->CallMethod(*system, method, argument, true);
+                maxwell3d->CallMethodBackExecutable(*system, method, argument, true);
             } else {
                 maxwell3d->ReplayConstBufferWords(*system, std::span{entry, count});
             }
@@ -766,6 +748,7 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
         return (head & HasSegment) != 0 ? 2 : 1;
     }
     case Kind::Multi: {
+        note_engine_method();
         const u32 method = static_cast<u32>((head >> 8) & 0xffff);
         const u32 amount = static_cast<u32>(head >> 32);
         const size_t data = (head & HasSegment) != 0 ? 3 : 2;
@@ -780,6 +763,9 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
         return data + (amount + 1) / 2;
     }
     case Kind::Call: {
+        if ((head & FastDrawNeutral) == 0) {
+            Nx2FastDraw::Break(Nx2FastDraw::Reason::Call);
+        }
         const size_t payload = static_cast<size_t>((head >> 8) & 0xffffff);
         reinterpret_cast<void (*)(const u64*)>(entry[1])(entry + 2);
         return 2 + payload;
@@ -872,7 +858,6 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
         if (available == read_position) {
             Nx2Profile::Scope scope{Nx2Profile::Zone::SplitWait};
             back_idle.store(true, std::memory_order_relaxed);
-            // The front usually sends more within microseconds: spin briefly before sleeping.
             for (u32 spins = 0; spins < spin_limit && available == read_position &&
                                 !hook_requested.load(std::memory_order_relaxed);
                  ++spins) {
@@ -881,8 +866,6 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
             }
             if (available == read_position) {
                 const bool requested = hook_requested.exchange(false, std::memory_order_seq_cst);
-                // The front may already see everything consumed: Drain() waits for back_quiet
-                // too, so the deferred submit can't overlap whatever the front does next.
                 if (requested || !back_quiet.load(std::memory_order_relaxed)) {
                     if (idle_hook != nullptr) {
                         RunIdleHook();
@@ -893,8 +876,6 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
                 available = published.load(std::memory_order_acquire);
             }
             if (available == read_position) {
-                // Publish and RequestIdleHook bump `wake` when they see back_waiting.
-                // Read it before checking both work sources to avoid losing a notification.
                 back_waiting.store(true, std::memory_order_seq_cst);
                 for (;;) {
                     const u32 seen = wake.load(std::memory_order_seq_cst);
@@ -913,7 +894,6 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
             back_idle.store(false, std::memory_order_relaxed);
         }
         u64 last_store = read_position;
-        // Before any entry runs, so a front that sees these entries consumed also sees this.
         back_quiet.store(false, std::memory_order_seq_cst);
         const bool plain_replay = direct_loop && !verify_repeats;
         while (read_position != available) {
@@ -924,7 +904,7 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
                                  (kind == Kind::MaxwellMethod || kind == Kind::Method) &&
                                  back_engine != nullptr && back_engine->fast_maxwell3d;
             size_t size;
-            if (plain_replay && !Nx2Profile::Enabled()) {
+            if (plain_replay && (!Nx2Profile::Enabled() || Nx2Profile::LightProfile())) {
                 size = ExecuteImpl(ring_data + index,
                                    std::min<u64>(available - read_position, RingWords - index));
             } else {
@@ -941,8 +921,6 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
                 hook_requested.store(false, std::memory_order_seq_cst);
                 RunIdleHook();
             }
-            // Hand ring space back now and then while working through a long batch, and at once
-            // when the front waits for this position (WaitForWriters).
             if ((read_position - last_store >= 4096 ||
                  read_position >= wait_target.load(std::memory_order_relaxed)) &&
                 read_position != available) {
@@ -977,4 +955,4 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
     front_wake.notify_all();
 }
 
-} // namespace VideoCommon
+}

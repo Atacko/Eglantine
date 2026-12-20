@@ -17,7 +17,6 @@ and if the package uses a tag, you must provide the fully qualified tag.
 endfunction()
 
 set(NO_ALL TRUE)
-# arg parsing
 parse_script_args(args)
 
 list(LENGTH args arg_len)
@@ -29,7 +28,6 @@ if(arg_len GREATER 1)
     list(GET args 1 NEW_VERSION)
 endif()
 
-# checks
 if (NOT KEY)
     fatal("You must provide a key")
 endif()
@@ -38,7 +36,6 @@ if (NOT NEW_VERSION)
     fatal("You must provide a version")
 endif()
 
-# action
 get_cpmfile_content(cpmfile)
 parse_key("${KEY}")
 
@@ -51,7 +48,6 @@ endif()
 
 get_json_element("${object}" artifact artifact)
 
-# Redo version replacements
 process_version_replacements()
 
 get_package_url_object(pkg_url)
@@ -64,10 +60,8 @@ else()
     modify_package("${object}" "${NEW_VERSION}" "${pkg_hash}" new_object)
 endif()
 
-# update cached cpmfile content
 string(JSON cpmfile SET "${cpmfile}" "${KEY}" "${new_object}")
 
-# write cached cpmfile
 get_cpmfile_path(file)
 file(WRITE ${file} "${cpmfile}")
 format_cpmfile()

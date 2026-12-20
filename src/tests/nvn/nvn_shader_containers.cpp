@@ -28,14 +28,11 @@ namespace {
 
 using Bytes = std::span<const u8>;
 
-constexpr size_t MaxDecompressed = size_t{1} << 30; // zstd / LZ4 output cap
-constexpr int MaxDepth = 16;                         // nested archives (nxnative NEST)
+constexpr size_t MaxDecompressed = size_t{1} << 30;
+constexpr int MaxDepth = 16;
 constexpr u32 ZstdFrameMagic = 0xFD2FB528;
 constexpr std::string_view SeadNameHint = "primitive_drawer_nvn2_shader";
 
-// ---------------------------------------------------------------------------------------------
-// Little helpers (every read is bounds-checked by the caller through Fits/Slice).
-// ---------------------------------------------------------------------------------------------
 
 u16 Rd16(Bytes d, size_t off) {
     u16 v;
@@ -63,7 +60,6 @@ constexpr u32 Swap32(u32 v) {
     return (v >> 24) | ((v >> 8) & 0xff00u) | ((v << 8) & 0xff0000u) | (v << 24);
 }
 
-/// [off, off + n) lies inside a buffer of `size` bytes (no overflow for any u64 input).
 constexpr bool Fits(size_t size, u64 off, u64 n) {
     return off <= size && n <= size - off;
 }
@@ -102,9 +98,6 @@ bool IsNvn2Control(Bytes c) {
            Rd32(c, 4) == ControlVersion;
 }
 
-// ---------------------------------------------------------------------------------------------
-// SHA-256
-// ---------------------------------------------------------------------------------------------
 
 class Sha256 {
 public:
@@ -227,9 +220,6 @@ std::string ToHex(const u8* data, size_t size) {
     return s;
 }
 
-// ---------------------------------------------------------------------------------------------
-// zstd (streaming: real frames often carry no content size, and files may hold several frames)
-// ---------------------------------------------------------------------------------------------
 
 struct DCtxDeleter {
     void operator()(ZSTD_DCtx* ctx) const {
@@ -251,7 +241,7 @@ bool Unzstd(Bytes in, std::vector<u8>& out, std::string& why) {
         const u8* frame = in.data() + pos;
         const size_t remaining = in.size() - pos;
         if (remaining < 4 || Rd32(in, pos) != ZstdFrameMagic) {
-            break; // trailing bytes that are not a frame
+            break;
         }
         if (ZSTD_getDictID_fromFrame(frame, remaining) != 0) {
             why = "container:zstd-dictionary-required";
@@ -263,8 +253,6 @@ bool Unzstd(Bytes in, std::vector<u8>& out, std::string& why) {
                 why = "container:zstd-too-large";
                 return false;
             }
-            // Pre-size from the header, but never trust it for more than 64 MiB up front: a
-            // damaged size must not allocate a gigabyte before the data proves it.
             const size_t presize = static_cast<size_t>(std::min<unsigned long long>(content, 64ull << 20));
             if (out.size() < used + presize) {
                 out.resize(used + presize);
@@ -273,8 +261,6 @@ bool Unzstd(Bytes in, std::vector<u8>& out, std::string& why) {
         ZSTD_inBuffer input{frame, remaining, 0};
         for (;;) {
             if (out.size() == used) {
-                // Double, but never past the cap plus one block of room: an output that fits is
-                // not rejected for the size of the step towards it.
                 const size_t cap = MaxDecompressed + ZSTD_DStreamOutSize();
                 if (used >= cap) {
                     why = "container:zstd-too-large";
@@ -296,10 +282,10 @@ bool Unzstd(Bytes in, std::vector<u8>& out, std::string& why) {
                 return false;
             }
             if (ret == 0) {
-                break; // frame complete
+                break;
             }
             if (output.pos == output.size) {
-                continue; // needs more room
+                continue;
             }
             if (input.pos == input.size) {
                 why = "container:zstd-truncated";
@@ -317,9 +303,6 @@ bool Unzstd(Bytes in, std::vector<u8>& out, std::string& why) {
     return true;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Container scanner
-// ---------------------------------------------------------------------------------------------
 
 constexpr std::array<const char*, 6> NvnStageNames{"vs", "ps", "gs", "hs", "ds", "cs"};
 constexpr std::array<const char*, 6> BnshSlotNames{"vs", "hs", "ds", "gs", "ps", "cs"};
@@ -391,7 +374,6 @@ private:
         return {};
     }
 
-    /// Validates, dedupes and records one shader. Returns false when validation failed.
     bool Add(const std::string& source, const char* kind, Bytes ctl, Bytes code) {
         if (std::string why = Check(ctl, code); !why.empty()) {
             Fail(source, std::move(why));
@@ -413,7 +395,6 @@ private:
         return true;
     }
 
-    // ---- SARC ---------------------------------------------------------------------------------
 
     void Sarc(Bytes d, const std::string& label, int depth) {
         if (d.size() < 0x14) {
@@ -460,7 +441,6 @@ private:
             const u64 end = u32_at(node + 12);
             std::string name = "#" + std::to_string(i);
             if (attr >> 24) {
-                // The name is NUL terminated inside the names block (which ends at the data).
                 const u64 name_off = names + u64{attr & 0xffffff} * 4;
                 if (name_off < data_off) {
                     const char* first = reinterpret_cast<const char*>(d.data() + name_off);
@@ -488,7 +468,6 @@ private:
         }
     }
 
-    // ---- BNSH ---------------------------------------------------------------------------------
 
     void FindBnsh(Bytes d, const std::string& label, const char* kind) {
         static constexpr u8 needle[8] = {'B', 'N', 'S', 'H', 0, 0, 0, 0};
@@ -507,7 +486,7 @@ private:
             const size_t base = static_cast<size_t>(p - begin);
             p += 8;
             if (!Fits(d.size(), base, 0x20)) {
-                continue; // too near the end for a BNSH header
+                continue;
             }
             const u32 size = Rd32(d, base + 0x1c);
             if (!Fits(d.size(), base, size) || !HasMagic(d, base + 0x60, "grsc")) {
@@ -517,8 +496,6 @@ private:
         }
     }
 
-    /// `b` starts at the BNSH header; every pointer is relative to it and bounded by the bytes that
-    /// follow (like nxnative, not by the size the header claims).
     void Bnsh(Bytes b, const std::string& where, const char* kind) {
         if (!Fits(b.size(), 0x7c, 12)) {
             Fail(where, "container:bnsh-truncated-header");
@@ -531,7 +508,6 @@ private:
                              b.size()));
             return;
         }
-        // A damaged count or table must not flood the report: stop after a few failures.
         constexpr size_t MaxErrors = 8;
         size_t errors = 0;
         const auto fail = [&](const std::string& source, std::string reason) {
@@ -549,7 +525,7 @@ private:
             if (!Slice(b, var_off, 0x40, var_bytes)) {
                 fail(var, Fmt2("container:bnsh-variation-out-of-bounds: offset vs size", var_off,
                                b.size()));
-                return; // later variations lie beyond this one
+                return;
             }
             const u64 program = Rd64(var_bytes, 0x10);
             if (program == 0) {
@@ -597,7 +573,6 @@ private:
         }
     }
 
-    // ---- BAHS (agl sharcb) --------------------------------------------------------------------
 
     void Bahs(Bytes d, const std::string& label) {
         if (d.size() < 0x20) {
@@ -611,10 +586,6 @@ private:
                              u64{region} + region_size, d.size()));
             return;
         }
-        // Entries are found by scanning every aligned word of the table area (nxnative
-        // bahs_shaders): {code offset, 0, control size, signed offset from the entry to the control}.
-        // Words that merely look like an entry but do not describe a valid control section are
-        // strays and are skipped silently.
         for (u64 a = 0; a + 16 < region; a += 4) {
             const u32 off = Rd32(d, a);
             const u32 zero = Rd32(d, a + 4);
@@ -641,7 +612,6 @@ private:
         }
     }
 
-    // ---- NDSR (agl_ndsr.pck) ------------------------------------------------------------------
 
     void Ndsr(Bytes d, const std::string& label) {
         if (d.size() < 0x20) {
@@ -657,7 +627,7 @@ private:
             }
             if (!Fits(d.size(), control_off, ControlKeyBytes) ||
                 !IsNvn2Control(d.subspan(control_off))) {
-                continue; // constant data record
+                continue;
             }
             const std::string where = label + "#NDSR@" + Hex(control_off);
             const u64 len = std::max<u64>(control_len >> 4, ControlKeyBytes);
@@ -677,7 +647,6 @@ private:
         }
     }
 
-    // ---- sead primitive drawer ----------------------------------------------------------------
 
     bool Sead(Bytes d, const std::string& label) {
         if (d.size() < 0x10) {
@@ -721,7 +690,6 @@ private:
         return true;
     }
 
-    // ---- NSO (exefs/main) ---------------------------------------------------------------------
 
     void Nso(Bytes d, const std::string& label) {
         if (d.size() < 0x100) {
@@ -734,7 +702,6 @@ private:
             return;
         }
         static constexpr std::array<const char*, 3> names{"text", "rodata", "data"};
-        // Shaders live in the read-only and data segments; the text segment is skipped.
         for (u32 i = 1; i < 3; ++i) {
             const std::string where = label + ">" + names[i];
             const u32 file_off = Rd32(d, 0x10 + 0x10 * i);
@@ -769,8 +736,8 @@ private:
     }
 
     ScanOutput& out;
-    s64 budget = 0;      // bytes of archive members still allowed (NEST x the file)
-    s64 expand_left = 0; // bytes nested zstd members may still expand to
+    s64 budget = 0;
+    s64 expand_left = 0;
 };
 
 bool ShouldScan(const std::filesystem::path& path) {
@@ -785,10 +752,6 @@ bool ShouldScan(const std::filesystem::path& path) {
                std::string_view{name}.substr(name.size() - suffix.size()) == suffix;
     };
     if (ends_with(".zs")) {
-        // The compressed payload's own extension. Textures, models, audio, events, physics and the
-        // generic .pack archives held no shader in the Donkey Kong Bananza dump (checked by
-        // scanning them all); everything else (.blarc layouts, .esetb.byml effects, .sarc,
-        // .bfsha, ...) is scanned. Note .byml.zs must stay: effects are .esetb.byml.zs.
         static constexpr std::array<std::string_view, 13> skipped{
             ".bntx.zs",  ".bwav.zs",  ".bars.zs",  ".alsarc.zs", ".bfres.zs",
             ".asb.zs",   ".baev.zs",  ".bfevfl.zs", ".bphsh.zs",  ".bphsc.zs",
@@ -808,11 +771,8 @@ struct CCtxDeleter {
     }
 };
 
-} // namespace
+}
 
-// -------------------------------------------------------------------------------------------------
-// Public API
-// -------------------------------------------------------------------------------------------------
 
 std::string Sha256Hex(std::span<const u8> data) {
     Sha256 sha;
@@ -897,9 +857,6 @@ void ScanRoot(const std::filesystem::path& root, ScanOutput& out) {
     }
 }
 
-// -------------------------------------------------------------------------------------------------
-// Builders
-// -------------------------------------------------------------------------------------------------
 
 namespace {
 
@@ -934,7 +891,6 @@ size_t AlignUp(size_t v, size_t a) {
     return (v + a - 1) / a * a;
 }
 
-/// Appends `data` at the next multiple of `align`, returns its offset.
 size_t Append(std::vector<u8>& v, Bytes data, size_t align) {
     const size_t at = AlignUp(v.size(), align);
     v.resize(at + data.size());
@@ -944,7 +900,7 @@ size_t Append(std::vector<u8>& v, Bytes data, size_t align) {
     return at;
 }
 
-} // namespace
+}
 
 std::vector<u8> MakeControl(u32 stage_byte, u32 code_bytes_total, u32 inst_bytes) {
     std::vector<u8> c(ControlSize);
@@ -978,7 +934,7 @@ std::vector<u8> MakeCode(size_t size, u32 seed) {
 
 std::vector<u8> MakeBnsh(std::span<const BnshVariation> variations) {
     std::vector<u8> f(0x100);
-    std::memcpy(f.data(), "BNSH", 4); // followed by four zero bytes
+    std::memcpy(f.data(), "BNSH", 4);
     std::memcpy(f.data() + 0x60, "grsc", 4);
     Put32(f, 0x7c, static_cast<u32>(variations.size()));
     Put64(f, 0x80, 0x100);
@@ -1030,7 +986,7 @@ std::vector<u8> MakeSarc(std::span<const std::pair<std::string, std::vector<u8>>
     std::vector<u8> f(0x14);
     std::memcpy(f.data(), "SARC", 4);
     Put16(f, 4, 0x14, be);
-    Put16(f, 6, 0xFEFF, false); // BOM bytes are FF FE (LE) or FE FF (BE)
+    Put16(f, 6, 0xFEFF, false);
     if (be) {
         f[6] = 0xFE;
         f[7] = 0xFF;
@@ -1105,7 +1061,6 @@ std::vector<u8> MakeBahs(std::span<const BahsEntry> entries) {
         Put32(f, a + 8, static_cast<u32>(entries[i].control.size()));
         Put32(f, a + 12, static_cast<u32>(static_cast<s64>(control_at[i]) - static_cast<s64>(a)));
     }
-    // Keep the region non-empty so the header is well formed even without entries.
     f.resize(std::max(f.size(), region + 0x100));
     Put32(f, 0x18, static_cast<u32>(f.size() - region));
     Put32(f, 0x1c, static_cast<u32>(region));
@@ -1141,7 +1096,6 @@ std::vector<u8> ZstdCompress(std::span<const u8> data, bool record_content_size)
     if (!cctx) {
         throw std::runtime_error("ZSTD_createCCtx failed");
     }
-    // An error code is nonzero too: tell it from "more output to flush".
     const auto check = [](size_t ret) {
         if (ZSTD_isError(ret)) {
             throw std::runtime_error(std::string("zstd: ") + ZSTD_getErrorName(ret));
@@ -1159,7 +1113,6 @@ std::vector<u8> ZstdCompress(std::span<const u8> data, bool record_content_size)
             throw std::runtime_error("zstd frame incomplete");
         }
     } else {
-        // Feed the data first and end the frame afterwards so the size is not known at the start.
         check(ZSTD_compressStream2(cctx.get(), &output, &input, ZSTD_e_continue));
         ZSTD_inBuffer none{nullptr, 0, 0};
         while (check(ZSTD_compressStream2(cctx.get(), &output, &none, ZSTD_e_end)) != 0) {
@@ -1172,4 +1125,4 @@ std::vector<u8> ZstdCompress(std::span<const u8> data, bool record_content_size)
     return out;
 }
 
-} // namespace VideoCommon::Nvn::Containers
+}

@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The recompiler's compute global-memory handling of the legacy path must not change when NVN
-// compute learns its own driver bank window. The expected hashes below were produced by this same
-// test on the recompiler *before* the window change (nvn/main fca94e1cb8); it only uses APIs that
-// exist both before and after.
 
 #include <algorithm>
 #include <array>
@@ -43,7 +39,6 @@ std::vector<u64> Pack(std::span<const u64> program) {
     return code;
 }
 
-/// A compute environment of the legacy kind: knows nothing about NVN driver bank windows.
 class LegacyComputeEnvironment final : public Shader::Environment {
 public:
     explicit LegacyComputeEnvironment(std::span<const u64> program) : code{Pack(program)} {
@@ -94,11 +89,9 @@ private:
     std::vector<u64> code;
 };
 
-} // namespace
+}
 
 TEST_CASE("NVN legacy compute treats a dynamic driver bank read as every buffer", "[nvn][compute]") {
-    // A constant buffer 0 read whose offset is not an immediate may hit any storage buffer entry
-    // of the fixed 16-entry table: all 16 bits, never more (the table is wider in the set now).
     const std::array program{Exit};
     LegacyComputeEnvironment env{program};
     Shader::ObjectPool<Shader::IR::Inst> pool;
@@ -108,7 +101,7 @@ TEST_CASE("NVN legacy compute treats a dynamic driver bank read as every buffer"
     ir.blocks = {&block};
     ir.post_order_blocks = {&block};
     Shader::IR::IREmitter emitter{block};
-    emitter.GetCbuf(emitter.Imm32(0), emitter.GetReg(Shader::IR::Reg::R1));
+    (void)emitter.GetCbuf(emitter.Imm32(0), emitter.GetReg(Shader::IR::Reg::R1));
     Shader::Optimization::CollectShaderInfoPass(env, ir);
     CHECK(ir.info.nvn_buffer_base == 0x310);
     CHECK(ir.info.nvn_buffer_count == 16);

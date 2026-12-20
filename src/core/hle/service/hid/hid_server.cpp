@@ -161,8 +161,8 @@ IHidServer::IHidServer(Core::System& system_, std::shared_ptr<ResourceManager> r
         {310, C<&IHidServer::ResetSevenSixAxisSensorTimestamp>, "ResetSevenSixAxisSensorTimestamp"},
         {311, &IHidServer::StubReplyZeroed, "ForceActivateConsoleSixAxisSensor"},
         {312, &IHidServer::StubReplyZeroed, "ForceDeactivateConsoleSixAxisSensor"},
-        {320, &IHidServer::StubReplyZeroed, "EnableNpadImu"}, //21.0.0+
-        {321, &IHidServer::StubReplyZeroed, "DisableNpadImu"}, //21.0.0+
+        {320, &IHidServer::StubReplyZeroed, "EnableNpadImu"},
+        {321, &IHidServer::StubReplyZeroed, "DisableNpadImu"},
         {322, &IHidServer::StubReplyZeroed, "SetNpadImuSupportedFeatures"},
         {323, &IHidServer::StubReplyZeroed, "EnableNpadImuHandle"},
         {324, &IHidServer::StubReplyZeroed, "DisableNpadImuHandle"},
@@ -256,10 +256,10 @@ IHidServer::IHidServer(Core::System& system_, std::shared_ptr<ResourceManager> r
         {3009, &IHidServer::StubReplyZeroed, "GetFullKeyKeyboardMap"},
         {3010, &IHidServer::StubReplyZeroed, "SetFullKeyKeyboardMap"},
         {3011, &IHidServer::StubReplyZeroed, "ResetFullKeyKeyboardMap"},
-        {3012, &IHidServer::StubReplyZeroed, "GetDebugPadGenericPadMap"}, //21.0.0+
-        {3013, &IHidServer::StubReplyZeroed, "SetDebugPadGenericPadMap"}, //21.0.0+
-        {3014, &IHidServer::StubReplyZeroed, "GetDebugPadKeyboardMap"}, //21.0.0+
-        {3015, &IHidServer::StubReplyZeroed, "SetDebugPadKeyboardMap"}, //21.0.0+
+        {3012, &IHidServer::StubReplyZeroed, "GetDebugPadGenericPadMap"},
+        {3013, &IHidServer::StubReplyZeroed, "SetDebugPadGenericPadMap"},
+        {3014, &IHidServer::StubReplyZeroed, "GetDebugPadKeyboardMap"},
+        {3015, &IHidServer::StubReplyZeroed, "SetDebugPadKeyboardMap"},
         {3110, &IHidServer::StubReplyZeroed, "InitializeJcms"},
         {3111, &IHidServer::StubReplyZeroed, "FinalizeJcms"},
         {3112, &IHidServer::StubReplyZeroed, "StartJcms"},
@@ -285,9 +285,8 @@ IHidServer::IHidServer(Core::System& system_, std::shared_ptr<ResourceManager> r
         {3147, &IHidServer::StubReplyZeroed, "Unknown3147"},
         {3148, &IHidServer::StubReplyZeroed, "Unknown3148"},
         {3149, &IHidServer::StubReplyZeroed, "Unknown3149"},
-        {3150, C<&IHidServer::SetMouseLibraryVersion>, "SetMouseLibraryVersion"}, //21.0.0+
+        {3150, C<&IHidServer::SetMouseLibraryVersion>, "SetMouseLibraryVersion"},
         {5000, &IHidServer::StubReplyZeroed, "Unknown5000"},
-        // What? -- {12010, nullptr, "SetButtonConfigLeft"},
     };
     // clang-format on
 
@@ -361,7 +360,6 @@ Result IHidServer::AcquireXpadIdEventHandle(OutCopyHandle<Kernel::KReadableEvent
                                             ClientAppletResourceUserId aruid) {
     LOG_DEBUG(Service_HID, "called, applet_resource_user_id={}", aruid.pid);
 
-    // This function has been stubbed since 10.0.0+
     *out_event = nullptr;
     R_SUCCEED();
 }
@@ -369,7 +367,6 @@ Result IHidServer::AcquireXpadIdEventHandle(OutCopyHandle<Kernel::KReadableEvent
 Result IHidServer::ReleaseXpadIdEventHandle(ClientAppletResourceUserId aruid) {
     LOG_DEBUG(Service_HID, "called, applet_resource_user_id={}", aruid.pid);
 
-    // This function has been stubbed since 10.0.0+
     R_SUCCEED();
 }
 
@@ -377,7 +374,6 @@ Result IHidServer::ActivateXpad(u32 basic_xpad_id, ClientAppletResourceUserId ar
     LOG_DEBUG(Service_HID, "called, basic_xpad_id={}, applet_resource_user_id={}", basic_xpad_id,
               aruid.pid);
 
-    // This function has been stubbed since 10.0.0+
     R_SUCCEED();
 }
 
@@ -385,7 +381,6 @@ Result IHidServer::GetXpadIds(Out<u64> out_count,
                               OutArray<u32, BufferAttr_HipcPointer> out_basic_pad_ids) {
     LOG_DEBUG(Service_HID, "called");
 
-    // This function has been hardcoded since 10.0.0+
     out_basic_pad_ids[0] = 0;
     out_basic_pad_ids[1] = 1;
     out_basic_pad_ids[2] = 2;
@@ -397,7 +392,6 @@ Result IHidServer::GetXpadIds(Out<u64> out_count,
 Result IHidServer::ActivateJoyXpad(u32 joy_xpad_id) {
     LOG_DEBUG(Service_HID, "called, joy_xpad_id={}", joy_xpad_id);
 
-    // This function has been stubbed since 10.0.0+
     R_SUCCEED();
 }
 
@@ -405,7 +399,6 @@ Result IHidServer::GetJoyXpadLifoHandle(
     OutCopyHandle<Kernel::KSharedMemory> out_shared_memory_handle, u32 joy_xpad_id) {
     LOG_DEBUG(Service_HID, "called, joy_xpad_id={}", joy_xpad_id);
 
-    // This function has been stubbed since 10.0.0+
     *out_shared_memory_handle = nullptr;
     R_SUCCEED();
 }
@@ -413,7 +406,6 @@ Result IHidServer::GetJoyXpadLifoHandle(
 Result IHidServer::GetJoyXpadIds(Out<s64> out_basic_xpad_id_count) {
     LOG_DEBUG(Service_HID, "called");
 
-    // This function has been hardcoded since 10.0.0+
     *out_basic_xpad_id_count = 0;
     R_SUCCEED();
 }
@@ -421,14 +413,12 @@ Result IHidServer::GetJoyXpadIds(Out<s64> out_basic_xpad_id_count) {
 Result IHidServer::ActivateSixAxisSensor(u32 joy_xpad_id) {
     LOG_DEBUG(Service_HID, "called, joy_xpad_id={}", joy_xpad_id);
 
-    // This function has been stubbed since 10.0.0+
     R_SUCCEED();
 }
 
 Result IHidServer::DeactivateSixAxisSensor(u32 joy_xpad_id) {
     LOG_DEBUG(Service_HID, "called, joy_xpad_id={}", joy_xpad_id);
 
-    // This function has been stubbed since 10.0.0+
     R_SUCCEED();
 }
 
@@ -436,7 +426,6 @@ Result IHidServer::GetSixAxisSensorLifoHandle(
     OutCopyHandle<Kernel::KSharedMemory> out_shared_memory_handle, u32 joy_xpad_id) {
     LOG_DEBUG(Service_HID, "called, joy_xpad_id={}", joy_xpad_id);
 
-    // This function has been stubbed since 10.0.0+
     *out_shared_memory_handle = nullptr;
     R_SUCCEED();
 }
@@ -444,14 +433,12 @@ Result IHidServer::GetSixAxisSensorLifoHandle(
 Result IHidServer::ActivateJoySixAxisSensor(u32 joy_xpad_id) {
     LOG_DEBUG(Service_HID, "called, joy_xpad_id={}", joy_xpad_id);
 
-    // This function has been stubbed since 10.0.0+
     R_SUCCEED();
 }
 
 Result IHidServer::DeactivateJoySixAxisSensor(u32 joy_xpad_id) {
     LOG_DEBUG(Service_HID, "called, joy_xpad_id={}", joy_xpad_id);
 
-    // This function has been stubbed since 10.0.0+
     R_SUCCEED();
 }
 
@@ -459,7 +446,6 @@ Result IHidServer::GetJoySixAxisSensorLifoHandle(
     OutCopyHandle<Kernel::KSharedMemory> out_shared_memory_handle, u32 joy_xpad_id) {
     LOG_DEBUG(Service_HID, "called, joy_xpad_id={}", joy_xpad_id);
 
-    // This function has been stubbed since 10.0.0+
     *out_shared_memory_handle = nullptr;
     R_SUCCEED();
 }
@@ -541,7 +527,6 @@ Result IHidServer::ResetSixAxisSensorFusionParameters(Core::HID::SixAxisSensorHa
               sixaxis_handle.npad_type, sixaxis_handle.npad_id, sixaxis_handle.device_index,
               aruid.pid);
 
-    // Since these parameters are unknown just use what HW outputs
     const Core::HID::SixAxisSensorFusionParameters fusion_parameters{
         .parameter1 = 0.03f,
         .parameter2 = 0.4f,
@@ -686,7 +671,6 @@ Result IHidServer::ActivateGesture(u32 basic_gesture_id, ClientAppletResourceUse
 }
 
 Result IHidServer::SetGestureOutputRanges(u32 param1, u32 param2, u32 param3, u32 param4) {
-    // https://switchbrew.org/wiki/HID_services , Undocumented. 92 [18.0.0+] SetGestureOutputRanges
     LOG_WARNING(
         Service_HID,
         "(STUBBED) called, param1={}, param2={}, param3={}, param4={}",
@@ -705,7 +689,6 @@ Result IHidServer::SetSupportedNpadStyleSet(Core::HID::NpadStyleSet supported_st
     const auto revision = GetResourceManager()->GetNpad()->GetRevision(aruid.pid);
 
     if (style_tag.palma != 0 && revision < NpadRevision::Revision3) {
-        // GetResourceManager()->GetPalma()->EnableBoostMode(aruid.pid, true);
     }
 
     R_SUCCEED()
@@ -740,7 +723,6 @@ Result IHidServer::ActivateNpad(ClientAppletResourceUserId aruid) {
 Result IHidServer::DeactivateNpad(ClientAppletResourceUserId aruid) {
     LOG_DEBUG(Service_HID, "called, applet_resource_user_id={}", aruid.pid);
 
-    // This function does nothing since 10.0.0+
     R_SUCCEED();
 }
 
@@ -807,7 +789,6 @@ Result IHidServer::SetNpadJoyHoldType(ClientAppletResourceUserId aruid, NpadJoyH
               hold_type);
 
     if (hold_type != NpadJoyHoldType::Horizontal && hold_type != NpadJoyHoldType::Vertical) {
-        // This should crash console
         ASSERT_MSG(false, "Invalid npad joy hold type");
     }
 
@@ -883,7 +864,6 @@ Result IHidServer::SetNpadHandheldActivationMode(ClientAppletResourceUserId arui
               activation_mode);
 
     if (activation_mode >= NpadHandheldActivationMode::MaxActivationMode) {
-        // Console should crash here
         ASSERT_MSG(false, "Activation mode should be always None, Single or Dual");
         R_SUCCEED();
     }
@@ -960,7 +940,6 @@ Result IHidServer::SendVibrationValue(Core::HID::VibrationDeviceHandle vibration
               vibration_device_handle.npad_type, vibration_device_handle.npad_id,
               vibration_device_handle.device_index, aruid.pid);
 
-    // Switch 1 style vibration: no Switch 2 Mode in effect
     Settings::values.nx2_active_mode.store(0, std::memory_order_relaxed);
     GetResourceManager()->SendVibrationValue(aruid.pid, vibration_device_handle, vibration_value);
     R_SUCCEED()
@@ -1027,7 +1006,6 @@ Result IHidServer::SendVibrationValues(
 
     R_UNLESS(vibration_handles.size() == vibration_values.size(), ResultVibrationArraySizeMismatch);
 
-    // Switch 1 style vibration: no Switch 2 Mode in effect
     Settings::values.nx2_active_mode.store(0, std::memory_order_relaxed);
     for (std::size_t i = 0; i < vibration_handles.size(); i++) {
         R_TRY(GetResourceManager()->SendVibrationValue(aruid.pid, vibration_handles[i],
@@ -1128,14 +1106,8 @@ Result IHidServer::SendVibrationValuesInMode(
     InArray<Core::HID::VibrationValue, BufferAttr_HipcPointer> vibration_values) {
     LOG_DEBUG(Service_HID, "called, mode={}, applet_resource_user_id={}", mode, aruid.pid);
 
-    // Unlike 206 this never fails: rumble is best effort and the command is only known from
-    // captures, so an unexpected handle or layout shouldn't return an error a game may treat as
-    // fatal.
     const auto count = (std::min)(vibration_handles.size(), vibration_values.size());
     if (count > 0) {
-        // Mode 2 is the Switch 2 translation RenHDrum applies; every other value plays as
-        // Switch 1. Only a request that delivers a sample sets it: an empty one must not
-        // change the translation a still-active Mode 2 stream is using.
         Settings::values.nx2_active_mode.store(mode == 2 ? 2 : 0, std::memory_order_relaxed);
     }
     for (std::size_t i = 0; i < count; i++) {
@@ -1150,10 +1122,6 @@ Result IHidServer::SendVibrationValuesInMode(
 }
 
 void IHidServer::SendVibrationValueInMode(HLERequestContext& ctx) {
-    // Switchbrew names 213 but gives no layout. Testbeds parse its 32 bytes as handle 4, mode 4,
-    // VibrationValue 16, aruid 8. No retail title has been seen sending it (0 calls across the
-    // traced sessions), so the parse is range-checked and a layout that doesn't look like a
-    // vibration request is dropped instead of played.
     IPC::RequestParser rp{ctx};
     const auto vibration_device_handle = rp.PopRaw<Core::HID::VibrationDeviceHandle>();
     const auto mode = rp.Pop<u32>();
@@ -1188,7 +1156,6 @@ void IHidServer::SendVibrationValueInMode(HLERequestContext& ctx) {
               vibration_device_handle.npad_type, vibration_device_handle.npad_id,
               vibration_device_handle.device_index, mode, aruid.pid);
 
-    // Mode 2 is the Switch 2 translation RenHDrum applies; every other value plays as Switch 1.
     Settings::values.nx2_active_mode.store(mode == 2 ? 2 : 0, std::memory_order_relaxed);
 
     const auto result =
@@ -1209,8 +1176,6 @@ Result IHidServer::IsOunceVibrationDeviceMounted(
               vibration_device_handle.npad_type, vibration_device_handle.npad_id,
               vibration_device_handle.device_index, aruid.pid);
 
-    // Like IsVibrationDeviceMounted, but a handle this doesn't recognise reads as not mounted
-    // instead of failing: the Switch 2 handle layout is only known from captures (see 214).
     *out_is_mounted = false;
     if (IsVibrationHandleValid(vibration_device_handle).IsSuccess()) {
         const NpadVibrationBase* device =
@@ -1358,7 +1323,6 @@ Result IHidServer::InitializeSevenSixAxisSensor(ClientAppletResourceUserId aruid
     ASSERT_MSG(t_mem_1->GetSize() == 0x1000, "t_mem_1 has incorrect size");
     ASSERT_MSG(t_mem_2->GetSize() == 0x7F000, "t_mem_2 has incorrect size");
 
-    // Activate console six axis controller
     GetResourceManager()->GetConsoleSixAxis()->Activate();
     GetResourceManager()->GetSevenSixAxis()->Activate();
 
@@ -1623,7 +1587,6 @@ Result IHidServer::SetNpadCommunicationMode(ClientAppletResourceUserId aruid,
     LOG_DEBUG(Service_HID, "called, applet_resource_user_id={}, communication_mode={}", aruid.pid,
               communication_mode);
 
-    // This function has been stubbed since 2.0.0+
     R_SUCCEED();
 }
 
@@ -1631,7 +1594,6 @@ Result IHidServer::GetNpadCommunicationMode(Out<NpadCommunicationMode> out_commu
                                             ClientAppletResourceUserId aruid) {
     LOG_DEBUG(Service_HID, "called, applet_resource_user_id={}", aruid.pid);
 
-    // This function has been stubbed since 2.0.0+
     *out_communication_mode = NpadCommunicationMode::Default;
     R_SUCCEED();
 }
@@ -1680,4 +1642,4 @@ std::shared_ptr<ResourceManager> IHidServer::GetResourceManager() {
     return resource_manager;
 }
 
-} // namespace Service::HID
+}

@@ -13,7 +13,6 @@
 namespace Core::HID {
 
 MotionInput::MotionInput() {
-    // Initialize PID constants with default values
     SetPID(0.3f, 0.005f, 0.0f);
     SetGyroThreshold(ThresholdStandard);
     ResetQuaternion();
@@ -40,12 +39,10 @@ void MotionInput::SetGyroscope(const Common::Vec<f32, 3>& gyroscope) {
     gyro[1] = std::clamp(gyro[1], -GyroMaxValue, GyroMaxValue);
     gyro[2] = std::clamp(gyro[2], -GyroMaxValue, GyroMaxValue);
 
-    // Auto adjust gyro_bias to minimize drift
     if (!IsMoving(IsAtRestRelaxed)) {
         gyro_bias = (gyro_bias * 0.9999f) + (gyroscope * 0.0001f);
     }
 
-    // Adjust drift when calibration mode is enabled
     if (calibration_mode) {
         gyro_bias = (gyro_bias * 0.99f) + (gyroscope * 0.01f);
         StopCalibration();
@@ -129,20 +126,16 @@ void MotionInput::StopCalibration() {
     }
 }
 
-// Based on Madgwick's implementation of Mayhony's AHRS algorithm.
-// https://github.com/xioTechnologies/Open-Source-AHRS-With-x-IMU/blob/master/x-IMU%20IMU%20and%20AHRS%20Algorithms/x-IMU%20IMU%20and%20AHRS%20Algorithms/AHRS/MahonyAHRS.cs
 void MotionInput::UpdateOrientation(u64 elapsed_time) {
     if (!IsCalibrated(0.1f)) {
         ResetOrientation();
     }
-    // Short name local variable for readability
     f32 q1 = quat[3];
     f32 q2 = quat[0];
     f32 q3 = quat[1];
     f32 q4 = quat[2];
     const auto sample_period = static_cast<f32>(elapsed_time) / 1000000.0f;
 
-    // Ignore invalid elapsed time
     if (sample_period > 0.1f) {
         return;
     }
@@ -154,25 +147,21 @@ void MotionInput::UpdateOrientation(u64 elapsed_time) {
     rad_gyro[1] = -swap;
     rad_gyro[2] = -rad_gyro[2];
 
-    // Clear gyro values if there is no gyro present
     if (only_accelerometer) {
         rad_gyro[0] = 0;
         rad_gyro[1] = 0;
         rad_gyro[2] = 0;
     }
 
-    // Ignore drift correction if acceleration is not reliable
     if (accel.Length() >= 0.75f && accel.Length() <= 1.25f) {
         const f32 ax = -normal_accel[0];
         const f32 ay = normal_accel[1];
         const f32 az = -normal_accel[2];
 
-        // Estimated direction of gravity
         const f32 vx = 2.0f * (q2 * q4 - q1 * q3);
         const f32 vy = 2.0f * (q1 * q2 + q3 * q4);
         const f32 vz = q1 * q1 - q2 * q2 - q3 * q3 + q4 * q4;
 
-        // Error is cross product between estimated direction and measured direction of gravity
         const Common::Vec<f32, 3> new_real_error{
             az * vx - ax * vz,
             ay * vz - az * vy,
@@ -182,25 +171,21 @@ void MotionInput::UpdateOrientation(u64 elapsed_time) {
         derivative_error = new_real_error - real_error;
         real_error = new_real_error;
 
-        // Prevent integral windup
         if (ki != 0.0f && !IsCalibrated(0.05f)) {
             integral_error += real_error;
         } else {
             integral_error = {};
         }
 
-        // Apply feedback terms
         if (!only_accelerometer) {
             rad_gyro += kp * real_error;
             rad_gyro += ki * integral_error;
             rad_gyro += kd * derivative_error;
         } else {
-            // Give more weight to accelerometer values to compensate for the lack of gyro
             rad_gyro += 35.0f * kp * real_error;
             rad_gyro += 10.0f * ki * integral_error;
             rad_gyro += 10.0f * kd * derivative_error;
 
-            // Emulate gyro values for games that need them
             gyro[0] = -rad_gyro[1];
             gyro[1] = rad_gyro[0];
             gyro[2] = -rad_gyro[2];
@@ -212,7 +197,6 @@ void MotionInput::UpdateOrientation(u64 elapsed_time) {
     const f32 gy = rad_gyro[0];
     const f32 gz = rad_gyro[2];
 
-    // Integrate rate of change of quaternion
     const f32 pa = q2;
     const f32 pb = q3;
     const f32 pc = q4;
@@ -262,15 +246,12 @@ Common::Vec<f32, 3> MotionInput::GetRotations() const {
 }
 
 Common::Vec<f32, 3> MotionInput::GetEulerAngles() const {
-    // roll (x-axis rotation)
     const float sinr_cosp = 2 * (quat[3] * quat[0] + quat[1] * quat[2]);
     const float cosr_cosp = 1 - 2 * (quat[0] * quat[0] + quat[1] * quat[1]);
 
-    // pitch (y-axis rotation)
     const float sinp = std::sqrt(1 + 2 * (quat[3] * quat[1] - quat[0] * quat[2]));
     const float cosp = std::sqrt(1 - 2 * (quat[3] * quat[1] - quat[0] * quat[2]));
 
-    // yaw (z-axis rotation)
     const float siny_cosp = 2 * (quat[3] * quat[2] + quat[0] * quat[1]);
     const float cosy_cosp = 1 - 2 * (quat[1] * quat[1] + quat[2] * quat[2]);
 
@@ -308,7 +289,6 @@ void MotionInput::SetOrientationFromAccelerometer() {
     const auto normal_accel = accel.Normalized();
 
     while (!IsCalibrated(0.01f) && ++iterations < 100) {
-        // Short name local variable for readability
         f32 q1 = quat[3];
         f32 q2 = quat[0];
         f32 q3 = quat[1];
@@ -319,12 +299,10 @@ void MotionInput::SetOrientationFromAccelerometer() {
         const f32 ay = normal_accel[1];
         const f32 az = -normal_accel[2];
 
-        // Estimated direction of gravity
         const f32 vx = 2.0f * (q2 * q4 - q1 * q3);
         const f32 vy = 2.0f * (q1 * q2 + q3 * q4);
         const f32 vz = q1 * q1 - q2 * q2 - q3 * q3 + q4 * q4;
 
-        // Error is cross product between estimated direction and measured direction of gravity
         const Common::Vec<f32, 3> new_real_error = {
             az * vx - ax * vz,
             ay * vz - az * vy,
@@ -342,7 +320,6 @@ void MotionInput::SetOrientationFromAccelerometer() {
         const f32 gy = rad_gyro[0];
         const f32 gz = rad_gyro[2];
 
-        // Integrate rate of change of quaternion
         const f32 pa = q2;
         const f32 pb = q3;
         const f32 pc = q4;
@@ -358,4 +335,4 @@ void MotionInput::SetOrientationFromAccelerometer() {
         quat = quat.Normalized();
     }
 }
-} // namespace Core::HID
+}

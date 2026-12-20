@@ -16,8 +16,6 @@ namespace Common {
 namespace {
 
 [[noreturn]] void OnTerminate() {
-    // A throw while logging comes back here: abort. Another thread terminating meanwhile waits
-    // for the first one's abort, so its message isn't cut short.
     static std::atomic_flag entered{};
     thread_local bool reentered{};
     if (std::exchange(reentered, true)) {
@@ -37,10 +35,10 @@ namespace {
     std::abort();
 }
 
-} // Anonymous namespace
+}
 
 void InstallTerminateHandler() {
     std::set_terminate(OnTerminate);
 }
 
-} // namespace Common
+}

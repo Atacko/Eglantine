@@ -62,7 +62,7 @@ void ISET(TranslatorVisitor& v, u64 insn, const IR::U32& src_b) {
         v.ResetOFlag();
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::ISET_reg(u64 insn) {
     ISET(*this, insn, GetReg20(insn));
@@ -76,4 +76,4 @@ void TranslatorVisitor::ISET_imm(u64 insn) {
     ISET(*this, insn, GetImm20(insn));
 }
 
-} // namespace Shader::Maxwell
+}

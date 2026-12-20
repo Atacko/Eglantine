@@ -84,4 +84,4 @@ private:
     bool m_vsync_event_fetched{false};
 };
 
-} // namespace Service::VI
+}

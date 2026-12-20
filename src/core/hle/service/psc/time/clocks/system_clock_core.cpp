@@ -75,4 +75,4 @@ void SystemClockCore::LinkOperationEvent(OperationEvent& operation_event) {
     }
 }
 
-} // namespace Service::PSC::Time
+}

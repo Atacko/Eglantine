@@ -28,15 +28,9 @@ auto BreadthFirstSearch(Value value, Pred&& pred, Resolve&& resolve = {})
     -> std::invoke_result_t<Pred, const Inst*> {
     value = resolve(value);
     if (value.IsImmediate()) {
-        // Nothing to do with immediates
         return std::nullopt;
     }
-    // Breadth-first search visiting the right most arguments first
-    // Small vector has been determined from shaders in Super Smash Bros. Ultimate
     boost::container::small_vector<const Inst*, 2> visited;
-    // Once a search grows, a linear scan of `visited` per argument made it quadratic: a 28,000
-    // instruction Switch 2 compute shader took 3.4 s to translate, most of it here. Same visit
-    // order, so the same result.
     std::unordered_set<const Inst*> visited_set;
     const auto first_visit = [&](const Inst* inst) {
         if (!visited_set.empty()) {
@@ -55,38 +49,25 @@ auto BreadthFirstSearch(Value value, Pred&& pred, Resolve&& resolve = {})
     queue.push(value.InstRecursive());
 
     while (!queue.empty()) {
-        // Pop one instruction from the queue
         const Inst* const inst{queue.front()};
         queue.pop();
         if (const std::optional result = pred(inst)) {
-            // This is the instruction we were looking for
             return result;
         }
-        // Visit the right most arguments first
         for (size_t arg = inst->NumArgs(); arg--;) {
             const Value arg_value{resolve(inst->Arg(arg))};
             if (arg_value.IsImmediate()) {
                 continue;
             }
-            // Queue instruction if it hasn't been visited
             const Inst* const arg_inst{arg_value.InstRecursive()};
             if (first_visit(arg_inst)) {
                 queue.push(arg_inst);
             }
         }
     }
-    // SSA tree has been traversed and the result hasn't been found
     return std::nullopt;
 }
 
-/// BreadthFirstSearch for many searches with the same predicate and resolver over IR that does
-/// not change. `exhausted` holds instructions from which nothing reachable matches: a failed
-/// search adds everything it visited and later searches skip them. The result is
-/// BreadthFirstSearch's: skipped instructions and all they reach never match, and an instruction
-/// not reachable from them is only queued by instructions that are not either, so those are
-/// visited in the same order.
-/// `expand(inst)` returns false for instructions whose arguments are not searched (the NVN raw
-/// global memory search does not walk through memory loads); the default searches everything.
 template <typename Pred, typename Expand = bool (*)(const Inst*), typename Resolve = std::identity>
 auto BreadthFirstSearchPruned(Value value, Pred&& pred, std::unordered_set<const Inst*>& exhausted,
                               Expand&& expand = [](const Inst*) { return true; },
@@ -113,7 +94,6 @@ auto BreadthFirstSearchPruned(Value value, Pred&& pred, std::unordered_set<const
         if (!expand(inst)) {
             continue;
         }
-        // Visit the right most arguments first
         for (size_t arg = inst->NumArgs(); arg--;) {
             const Value arg_value{resolve(inst->Arg(arg))};
             if (arg_value.IsImmediate()) {
@@ -131,4 +111,4 @@ auto BreadthFirstSearchPruned(Value value, Pred&& pred, std::unordered_set<const
     return std::nullopt;
 }
 
-} // namespace Shader::IR
+}

@@ -82,4 +82,4 @@ struct RenderTargets;
 
 [[nodiscard]] std::string Name(const RenderTargets& render_targets);
 
-} // namespace VideoCommon
+}

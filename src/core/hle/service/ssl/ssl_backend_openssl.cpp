@@ -31,8 +31,6 @@ using namespace Common::FS;
 
 namespace Service::SSL {
 
-// Import OpenSSL's `SSL` type into the namespace.  This is needed because the
-// namespace is also named `SSL`.
 using ::SSL;
 
 namespace {
@@ -41,7 +39,7 @@ std::once_flag one_time_init_flag;
 bool one_time_init_success = false;
 
 SSL_CTX* ssl_ctx;
-IOFile key_log_file; // only open if SSLKEYLOGFILE set in environment
+IOFile key_log_file;
 BIO_METHOD* bio_meth;
 
 Result CheckOpenSSLErrors();
@@ -49,8 +47,21 @@ void OneTimeInit();
 void OneTimeInitLogFile();
 bool OneTimeInitBIO();
 
+bool SetVerificationHost(SSL* ssl, const char* hostname) {
+#if OPENSSL_VERSION_NUMBER >= 0x40000000L
+    if (!SSL_set1_dnsname(ssl, nullptr) || !SSL_set1_ipaddr(ssl, nullptr)) {
+        return false;
+    }
+    if (hostname == nullptr || *hostname == '\0') {
+        return true;
+    }
+    return SSL_set1_ipaddr(ssl, hostname) || SSL_set1_dnsname(ssl, hostname);
+#else
+    return SSL_set1_host(ssl, hostname) == 1;
+#endif
+}
+
 #ifdef YUZU_BUNDLED_OPENSSL
-// This is ported from httplib
 struct scope_exit {
   explicit scope_exit(std::function<void(void)> &&f)
       : exit_function(std::move(f)), execute_on_destruction{true} {}
@@ -104,7 +115,6 @@ inline void SetCaCertStore(SSL_CTX *ctx, X509_STORE *ca_cert_store) {
     if (ca_cert_store) {
         if (ctx) {
             if (SSL_CTX_get_cert_store(ctx) != ca_cert_store) {
-                // Free memory allocated for old cert and use new store `ca_cert_store`
                 SSL_CTX_set_cert_store(ctx, ca_cert_store);
             }
         } else {
@@ -119,12 +129,11 @@ inline void LoadCaCertStore(SSL_CTX* ctx, const char* ca_cert, std::size_t size)
 }
 #endif
 
-} // namespace
+}
 
 class SSLConnectionBackendOpenSSL final : public SSLConnectionBackend {
 public:
     Result Init() {
-        // on bundled OpenSSL, load ca cert store
 #ifdef YUZU_BUNDLED_OPENSSL
         LoadCaCertStore(ssl_ctx, kCert, sizeof(kCert));
 #endif
@@ -163,12 +172,12 @@ public:
 
     Result SetHostName(const char* hostname) override {
         if (!skip_cert_verification) {
-            if (!SSL_set1_host(ssl, hostname)) {
-                LOG_ERROR(Service_SSL, "SSL_set1_host({}) failed", hostname);
+            if (!SetVerificationHost(ssl, hostname)) {
+                LOG_ERROR(Service_SSL, "Failed to set TLS verification host ({})", hostname);
                 return CheckOpenSSLErrors();
             }
         }
-        if (!SSL_set_tlsext_host_name(ssl, hostname)) { // hostname for SNI
+        if (!SSL_set_tlsext_host_name(ssl, hostname)) {
             LOG_ERROR(Service_SSL, "SSL_set_tlsext_host_name({}) failed", hostname);
             return CheckOpenSSLErrors();
         }
@@ -193,7 +202,7 @@ public:
                     skip_cert_verification);
         if (skip_cert_verification) {
             SSL_set_verify(ssl, SSL_VERIFY_NONE, nullptr);
-            SSL_set1_host(ssl, nullptr);
+            SetVerificationHost(ssl, nullptr);
             SSL_set_hostflags(ssl, 0);
         } else {
             SSL_set_verify(ssl, SSL_VERIFY_PEER, nullptr);
@@ -249,7 +258,6 @@ public:
             return ResultSuccess;
         case SSL_ERROR_ZERO_RETURN:
             LOG_DEBUG(Service_SSL, "{} => SSL_ERROR_ZERO_RETURN", what);
-            // DoHandshake special-cases this, but for Read and Write:
             *actual = 0;
             return ResultSuccess;
         case SSL_ERROR_WANT_READ:
@@ -308,16 +316,12 @@ public:
     }
 
     ~SSLConnectionBackendOpenSSL() {
-        // this is null-tolerant:
         SSL_free(ssl);
     }
 
     static void KeyLogCallback(const SSL* ssl, const char* line) {
         std::string str(line);
         str.push_back('\n');
-        // Do this in a single WriteString for atomicity if multiple instances
-        // are running on different threads (though that can't currently
-        // happen).
         if (key_log_file.WriteString(str) != str.size() || !key_log_file.Flush()) {
             LOG_CRITICAL(Service_SSL, "Failed to write to SSLKEYLOGFILE");
         }
@@ -368,7 +372,6 @@ public:
     static long CtrlCallback(BIO* bio, int cmd, long l_arg, void* p_arg) {
         switch (cmd) {
         case BIO_CTRL_FLUSH:
-            // Nothing to flush.
             return 1;
         case BIO_CTRL_PUSH:
         case BIO_CTRL_POP:
@@ -376,8 +379,6 @@ public:
         case BIO_CTRL_GET_KTLS_SEND:
         case BIO_CTRL_GET_KTLS_RECV:
 #endif
-            // We don't support these operations, but don't bother logging them
-            // as they're nothing unusual.
             return 0;
         default:
             LOG_DEBUG(Service_SSL, "OpenSSL BIO got ctrl({}, {}, {})", cmd, l_arg, p_arg);
@@ -414,7 +415,6 @@ Result CheckOpenSSLErrors() {
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
     while ((rc = ERR_get_error_all(&file, &line, &func, &data, &flags)))
 #else
-    // Can't get function names from OpenSSL on this version, so use mine:
     func = __func__;
     while ((rc = ERR_get_error_line_data(&file, &line, &data, &flags)))
 #endif
@@ -490,6 +490,6 @@ bool OneTimeInitBIO() {
     return true;
 }
 
-} // namespace
+}
 
-} // namespace Service::SSL
+}

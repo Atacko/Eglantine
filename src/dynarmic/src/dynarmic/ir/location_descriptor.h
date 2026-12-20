@@ -41,7 +41,7 @@ inline bool operator<(const LocationDescriptor& x, const LocationDescriptor& y) 
     return x.Value() < y.Value();
 }
 
-}  // namespace Dynarmic::IR
+}
 
 namespace std {
 template<>
@@ -56,7 +56,7 @@ struct hash<Dynarmic::IR::LocationDescriptor> {
         return std::hash<u64>()(x.Value());
     }
 };
-}  // namespace std
+}
 
 template<>
 struct fmt::formatter<Dynarmic::IR::LocationDescriptor> : fmt::formatter<std::string> {

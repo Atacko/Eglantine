@@ -33,33 +33,33 @@ static_assert(std::is_trivial_v<Offset>, "Offset must be trivial");
 static_assert(sizeof(Offset) == 0x4, "Offset has the wrong size!");
 
 struct H264ParameterSet {
-    s32 log2_max_pic_order_cnt_lsb_minus4; ///< 0x00
-    s32 delta_pic_order_always_zero_flag;  ///< 0x04
-    s32 frame_mbs_only_flag;               ///< 0x08
-    u32 pic_width_in_mbs;                  ///< 0x0C
-    u32 frame_height_in_mbs;               ///< 0x10
-    union {                                ///< 0x14
+    s32 log2_max_pic_order_cnt_lsb_minus4;
+    s32 delta_pic_order_always_zero_flag;
+    s32 frame_mbs_only_flag;
+    u32 pic_width_in_mbs;
+    u32 frame_height_in_mbs;
+    union {
         BitField<0, 2, u32> tile_format;
         BitField<2, 3, u32> gob_height;
         BitField<5, 27, u32> reserved_surface_format;
     };
-    u32 entropy_coding_mode_flag;               ///< 0x18
-    s32 pic_order_present_flag;                 ///< 0x1C
-    s32 num_refidx_l0_default_active;           ///< 0x20
-    s32 num_refidx_l1_default_active;           ///< 0x24
-    s32 deblocking_filter_control_present_flag; ///< 0x28
-    s32 redundant_pic_cnt_present_flag;         ///< 0x2C
-    u32 transform_8x8_mode_flag;                ///< 0x30
-    u32 pitch_luma;                             ///< 0x34
-    u32 pitch_chroma;                           ///< 0x38
-    Offset luma_top_offset;                     ///< 0x3C
-    Offset luma_bot_offset;                     ///< 0x40
-    Offset luma_frame_offset;                   ///< 0x44
-    Offset chroma_top_offset;                   ///< 0x48
-    Offset chroma_bot_offset;                   ///< 0x4C
-    Offset chroma_frame_offset;                 ///< 0x50
-    u32 hist_buffer_size;                       ///< 0x54
-    union {                                     ///< 0x58
+    u32 entropy_coding_mode_flag;
+    s32 pic_order_present_flag;
+    s32 num_refidx_l0_default_active;
+    s32 num_refidx_l1_default_active;
+    s32 deblocking_filter_control_present_flag;
+    s32 redundant_pic_cnt_present_flag;
+    u32 transform_8x8_mode_flag;
+    u32 pitch_luma;
+    u32 pitch_chroma;
+    Offset luma_top_offset;
+    Offset luma_bot_offset;
+    Offset luma_frame_offset;
+    Offset chroma_top_offset;
+    Offset chroma_bot_offset;
+    Offset chroma_frame_offset;
+    u32 hist_buffer_size;
+    union {
         union {
             BitField<0, 1, u64> mbaff_frame;
             BitField<1, 1, u64> direct_8x8_inference;
@@ -142,7 +142,7 @@ struct DisplayParam {
         BitField<6, 3, u32> map_uv_value;
         BitField<9, 8, u32> out_stride;
         BitField<17, 3, u32> tiling_format;
-        BitField<20, 1, u32> output_structure; // 0=frame, 1=field
+        BitField<20, 1, u32> output_structure;
         BitField<21, 11, u32> reserved0;
     };
     std::array<s32, 2> output_top;
@@ -162,30 +162,30 @@ struct DisplayParam {
 static_assert(sizeof(DisplayParam) == 0x1C, "DisplayParam has the wrong size!");
 
 struct H264DecoderContext {
-    INSERT_PADDING_WORDS_NOINIT(13);                        ///< 0x0000
-    std::array<u8, 16> eos;                                 ///< 0x0034
-    u8 explicit_eos_present_flag;                           ///< 0x0044
-    u8 hint_dump_en;                                        ///< 0x0045
-    INSERT_PADDING_BYTES_NOINIT(2);                         ///< 0x0046
-    u32 stream_len;                                         ///< 0x0048
-    u32 slice_count;                                        ///< 0x004C
-    u32 mbhist_buffer_size;                                 ///< 0x0050
-    u32 gptimer_timeout_value;                              ///< 0x0054
-    H264ParameterSet h264_parameter_set;                    ///< 0x0058
-    std::array<s32, 2> curr_field_order_cnt;                ///< 0x00B8
-    std::array<DpbEntry, 16> dpb;                           ///< 0x00C0
-    std::array<u8, 0x60> weight_scale_4x4;                  ///< 0x01C0
-    std::array<u8, 0x80> weight_scale_8x8;                  ///< 0x0220
-    std::array<u8, 2> num_inter_view_refs_lX;               ///< 0x02A0
-    std::array<u8, 14> reserved2;                           ///< 0x02A2
-    std::array<std::array<s8, 16>, 2> inter_view_refidx_lX; ///< 0x02B0
-    union {                                                 ///< 0x02D0
+    INSERT_PADDING_WORDS_NOINIT(13);
+    std::array<u8, 16> eos;
+    u8 explicit_eos_present_flag;
+    u8 hint_dump_en;
+    INSERT_PADDING_BYTES_NOINIT(2);
+    u32 stream_len;
+    u32 slice_count;
+    u32 mbhist_buffer_size;
+    u32 gptimer_timeout_value;
+    H264ParameterSet h264_parameter_set;
+    std::array<s32, 2> curr_field_order_cnt;
+    std::array<DpbEntry, 16> dpb;
+    std::array<u8, 0x60> weight_scale_4x4;
+    std::array<u8, 0x80> weight_scale_8x8;
+    std::array<u8, 2> num_inter_view_refs_lX;
+    std::array<u8, 14> reserved2;
+    std::array<std::array<s8, 16>, 2> inter_view_refidx_lX;
+    union {
         BitField<0, 1, u32> lossless_ipred8x8_filter_enable;
         BitField<1, 1, u32> qpprime_y_zero_transform_bypass_flag;
         BitField<2, 30, u32> reserved3;
     };
-    DisplayParam display_param;   ///< 0x02D4
-    std::array<u32, 3> reserved4; ///< 0x02F0
+    DisplayParam display_param;
+    std::array<u32, 3> reserved4;
 };
 static_assert(sizeof(H264DecoderContext) == 0x2FC, "H264DecoderContext is an invalid size");
 
@@ -225,19 +225,19 @@ enum class FrameFlags : u32 {
 DECLARE_ENUM_FLAG_OPERATORS(FrameFlags)
 
 enum class TxSize {
-    Tx4x4 = 0,   // 4x4 transform
-    Tx8x8 = 1,   // 8x8 transform
-    Tx16x16 = 2, // 16x16 transform
-    Tx32x32 = 3, // 32x32 transform
+    Tx4x4 = 0,
+    Tx8x8 = 1,
+    Tx16x16 = 2,
+    Tx32x32 = 3,
     TxSizes = 4
 };
 
 enum class TxMode {
-    Only4X4 = 0,      // Only 4x4 transform used
-    Allow8X8 = 1,     // Allow block transform size up to 8x8
-    Allow16X16 = 2,   // Allow block transform size up to 16x16
-    Allow32X32 = 3,   // Allow block transform size up to 32x32
-    TxModeSelect = 4, // Transform specified for each block
+    Only4X4 = 0,
+    Allow8X8 = 1,
+    Allow16X16 = 2,
+    Allow32X32 = 3,
+    TxModeSelect = 4,
     TxModes = 5
 };
 
@@ -261,28 +261,28 @@ struct LoopFilter {
 static_assert(sizeof(LoopFilter) == 0x7, "LoopFilter is an invalid size");
 
 struct Vp9EntropyProbs {
-    std::array<u8, 36> y_mode_prob;           ///< 0x0000
-    std::array<u8, 64> partition_prob;        ///< 0x0024
-    std::array<u8, 1728> coef_probs;          ///< 0x0064
-    std::array<u8, 8> switchable_interp_prob; ///< 0x0724
-    std::array<u8, 28> inter_mode_prob;       ///< 0x072C
-    std::array<u8, 4> intra_inter_prob;       ///< 0x0748
-    std::array<u8, 5> comp_inter_prob;        ///< 0x074C
-    std::array<u8, 10> single_ref_prob;       ///< 0x0751
-    std::array<u8, 5> comp_ref_prob;          ///< 0x075B
-    std::array<u8, 6> tx_32x32_prob;          ///< 0x0760
-    std::array<u8, 4> tx_16x16_prob;          ///< 0x0766
-    std::array<u8, 2> tx_8x8_prob;            ///< 0x076A
-    std::array<u8, 3> skip_probs;             ///< 0x076C
-    std::array<u8, 3> joints;                 ///< 0x076F
-    std::array<u8, 2> sign;                   ///< 0x0772
-    std::array<u8, 20> classes;               ///< 0x0774
-    std::array<u8, 2> class_0;                ///< 0x0788
-    std::array<u8, 20> prob_bits;             ///< 0x078A
-    std::array<u8, 12> class_0_fr;            ///< 0x079E
-    std::array<u8, 6> fr;                     ///< 0x07AA
-    std::array<u8, 2> class_0_hp;             ///< 0x07B0
-    std::array<u8, 2> high_precision;         ///< 0x07B2
+    std::array<u8, 36> y_mode_prob;
+    std::array<u8, 64> partition_prob;
+    std::array<u8, 1728> coef_probs;
+    std::array<u8, 8> switchable_interp_prob;
+    std::array<u8, 28> inter_mode_prob;
+    std::array<u8, 4> intra_inter_prob;
+    std::array<u8, 5> comp_inter_prob;
+    std::array<u8, 10> single_ref_prob;
+    std::array<u8, 5> comp_ref_prob;
+    std::array<u8, 6> tx_32x32_prob;
+    std::array<u8, 4> tx_16x16_prob;
+    std::array<u8, 2> tx_8x8_prob;
+    std::array<u8, 3> skip_probs;
+    std::array<u8, 3> joints;
+    std::array<u8, 2> sign;
+    std::array<u8, 20> classes;
+    std::array<u8, 2> class_0;
+    std::array<u8, 20> prob_bits;
+    std::array<u8, 12> class_0_fr;
+    std::array<u8, 6> fr;
+    std::array<u8, 2> class_0_hp;
+    std::array<u8, 2> high_precision;
 };
 static_assert(sizeof(Vp9EntropyProbs) == 0x7B4, "Vp9EntropyProbs is an invalid size");
 
@@ -327,32 +327,32 @@ struct Vp9FrameContainer {
 };
 
 struct PictureInfo {
-    INSERT_PADDING_WORDS_NOINIT(12);       ///< 0x00
-    u32 bitstream_size;                    ///< 0x30
-    INSERT_PADDING_WORDS_NOINIT(5);        ///< 0x34
-    Vp9FrameDimensions last_frame_size;    ///< 0x48
-    Vp9FrameDimensions golden_frame_size;  ///< 0x50
-    Vp9FrameDimensions alt_frame_size;     ///< 0x58
-    Vp9FrameDimensions current_frame_size; ///< 0x60
-    FrameFlags vp9_flags;                  ///< 0x68
-    std::array<s8, 4> ref_frame_sign_bias; ///< 0x6C
-    u8 first_level;                        ///< 0x70
-    u8 sharpness_level;                    ///< 0x71
-    u8 base_q_index;                       ///< 0x72
-    u8 y_dc_delta_q;                       ///< 0x73
-    u8 uv_ac_delta_q;                      ///< 0x74
-    u8 uv_dc_delta_q;                      ///< 0x75
-    u8 lossless;                           ///< 0x76
-    u8 tx_mode;                            ///< 0x77
-    u8 allow_high_precision_mv;            ///< 0x78
-    u8 interp_filter;                      ///< 0x79
-    u8 reference_mode;                     ///< 0x7A
-    INSERT_PADDING_BYTES_NOINIT(3);        ///< 0x7B
-    u8 log2_tile_cols;                     ///< 0x7E
-    u8 log2_tile_rows;                     ///< 0x7F
-    Segmentation segmentation;             ///< 0x80
-    LoopFilter loop_filter;                ///< 0xE4
-    INSERT_PADDING_BYTES_NOINIT(21);       ///< 0xEB
+    INSERT_PADDING_WORDS_NOINIT(12);
+    u32 bitstream_size;
+    INSERT_PADDING_WORDS_NOINIT(5);
+    Vp9FrameDimensions last_frame_size;
+    Vp9FrameDimensions golden_frame_size;
+    Vp9FrameDimensions alt_frame_size;
+    Vp9FrameDimensions current_frame_size;
+    FrameFlags vp9_flags;
+    std::array<s8, 4> ref_frame_sign_bias;
+    u8 first_level;
+    u8 sharpness_level;
+    u8 base_q_index;
+    u8 y_dc_delta_q;
+    u8 uv_ac_delta_q;
+    u8 uv_dc_delta_q;
+    u8 lossless;
+    u8 tx_mode;
+    u8 allow_high_precision_mv;
+    u8 interp_filter;
+    u8 reference_mode;
+    INSERT_PADDING_BYTES_NOINIT(3);
+    u8 log2_tile_cols;
+    u8 log2_tile_rows;
+    Segmentation segmentation;
+    LoopFilter loop_filter;
+    INSERT_PADDING_BYTES_NOINIT(21);
 
     [[nodiscard]] Vp9PictureInfo Convert() const {
         return {
@@ -394,45 +394,45 @@ struct PictureInfo {
 static_assert(sizeof(PictureInfo) == 0x100, "PictureInfo is an invalid size");
 
 struct EntropyProbs {
-    std::array<u8, 10 * 10 * 8> kf_bmode_prob;         ///< 0x0000
-    std::array<u8, 10 * 10 * 1> kf_bmode_probB;        ///< 0x0320
-    std::array<u8, 3> ref_pred_probs;                  ///< 0x0384
-    std::array<u8, 7> mb_segment_tree_probs;           ///< 0x0387
-    std::array<u8, 3> segment_pred_probs;              ///< 0x038E
-    std::array<u8, 4> ref_scores;                      ///< 0x0391
-    std::array<u8, 2> prob_comppred;                   ///< 0x0395
-    INSERT_PADDING_BYTES_NOINIT(9);                    ///< 0x0397
-    std::array<u8, 10 * 8> kf_uv_mode_prob;            ///< 0x03A0
-    std::array<u8, 10 * 1> kf_uv_mode_probB;           ///< 0x03F0
-    INSERT_PADDING_BYTES_NOINIT(6);                    ///< 0x03FA
-    std::array<u8, 28> inter_mode_prob;                ///< 0x0400
-    std::array<u8, 4> intra_inter_prob;                ///< 0x041C
-    INSERT_PADDING_BYTES_NOINIT(80);                   ///< 0x0420
-    std::array<u8, 2> tx_8x8_prob;                     ///< 0x0470
-    std::array<u8, 4> tx_16x16_prob;                   ///< 0x0472
-    std::array<u8, 6> tx_32x32_prob;                   ///< 0x0476
-    std::array<u8, 4> y_mode_prob_e8;                  ///< 0x047C
-    std::array<std::array<u8, 8>, 4> y_mode_prob_e0e7; ///< 0x0480
-    INSERT_PADDING_BYTES_NOINIT(64);                   ///< 0x04A0
-    std::array<u8, 64> partition_prob;                 ///< 0x04E0
-    INSERT_PADDING_BYTES_NOINIT(10);                   ///< 0x0520
-    std::array<u8, 8> switchable_interp_prob;          ///< 0x052A
-    std::array<u8, 5> comp_inter_prob;                 ///< 0x0532
-    std::array<u8, 3> skip_probs;                      ///< 0x0537
-    INSERT_PADDING_BYTES_NOINIT(1);                    ///< 0x053A
-    std::array<u8, 3> joints;                          ///< 0x053B
-    std::array<u8, 2> sign;                            ///< 0x053E
-    std::array<u8, 2> class_0;                         ///< 0x0540
-    std::array<u8, 6> fr;                              ///< 0x0542
-    std::array<u8, 2> class_0_hp;                      ///< 0x0548
-    std::array<u8, 2> high_precision;                  ///< 0x054A
-    std::array<u8, 20> classes;                        ///< 0x054C
-    std::array<u8, 12> class_0_fr;                     ///< 0x0560
-    std::array<u8, 20> pred_bits;                      ///< 0x056C
-    std::array<u8, 10> single_ref_prob;                ///< 0x0580
-    std::array<u8, 5> comp_ref_prob;                   ///< 0x058A
-    INSERT_PADDING_BYTES_NOINIT(17);                   ///< 0x058F
-    std::array<u8, 2304> coef_probs;                   ///< 0x05A0
+    std::array<u8, 10 * 10 * 8> kf_bmode_prob;
+    std::array<u8, 10 * 10 * 1> kf_bmode_probB;
+    std::array<u8, 3> ref_pred_probs;
+    std::array<u8, 7> mb_segment_tree_probs;
+    std::array<u8, 3> segment_pred_probs;
+    std::array<u8, 4> ref_scores;
+    std::array<u8, 2> prob_comppred;
+    INSERT_PADDING_BYTES_NOINIT(9);
+    std::array<u8, 10 * 8> kf_uv_mode_prob;
+    std::array<u8, 10 * 1> kf_uv_mode_probB;
+    INSERT_PADDING_BYTES_NOINIT(6);
+    std::array<u8, 28> inter_mode_prob;
+    std::array<u8, 4> intra_inter_prob;
+    INSERT_PADDING_BYTES_NOINIT(80);
+    std::array<u8, 2> tx_8x8_prob;
+    std::array<u8, 4> tx_16x16_prob;
+    std::array<u8, 6> tx_32x32_prob;
+    std::array<u8, 4> y_mode_prob_e8;
+    std::array<std::array<u8, 8>, 4> y_mode_prob_e0e7;
+    INSERT_PADDING_BYTES_NOINIT(64);
+    std::array<u8, 64> partition_prob;
+    INSERT_PADDING_BYTES_NOINIT(10);
+    std::array<u8, 8> switchable_interp_prob;
+    std::array<u8, 5> comp_inter_prob;
+    std::array<u8, 3> skip_probs;
+    INSERT_PADDING_BYTES_NOINIT(1);
+    std::array<u8, 3> joints;
+    std::array<u8, 2> sign;
+    std::array<u8, 2> class_0;
+    std::array<u8, 6> fr;
+    std::array<u8, 2> class_0_hp;
+    std::array<u8, 2> high_precision;
+    std::array<u8, 20> classes;
+    std::array<u8, 12> class_0_fr;
+    std::array<u8, 20> pred_bits;
+    std::array<u8, 10> single_ref_prob;
+    std::array<u8, 5> comp_ref_prob;
+    INSERT_PADDING_BYTES_NOINIT(17);
+    std::array<u8, 2304> coef_probs;
 
     void Convert(Vp9EntropyProbs& fc) {
         fc.inter_mode_prob = inter_mode_prob;
@@ -463,7 +463,6 @@ struct EntropyProbs {
         fc.single_ref_prob = single_ref_prob;
         fc.comp_ref_prob = comp_ref_prob;
 
-        // Skip the 4th element as it goes unused
         for (std::size_t i = 0; i < coef_probs.size(); i += 4) {
             const std::size_t j = i - i / 4;
             fc.coef_probs[j] = coef_probs[i];
@@ -510,8 +509,8 @@ ASSERT_POSITION(coef_probs, 0x5A0);
 
 struct VP8PictureInfo {
     INSERT_PADDING_WORDS_NOINIT(14);
-    u16 frame_width;  // actual frame width
-    u16 frame_height; // actual frame height
+    u16 frame_width;
+    u16 frame_height;
     u8 key_frame;
     u8 version;
     union {
@@ -520,35 +519,31 @@ struct VP8PictureInfo {
         BitField<2, 3, u8> gob_height;
         BitField<5, 3, u8> reserved_surface_format;
     };
-    u8 error_conceal_on;  // 1: error conceal on; 0: off
-    u32 first_part_size;  // the size of first partition(frame header and mb header partition)
-    u32 hist_buffer_size; // in units of 256
-    u32 vld_buffer_size;  // in units of 1
-    // Current frame buffers
-    std::array<u32, 2> frame_stride; // [y_c]
-    u32 luma_top_offset;             // offset of luma top field in units of 256
-    u32 luma_bot_offset;             // offset of luma bottom field in units of 256
-    u32 luma_frame_offset;           // offset of luma frame in units of 256
-    u32 chroma_top_offset;           // offset of chroma top field in units of 256
-    u32 chroma_bot_offset;           // offset of chroma bottom field in units of 256
-    u32 chroma_frame_offset;         // offset of chroma frame in units of 256
+    u8 error_conceal_on;
+    u32 first_part_size;
+    u32 hist_buffer_size;
+    u32 vld_buffer_size;
+    std::array<u32, 2> frame_stride;
+    u32 luma_top_offset;
+    u32 luma_bot_offset;
+    u32 luma_frame_offset;
+    u32 chroma_top_offset;
+    u32 chroma_bot_offset;
+    u32 chroma_frame_offset;
 
-    INSERT_PADDING_BYTES_NOINIT(0x1c); // NvdecDisplayParams
+    INSERT_PADDING_BYTES_NOINIT(0x1c);
 
-    // Decode picture buffer related
     s8 current_output_memory_layout;
-    // output NV12/NV24 setting. index 0: golden; 1: altref; 2: last
     std::array<s8, 3> output_memory_layout;
 
     u8 segmentation_feature_data_update;
     INSERT_PADDING_BYTES_NOINIT(3);
 
-    // ucode return result
     u32 result_value;
     std::array<u32, 8> partition_offset;
     INSERT_PADDING_WORDS_NOINIT(3);
 };
 static_assert(sizeof(VP8PictureInfo) == 0xc0, "PictureInfo is an invalid size");
 
-}; // namespace Decoders
-}; // namespace Tegra
+};
+};

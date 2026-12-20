@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Rules of the recorded-state tracking of an open render pass (nvn_pass_state.h): what a draw may
-// skip, and what forces it to record again; and which vertex ranges a pass stages
-// (nvn_vertex_stage.h). Pure logic, no device.
 
 #include <array>
 #include <bit>
@@ -19,12 +16,32 @@
 #include "video_core/renderer_vulkan/nvn/nvn_barrier.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
+#include "video_core/renderer_vulkan/nvn/nvn_descriptor_template.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pass_state.h"
+#include "video_core/renderer_vulkan/nvn/nvn_uniform_snapshot.h"
 #include "video_core/renderer_vulkan/nvn/nvn_vertex_stage.h"
 
 namespace {
 
 using Vulkan::Nvn::PassBoundState;
+
+TEST_CASE("NVN staged input rejects distant writes and keeps physical aliases", "[nvn][vertex]") {
+    Vulkan::Nvn::StagedVertexPages pages;
+    constexpr u64 base = 0x3217520000ULL;
+    CHECK_FALSE(pages.MayOverlap(base, 4));
+    pages.Note(base, 1);
+    CHECK(pages.MayOverlap(base, 1));
+    CHECK_FALSE(pages.MayOverlap(base + 0x1000000, 64));
+    pages.Note(base - 1, 0x100000);
+    for (u64 i = 0; i < 0x100000; i += 4096) {
+        CHECK(pages.MayOverlap(base - 1 + i, 1));
+    }
+    CHECK(pages.MayOverlap(base - 0x200000, 0x200000));
+    CHECK(pages.MayOverlap(base + 0xffffe, 2));
+    CHECK_FALSE(pages.MayOverlap(base, 0));
+    pages.Clear();
+    CHECK_FALSE(pages.MayOverlap(base, 4));
+}
 
 template <typename T>
 T Handle(std::uintptr_t value) {
@@ -41,7 +58,117 @@ struct Descriptors {
          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
 };
 
-} // namespace
+}
+
+TEST_CASE("NVN flip layout hints are shared across queues without retaining the target",
+          "[nvn][pass_state]") {
+    Vulkan::Nvn::FlipTargetList<int> first;
+    Vulkan::Nvn::FlipTargetList<int> second;
+    auto image = std::make_shared<int>();
+    constexpr auto sampled = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    auto hint = std::make_shared<VkImageLayout>(sampled);
+    first.Note(image, sampled, hint);
+    second.Note(image, sampled, hint);
+    CHECK_FALSE(first[0].MayNeedFlip());
+    *hint = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    CHECK(first[0].MayNeedFlip());
+    CHECK(second[0].MayNeedFlip());
+    *hint = VK_IMAGE_LAYOUT_GENERAL;
+    CHECK_FALSE(second[0].MayNeedFlip());
+    *hint = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    CHECK(first[0].MayNeedFlip());
+    image.reset();
+    hint.reset();
+    CHECK(first[0].target.expired());
+    CHECK(second[0].target.expired());
+}
+
+TEST_CASE("NVN uniform lookup rechecks the live snapshot after drops and collisions",
+          "[nvn][pass_state][nvn-uniform]") {
+    using Vulkan::Nvn::UniformSnapshotView;
+    using VideoCommon::Nvn::UniformSnapshot;
+    constexpr size_t missing = UniformSnapshotView::npos;
+    UniformSnapshotView view;
+    UniformSnapshot snap;
+    snap.ranges = {{0x1000, 0x1100, 0}, {0x9000, 0x9800, 0x100}};
+    snap.bytes.resize(0x900);
+    view.Reset(&snap, 4);
+    CHECK(view.Find(0x1000, 0x100) == 0);
+    CHECK(view.Find(0x1010, 0xf0) == 0);
+    CHECK(view.Find(0x1010, 0xf1) == missing);
+    CHECK(view.Find(0x1100, 1) == missing);
+    CHECK(view.Find(0x9000, 1) == 1);
+    CHECK(view.Find(0x1000, 1) == 0);
+    CHECK(view.Find(0x9000, 0x800) == 1);
+    CHECK(view.Drop(0x97ff, 0x9900) == 1);
+    CHECK(view.Find(0x9000, 0x100) == missing);
+    view.Reset(nullptr);
+    CHECK(view.Find(0x9000, 1) == missing);
+    snap.ranges.erase(snap.ranges.begin());
+    view.Reset(&snap, 5);
+    CHECK(view.Find(0x9000, 0x800) == 0);
+    CHECK(view.Find(0x1000, 1) == missing);
+    CHECK(view.Find(0x9000, ~u64{0}) == missing);
+    CHECK(view.DropAll() == 1);
+    CHECK(view.Find(0x9000, 1) == missing);
+    CHECK(view.DropAll() == 0);
+}
+
+TEST_CASE("NVN uniform invalidation counts each live range only once",
+          "[nvn][pass_state][nvn-uniform]") {
+    Vulkan::Nvn::UniformSnapshotView view;
+    VideoCommon::Nvn::UniformSnapshot snap;
+    snap.ranges = {{0x1000, 0x1100, 0}, {0x9000, 0x9800, 0x100}};
+    snap.bytes.resize(0x900);
+    view.Reset(&snap, 5);
+    CHECK(view.Drop(0, 0x1000) == 0);
+    CHECK(view.Drop(0x9800, 0x9900) == 0);
+    CHECK(view.DropOverlapping({{0x1000, 0x1010}}) == 1);
+    CHECK(view.Drop(0x1000, 0x1100) == 0);
+    CHECK(view.Find(0x9000, 1) == 1);
+    CHECK(view.Drop(0x9700, 0x9801) == 1);
+    CHECK(view.DropAll() == 0);
+    CHECK(view.Layer(0x9000, snap.bytes.data(), 1) == 0);
+    view.Reset(&snap, 6);
+    CHECK(view.DropAll() == 2);
+}
+
+TEST_CASE("NVN uniform uploads are only reused for a live aligned range",
+          "[nvn][pass_state][nvn-uniform]") {
+    using Vulkan::Nvn::UniformSnapshotView;
+    VideoCommon::Nvn::UniformSnapshot snap;
+    snap.ranges = {{0x1020, 0x1300, 0}, {0x9000, 0x9200, 0x2e0}};
+    snap.bytes.resize(0x4e0);
+    UniformSnapshotView view;
+    view.Reset(&snap, 1);
+    const auto buffer = Handle<VkBuffer>(0x100);
+    const auto other = Handle<VkBuffer>(0x200);
+    CHECK_FALSE(view.Uploaded(0, 0x1100, 256).buffer);
+    view.UploadAt(0) = {buffer, 0x420};
+    view.UploadAt(1) = {other, 0x4000};
+    const auto info = view.Uploaded(0, 0x1100, 0x200);
+    CHECK(info.buffer == buffer);
+    CHECK(info.offset == 0x500);
+    CHECK(info.range == 0x200);
+    CHECK_FALSE(view.Uploaded(0, 0x1020, 1).buffer);
+    CHECK_FALSE(view.Uploaded(0, 0x1000, 1).buffer);
+    CHECK_FALSE(view.Uploaded(0, 0x1300, 0).buffer);
+    CHECK_FALSE(view.Uploaded(0, 0x1100, ~u64{0}).buffer);
+    CHECK_FALSE(view.Uploaded(1, 0x1100, 256).buffer);
+    CHECK_FALSE(view.Uploaded(UniformSnapshotView::npos, 0x1100, 256).buffer);
+    const u8 byte = 17;
+    REQUIRE(view.Layer(0x11ff, &byte, 1) == 1);
+    CHECK_FALSE(view.Uploaded(0, 0x1100, 256).buffer);
+    CHECK(view.Uploaded(1, 0x9000, 256).buffer == other);
+    view.UploadAt(0) = {buffer, 0x620};
+    CHECK(view.Uploaded(0, 0x1100, 256).offset == 0x700);
+    REQUIRE(view.Drop(0x11ff, 0x1201) == 1);
+    CHECK_FALSE(view.Uploaded(0, 0x1100, 256).buffer);
+    view.Reset(&snap, 2);
+    CHECK_FALSE(view.Uploaded(1, 0x9000, 256).buffer);
+    view.Reset(nullptr);
+    CHECK_FALSE(view.Uploaded(0, 0x1100, 256).buffer);
+}
 
 TEST_CASE("NVN dynamic values retain exact float bits and the force-record path",
           "[nvn][pass_state]") {
@@ -72,8 +199,8 @@ TEST_CASE("NVN pass state: descriptors are skipped only when identical on the sa
     const auto layout = Handle<VkPipelineLayout>(0x100);
     Descriptors d;
     state.OnPipelineBind(layout, true);
-    REQUIRE_FALSE(state.TakeDescriptors(layout, d.writes, d.buffers, d.images)); // first push
-    REQUIRE(state.TakeDescriptors(layout, d.writes, d.buffers, d.images));       // same again
+    REQUIRE_FALSE(state.TakeDescriptors(layout, d.writes, d.buffers, d.images));
+    REQUIRE(state.TakeDescriptors(layout, d.writes, d.buffers, d.images));
 
     SECTION("a changed buffer offset records again") {
         d.buffers[0].offset = 256;
@@ -101,7 +228,6 @@ TEST_CASE("NVN pass state: descriptors are skipped only when identical on the sa
         const auto other = Handle<VkPipelineLayout>(0x200);
         state.OnPipelineBind(other, true);
         REQUIRE_FALSE(state.TakeDescriptors(other, d.writes, d.buffers, d.images));
-        // Back to the first layout: its set was disturbed by the other layout's push.
         state.OnPipelineBind(layout, true);
         REQUIRE_FALSE(state.TakeDescriptors(layout, d.writes, d.buffers, d.images));
     }
@@ -164,6 +290,59 @@ TEST_CASE("NVN pass state: template descriptors elide identical buffer and image
     }
 }
 
+TEST_CASE("NVN descriptor templates read interleaved bindings from typed scratch arrays",
+          "[nvn][pass_state][descriptor-template]") {
+    using Vulkan::Nvn::DescriptorTemplateLayout;
+    const DescriptorTemplateLayout layout{{2, 3, 1}};
+    const std::array<VkDescriptorSetLayoutBinding, 5> bindings{{
+        {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2, {}, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, {}, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 1, {}, nullptr},
+        {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, {}, nullptr},
+        {4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, {}, nullptr},
+    }};
+    const std::array buffers{
+        VkDescriptorBufferInfo{Handle<VkBuffer>(8), 0, 256},
+        VkDescriptorBufferInfo{Handle<VkBuffer>(9), 64, 32},
+    };
+    std::array images{
+        VkDescriptorImageInfo{Handle<VkSampler>(2), Handle<VkImageView>(3),
+                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        VkDescriptorImageInfo{Handle<VkSampler>(4), Handle<VkImageView>(5),
+                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        VkDescriptorImageInfo{VK_NULL_HANDLE, Handle<VkImageView>(6), VK_IMAGE_LAYOUT_GENERAL},
+    };
+    const std::array views{Handle<VkBufferView>(7)};
+    std::vector<std::byte> scratch;
+    auto offsets = layout.Offsets();
+    std::array<VkDescriptorUpdateTemplateEntry, bindings.size()> entries;
+    for (size_t i = 0; i < bindings.size(); ++i) {
+        entries[i] = DescriptorTemplateLayout::Entry(bindings[i], offsets);
+        CHECK(entries[i].dstBinding == bindings[i].binding);
+        CHECK(entries[i].descriptorType == bindings[i].descriptorType);
+        CHECK(entries[i].descriptorCount == bindings[i].descriptorCount);
+    }
+
+    const auto check = [&] {
+        const auto* data =
+            static_cast<const std::byte*>(layout.Pack(buffers, images, views, scratch));
+        REQUIRE(data == scratch.data());
+        CHECK(std::memcmp(data + entries[0].offset, &images[0], entries[0].stride) == 0);
+        CHECK(std::memcmp(data + entries[0].offset + entries[0].stride, &images[1],
+                          entries[0].stride) == 0);
+        CHECK(std::memcmp(data + entries[1].offset, &buffers[0], entries[1].stride) == 0);
+        CHECK(std::memcmp(data + entries[2].offset, &views[0], entries[2].stride) == 0);
+        CHECK(std::memcmp(data + entries[3].offset, &buffers[1], entries[3].stride) == 0);
+        CHECK(std::memcmp(data + entries[4].offset, &images[2], entries[4].stride) == 0);
+    };
+    check();
+    images[2].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    check();
+    CHECK(layout.Pack(buffers, images, {}, scratch) == nullptr);
+    const DescriptorTemplateLayout buffers_only{{2, 0, 0}};
+    CHECK(buffers_only.Pack(buffers, {}, {}, scratch) == buffers.data());
+}
+
 TEST_CASE("NVN pass state: bindless descriptor set elides identical same-layout binds",
           "[nvn][pass_state]") {
     PassBoundState state;
@@ -205,10 +384,8 @@ TEST_CASE("NVN pass state: a full flip target list replaces the entry used longe
         CHECK_FALSE(list.Note(images.back(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
     }
     REQUIRE(list.Size() == List::CAPACITY);
-    // Noting a known image again updates it in place.
     CHECK_FALSE(list.Note(images[0], VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL));
     CHECK(list[0].sampled_layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
-    // Image 1 is noted longest ago unless a pass begin found it rendered to: then image 2 is.
     list.Touch(1);
     const auto fresh = std::make_shared<int>(-1);
     CHECK(list.Note(fresh, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
@@ -216,11 +393,9 @@ TEST_CASE("NVN pass state: a full flip target list replaces the entry used longe
     CHECK(list[2].target.lock() == fresh);
     CHECK(list[1].target.lock() == images[1]);
     CHECK(list[0].target.lock() == images[0]);
-    // A full list learns every new image (the old code dropped it).
     const auto another = std::make_shared<int>(-2);
     CHECK(list.Note(another, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
     CHECK(list[3].target.lock() == another);
-    // Erase moves the last entry into the gap.
     list.Erase(0);
     CHECK(list.Size() == List::CAPACITY - 1);
     CHECK(list[0].target.lock() == images[List::CAPACITY - 1]);
@@ -234,14 +409,11 @@ TEST_CASE("NVN pass state: push constants survive layouts that keep the range",
     state.OnPipelineBind(a, true);
     REQUIRE_FALSE(state.TakePushConstants(false));
     REQUIRE(state.TakePushConstants(false));
-    // The render area was never pushed: a pipeline that reads it records it, once.
     REQUIRE_FALSE(state.TakePushConstants(true));
     REQUIRE(state.TakePushConstants(true));
     REQUIRE(state.TakePushConstants(false));
-    // Another layout with the same push constant range keeps the values.
     state.OnPipelineBind(b, true);
     REQUIRE(state.TakePushConstants(true));
-    // A layout without the range disturbs them.
     state.OnPipelineBind(a, false);
     state.OnPipelineBind(b, true);
     REQUIRE_FALSE(state.TakePushConstants(false));
@@ -265,6 +437,20 @@ TEST_CASE("NVN pass state: a feedback scratch serves only what it copied", "[nvn
     REQUIRE_FALSE(cube.Covers({1, 3, 2, 7}));
 }
 
+TEST_CASE("NVN pass state: cube faces share one 2D source until invalidation",
+          "[nvn][pass_state]") {
+    using namespace Vulkan::Nvn;
+    FeedbackEpoch epoch;
+    FeedbackSnapshot<int> snapshot;
+    const auto source = std::make_shared<int>(1);
+    const SubresourceSpan slice{0, 1, 0, 1};
+    snapshot.Record(source, &epoch, epoch.value, slice);
+    CHECK(snapshot.Serves(source, &epoch, epoch.value, slice));
+    CHECK_FALSE(snapshot.Serves(source, &epoch, epoch.value, {0, 1, 0, 6}));
+    epoch.OnBarrier();
+    CHECK_FALSE(snapshot.Serves(source, &epoch, epoch.value, slice));
+}
+
 TEST_CASE("NVN pass state: a mip chain copies the freshly rendered mip, repeat draws do not",
           "[nvn][pass_state]") {
     using Vulkan::Nvn::FeedbackEpoch;
@@ -274,10 +460,9 @@ TEST_CASE("NVN pass state: a mip chain copies the freshly rendered mip, repeat d
     const auto other_texture = std::make_shared<int>(1);
     const int context_a = 0;
     const int context_b = 0;
-    const SubresourceSpan all_mips{0, 5, 0, 1}; // the view DK samples: every mip of the chain
+    const SubresourceSpan all_mips{0, 5, 0, 1};
     FeedbackEpoch epoch;
     FeedbackSnapshot<int> scratch;
-    // Draws are asked in order; a copy is made (and recorded) when the scratch cannot serve.
     const auto draw = [&](const std::shared_ptr<int>& source, const void* context) {
         if (scratch.Serves(source, context, epoch.value, all_mips)) {
             return false;
@@ -286,38 +471,31 @@ TEST_CASE("NVN pass state: a mip chain copies the freshly rendered mip, repeat d
         return true;
     };
 
-    // Pass for mip 0 (targets: level 0): the first draw copies, the next ones in the same
-    // SetRenderTargets epoch, with no Barrier between, do not (each one used to).
     epoch.OnTargetChange();
     epoch.OnPassEnd(false);
     REQUIRE(draw(texture, &context_a));
-    epoch.OnPassEnd(true); // the break of the feedback copy itself
+    epoch.OnPassEnd(true);
     REQUIRE_FALSE(draw(texture, &context_a));
     REQUIRE_FALSE(draw(texture, &context_a));
     REQUIRE_FALSE(draw(texture, &context_a));
 
-    // SetRenderTargets to mip 1: mip 0 was just rendered, the copy must include it.
     epoch.OnTargetChange();
     epoch.OnPassEnd(false);
     REQUIRE(draw(texture, &context_a));
     epoch.OnPassEnd(true);
     REQUIRE_FALSE(draw(texture, &context_a));
 
-    // A Barrier orders the guest's writes against the texture: copy again.
     epoch.OnBarrier();
     REQUIRE(draw(texture, &context_a));
     REQUIRE_FALSE(draw(texture, &context_a));
 
-    // Any other pass end (compute, copy, clear, upload) too.
     epoch.OnPassEnd(false);
     REQUIRE(draw(texture, &context_a));
 
-    // Another source, another context, a wider range: the scratch does not serve them.
     REQUIRE(draw(other_texture, &context_a));
     REQUIRE(draw(texture, &context_a));
     REQUIRE(draw(texture, &context_b));
     REQUIRE_FALSE(scratch.Serves(texture, &context_b, epoch.value, {0, 6, 0, 1}));
-    // A source that was destroyed and replaced does not match an expired snapshot.
     {
         const auto destroyed = std::make_shared<int>(2);
         scratch.Record(destroyed, &context_a, epoch.value, all_mips);
@@ -335,9 +513,8 @@ TEST_CASE("NVN pass state: vertex and index bindings", "[nvn][pass_state]") {
     REQUIRE_FALSE(state.TakeStream(2, Handle<VkBuffer>(0x2), 64));
     REQUIRE(state.TakeStream(0, Handle<VkBuffer>(0x1), 0));
     REQUIRE(state.TakeStream(2, Handle<VkBuffer>(0x2), 64));
-    REQUIRE_FALSE(state.TakeStream(2, Handle<VkBuffer>(0x2), 128)); // offset differs
-    REQUIRE_FALSE(state.TakeStream(0, Handle<VkBuffer>(0x3), 0));   // buffer differs
-    // Vertex bindings survive a pipeline bind.
+    REQUIRE_FALSE(state.TakeStream(2, Handle<VkBuffer>(0x2), 128));
+    REQUIRE_FALSE(state.TakeStream(0, Handle<VkBuffer>(0x3), 0));
     state.OnPipelineBind(Handle<VkPipelineLayout>(0x300), true);
     REQUIRE(state.TakeStream(0, Handle<VkBuffer>(0x3), 0));
 
@@ -345,7 +522,6 @@ TEST_CASE("NVN pass state: vertex and index bindings", "[nvn][pass_state]") {
     REQUIRE(state.TakeIndexBuffer(Handle<VkBuffer>(0x5), 16, VK_INDEX_TYPE_UINT16));
     REQUIRE_FALSE(state.TakeIndexBuffer(Handle<VkBuffer>(0x5), 16, VK_INDEX_TYPE_UINT32));
     REQUIRE_FALSE(state.TakeIndexBuffer(Handle<VkBuffer>(0x5), 32, VK_INDEX_TYPE_UINT32));
-    // Generated indices bound their own buffer behind the tracker's back.
     state.ForgetIndexBuffer();
     REQUIRE_FALSE(state.TakeIndexBuffer(Handle<VkBuffer>(0x5), 32, VK_INDEX_TYPE_UINT32));
 
@@ -358,7 +534,6 @@ namespace {
 
 namespace VC = VideoCommon::Nvn;
 
-/// A command list in the recorder's format: header word, payload, trailing ranges, End.
 struct Records {
     std::vector<u64> words;
 
@@ -403,7 +578,6 @@ struct Records {
     }
 };
 
-/// Draw-path ops stay in the pass, a dispatch does not (DrawContext::OpKeepsPass).
 bool KeepsPass(VC::Op op) {
     return op != VC::Op::Dispatch;
 }
@@ -413,7 +587,7 @@ constexpr Vulkan::Nvn::VertexStageLimits LIMITS{
 
 constexpr Vulkan::Nvn::IndexStageFilter NO_INDICES{};
 
-} // namespace
+}
 
 TEST_CASE("NVN vertex staging: the pass's ranges up to the first op that ends it",
           "[nvn][pass_state]") {
@@ -423,7 +597,7 @@ TEST_CASE("NVN vertex staging: the pass's ranges up to the first op that ends it
     list.BindVertex(1, {{0x30000, 0x100}});
     list.Draws(1);
     list.Add(VC::Op::Dispatch, VC::DispatchPayload{1, 1, 1});
-    list.BindVertex(0, {{0x40000, 0x100}}); // after the dispatch: another pass
+    list.BindVertex(0, {{0x40000, 0x100}});
     list.Draws(5);
     list.End();
 
@@ -432,7 +606,7 @@ TEST_CASE("NVN vertex staging: the pass's ranges up to the first op that ends it
     Vulkan::Nvn::ScanPassVertexRanges(list.words, bound, LIMITS, NO_INDICES, KeepsPass, scan);
     REQUIRE(scan.draws == 3);
     REQUIRE(scan.ranges.size() == 4);
-    CHECK(scan.ranges[0].address == 0x50000); // bound when the pass begins
+    CHECK(scan.ranges[0].address == 0x50000);
     CHECK(scan.ranges[1].address == 0x10000);
     CHECK(scan.ranges[2].address == 0x20000);
     CHECK(scan.ranges[3].address == 0x30000);
@@ -444,11 +618,11 @@ TEST_CASE("NVN vertex staging: one copy per address, the largest size, within th
     Records list;
     list.BindVertex(0, {{0x10000, 0x100}});
     list.Draws(1);
-    list.BindVertex(0, {{0x10000, 0x300}}); // the same start, bound larger
+    list.BindVertex(0, {{0x10000, 0x300}});
     list.Draws(1);
-    list.BindVertex(0, {{0x10000, 0x200}});  // smaller again: the copy already covers it
-    list.BindVertex(1, {{0x20000, 0x2000}}); // above max_range_bytes: stays in host memory
-    list.BindVertex(2, {{0x30000, 0}});      // size 0: nothing to read
+    list.BindVertex(0, {{0x10000, 0x200}});
+    list.BindVertex(1, {{0x20000, 0x2000}});
+    list.BindVertex(2, {{0x30000, 0}});
     list.BindVertex(3, {{0x40000, 0x1000}, {0x50000, 0x1000}, {0x60000, 0x1000}});
     list.Draws(1);
     list.End();
@@ -461,11 +635,9 @@ TEST_CASE("NVN vertex staging: one copy per address, the largest size, within th
     CHECK(scan.ranges[0].size == 0x300);
     CHECK(scan.ranges[1].address == 0x40000);
     CHECK(scan.ranges[2].address == 0x50000);
-    // 0x60000 would take the pass past max_total_bytes.
     CHECK(scan.bytes == 0x2300);
-    CHECK(scan.capped); // EDEN_NX2_NVN_VTXCOV_DIAG: total_cap
+    CHECK(scan.capped);
 
-    // A scan starts over: nothing of the previous pass is left.
     Records next;
     next.Draws(4);
     next.End();
@@ -480,7 +652,7 @@ TEST_CASE("NVN vertex staging: a malformed or missing list stops the scan", "[nv
     Records list;
     list.BindVertex(0, {{0x10000, 0x100}});
     list.Draws(2);
-    list.words.push_back(static_cast<u64>(VC::Op::Draw)); // a Draw record of size 0
+    list.words.push_back(static_cast<u64>(VC::Op::Draw));
     list.BindVertex(0, {{0x20000, 0x100}});
     list.Draws(2);
 
@@ -499,22 +671,22 @@ TEST_CASE("NVN vertex staging: index ranges of the draws that bind their guest i
           "[nvn][pass_state]") {
     Records list;
     list.BindVertex(0, {{0x10000, 0x400}});
-    list.DrawIndexed(4, 1, 0x30, 0x80000);          // triangles, 16-bit: 0x60 bytes
-    list.DrawIndexed(4, 2, 0x10, 0x80000);          // the same start, 32-bit: 0x40, kept 0x60
-    list.DrawIndexed(4, 2, 0x40, 0x90000);          // 32-bit: 0x100 bytes
-    list.DrawIndexed(4, 0, 0x20, 0xA0000);          // 8-bit: only where the device binds them
-    list.DrawIndexed(7, 1, 0x40, 0xB0000);          // quads: converted, never bound
-    list.DrawIndexed(2, 1, 0x40, 0xB1000);          // line loop: converted
-    list.DrawIndexed(8, 1, 0x40, 0xB2000);          // quad strip: converted
-    list.DrawIndexed(4, 1, 0x40, 0xC0000, 0xD0000); // indirect: the count is on the GPU
-    list.DrawIndexed(4, 3, 0x40, 0xC1000);          // no such index type
-    list.DrawIndexed(4, 1, 0x1000, 0xE0000);        // 0x2000 bytes: above max_range_bytes
+    list.DrawIndexed(4, 1, 0x30, 0x80000);
+    list.DrawIndexed(4, 2, 0x10, 0x80000);
+    list.DrawIndexed(4, 2, 0x40, 0x90000);
+    list.DrawIndexed(4, 0, 0x20, 0xA0000);
+    list.DrawIndexed(7, 1, 0x40, 0xB0000);
+    list.DrawIndexed(2, 1, 0x40, 0xB1000);
+    list.DrawIndexed(8, 1, 0x40, 0xB2000);
+    list.DrawIndexed(4, 1, 0x40, 0xC0000, 0xD0000);
+    list.DrawIndexed(4, 3, 0x40, 0xC1000);
+    list.DrawIndexed(4, 1, 0x1000, 0xE0000);
     list.End();
 
     Vulkan::Nvn::VertexStageScan scan;
     Vulkan::Nvn::ScanPassVertexRanges(list.words, {}, LIMITS, NO_INDICES, KeepsPass, scan);
     CHECK(scan.draws == 10);
-    REQUIRE(scan.ranges.size() == 1); // vertex ranges only
+    REQUIRE(scan.ranges.size() == 1);
 
     Vulkan::Nvn::ScanPassVertexRanges(list.words, {}, LIMITS, {.enabled = true}, KeepsPass, scan);
     CHECK(scan.draws == 10);
@@ -540,15 +712,14 @@ TEST_CASE("NVN vertex staging: neighbouring ranges of a pool share one copy regi
                                                     .max_total_bytes = 0x100000,
                                                     .max_gap_bytes = 0x200,
                                                     .max_span_bytes = 0xD00};
-    // In first-use order, two pools mixed.
     std::vector<VertexStageSource> sources{
         {.pool = 2, .offset = 0x1000, .size = 0x100, .address = 0xB1000},
-        {.pool = 1, .offset = 0x1200, .size = 0x100, .address = 0xA1200}, // 0x100 after the next
+        {.pool = 1, .offset = 0x1200, .size = 0x100, .address = 0xA1200},
         {.pool = 1, .offset = 0x1000, .size = 0x100, .address = 0xA1000},
-        {.pool = 1, .offset = 0x1240, .size = 0x40, .address = 0xA1240},  // inside the previous
-        {.pool = 1, .offset = 0x1600, .size = 0x100, .address = 0xA1600}, // 0x300 gap: too far
-        {.pool = 1, .offset = 0x1700, .size = 0xC00, .address = 0xA1700}, // adjacent
-        {.pool = 1, .offset = 0x2300, .size = 0x100, .address = 0xA2300}, // past max_span_bytes
+        {.pool = 1, .offset = 0x1240, .size = 0x40, .address = 0xA1240},
+        {.pool = 1, .offset = 0x1600, .size = 0x100, .address = 0xA1600},
+        {.pool = 1, .offset = 0x1700, .size = 0xC00, .address = 0xA1700},
+        {.pool = 1, .offset = 0x2300, .size = 0x100, .address = 0xA2300},
     };
     std::vector<Vulkan::Nvn::VertexStageSpan> spans;
     const u64 covered = Vulkan::Nvn::CoalesceVertexStageSources(sources, limits, spans);
@@ -558,7 +729,6 @@ TEST_CASE("NVN vertex staging: neighbouring ranges of a pool share one copy regi
     CHECK((spans[2].pool == 1 && spans[2].begin == 0x2300 && spans[2].end == 0x2400));
     CHECK((spans[3].pool == 2 && spans[3].begin == 0x1000 && spans[3].end == 0x1100));
     CHECK(covered == 0x300 + 0xD00 + 0x100 + 0x100);
-    // Sorted by pool and offset; every source lies inside its region.
     for (size_t i = 0; i < sources.size(); ++i) {
         const VertexStageSource& source = sources[i];
         const Vulkan::Nvn::VertexStageSpan& span = spans[source.span];
@@ -586,8 +756,6 @@ TEST_CASE("NVN vertex staging: merged gaps never exceed the bytes the draws read
                                                     .max_total_bytes = 0x100000,
                                                     .max_gap_bytes = 0x1000,
                                                     .max_span_bytes = 0x100000};
-    // The four ranges read 0x400 bytes. The gaps before the second and third range (0x80 each)
-    // stay within that; the 0x400 gap before the fourth would take the gaps to 0x500.
     std::vector<VertexStageSource> sources{
         {.pool = 7, .offset = 0x0000, .size = 0x100, .address = 0x10000},
         {.pool = 7, .offset = 0x0180, .size = 0x100, .address = 0x10180},
@@ -601,7 +769,6 @@ TEST_CASE("NVN vertex staging: merged gaps never exceed the bytes the draws read
     CHECK((spans[1].begin == 0x0800 && spans[1].end == 0x0900));
     CHECK(covered == 0x500);
 
-    // Nothing to merge: no regions.
     std::vector<VertexStageSource> none;
     CHECK(Vulkan::Nvn::CoalesceVertexStageSources(none, limits, spans) == 0);
     CHECK(spans.empty());
@@ -611,16 +778,13 @@ TEST_CASE("NVN vertex staging: copies outlive only pass ends that cannot write p
           "[nvn][pass_state]") {
     using Vulkan::Nvn::BreakCause;
     using Vulkan::Nvn::StagedVertexSurvives;
-    // Image or state changes only: later passes of the command buffer reuse the copies.
     for (const BreakCause cause :
          {BreakCause::SetRenderTargets, BreakCause::FeedbackCopy, BreakCause::LayoutChange,
           BreakCause::MaskedClear, BreakCause::ContentsUpload}) {
         CHECK(StagedVertexSurvives(cause, false, false));
-        // Not after a pass that wrote through shaders or still has counter reports to write.
         CHECK_FALSE(StagedVertexSurvives(cause, true, false));
         CHECK_FALSE(StagedVertexSurvives(cause, false, true));
     }
-    // Ops that run outside a pass, and breaks that write or upload pool memory.
     for (const BreakCause cause :
          {BreakCause::Barrier, BreakCause::Dispatch, BreakCause::ReportCounter,
           BreakCause::ReportValue, BreakCause::ResetCounter, BreakCause::RenderCondition,
@@ -639,10 +803,8 @@ TEST_CASE("NVN vertex staging: a mesh indirect conversion break keeps the copies
     CHECK_FALSE(StagedVertexSurvives(BreakCause::MeshIndirectConvert, false, false));
     CHECK_FALSE(StagedVertexSurvives(BreakCause::MeshIndirectConvert, false, false, false));
     CHECK(StagedVertexSurvives(BreakCause::MeshIndirectConvert, false, false, true));
-    // Not after shader writes or with reports pending, as every other cause.
     CHECK_FALSE(StagedVertexSurvives(BreakCause::MeshIndirectConvert, true, false, true));
     CHECK_FALSE(StagedVertexSurvives(BreakCause::MeshIndirectConvert, false, true, true));
-    // The switch changes nothing else.
     CHECK_FALSE(StagedVertexSurvives(BreakCause::Dispatch, false, false, true));
     CHECK_FALSE(StagedVertexSurvives(BreakCause::OtherOp, false, false, true));
     CHECK(StagedVertexSurvives(BreakCause::SetRenderTargets, false, false, true));
@@ -653,19 +815,18 @@ TEST_CASE("NVN vertex staging span: the window goes on past render target change
     Records list;
     list.BindVertex(0, {{0x10000, 0x100}});
     list.Draws(2);
-    list.Add(VC::Op::SetRenderTargets, u64{0}); // pass 2: its own ranges
+    list.Add(VC::Op::SetRenderTargets, u64{0});
     list.BindVertex(0, {{0x20000, 0x100}});
     list.Draws(2);
-    list.Add(VC::Op::SetRenderTargets, u64{0}); // pass 3
+    list.Add(VC::Op::SetRenderTargets, u64{0});
     list.BindVertex(0, {{0x30000, 0x100}});
     list.Draws(1);
-    list.Add(VC::Op::Dispatch, VC::DispatchPayload{1, 1, 1}); // ends the window
+    list.Add(VC::Op::Dispatch, VC::DispatchPayload{1, 1, 1});
     list.BindVertex(0, {{0x40000, 0x100}});
     list.Draws(9);
     list.End();
     const auto keeps = [](VC::Op op) { return op != VC::Op::Dispatch; };
 
-    // Without the span: the window is the first pass.
     Vulkan::Nvn::VertexStageScan single;
     Vulkan::Nvn::ScanPassVertexRanges(
         list.words, {}, LIMITS, NO_INDICES,
@@ -675,7 +836,6 @@ TEST_CASE("NVN vertex staging span: the window goes on past render target change
     CHECK(single.end > list.words.data());
     CHECK(single.end < list.words.data() + list.words.size());
 
-    // With it: three passes, up to the dispatch.
     Vulkan::Nvn::VertexStageScan span;
     Vulkan::Nvn::ScanPassVertexRanges(list.words, {}, LIMITS, NO_INDICES,
                                       Vulkan::Nvn::SpanWindow{keeps}, span);
@@ -685,7 +845,6 @@ TEST_CASE("NVN vertex staging span: the window goes on past render target change
     CHECK(span.ranges[1].address == 0x20000);
     CHECK(span.ranges[2].address == 0x30000);
     CHECK(span.end > single.end);
-    // The window ends at the dispatch record itself (not consumed).
     const auto* stop = reinterpret_cast<const VC::RecordHeader*>(span.end);
     CHECK(VC::RecordOp(stop) == VC::Op::Dispatch);
 }
@@ -712,7 +871,6 @@ TEST_CASE(
         CHECK(span.ranges.size() == 2);
         CHECK(VC::RecordOp(reinterpret_cast<const VC::RecordHeader*>(span.end)) == stopper);
     }
-    // Inside the first pass (no target change yet) they stay in the window, as without the span.
     Records list;
     list.BindVertex(0, {{0x10000, 0x100}});
     list.Draws(1);
@@ -723,24 +881,20 @@ TEST_CASE(
     Vulkan::Nvn::ScanPassVertexRanges(list.words, {}, LIMITS, NO_INDICES,
                                       Vulkan::Nvn::SpanWindow{keeps}, span);
     CHECK(span.draws == 2);
-    // The list's End is not consumed either: `end` points at it.
     CHECK(VC::RecordOp(reinterpret_cast<const VC::RecordHeader*>(span.end)) == VC::Op::End);
-    CHECK(span.end == list.words.data() + list.words.size() - 2); // End = header + one word
+    CHECK(span.end == list.words.data() + list.words.size() - 2);
 }
 
 TEST_CASE("NVN vertex staging: shader copy tasks cover whole 16-byte units, 64 KiB each",
           "[nvn][pass_state]") {
     using Vulkan::Nvn::VertexStageTask;
     std::vector<VertexStageTask> tasks;
-    // 0x20 bytes from 3 bytes into a unit: units 0x100..0x102 of the window, the destination
-    // shifted alike (equal offsets modulo 16).
     Vulkan::Nvn::AppendVertexStageTasks(0x1003, 0x2003, 0x20, tasks);
     REQUIRE(tasks.size() == 1);
     CHECK(tasks[0].source == 0x100);
     CHECK(tasks[0].destination == 0x200);
     CHECK(tasks[0].count == 3);
 
-    // Two full workgroups and a one-unit tail, appended after the first task.
     constexpr u64 units = 2 * Vulkan::Nvn::VERTEX_STAGE_TASK_UNITS + 1;
     Vulkan::Nvn::AppendVertexStageTasks(0x10, 0x4010, units * 16, tasks);
     REQUIRE(tasks.size() == 4);
@@ -752,7 +906,6 @@ TEST_CASE("NVN vertex staging: shader copy tasks cover whole 16-byte units, 64 K
     CHECK(tasks[3].source == 1 + 2 * Vulkan::Nvn::VERTEX_STAGE_TASK_UNITS);
     CHECK(tasks[3].count == 1);
 
-    // An aligned range ending mid-unit takes the whole last unit.
     tasks.clear();
     Vulkan::Nvn::AppendVertexStageTasks(0x40, 0x140, 0x11, tasks);
     REQUIRE(tasks.size() == 1);
@@ -767,9 +920,92 @@ TEST_CASE("NVN pass state: state ops keep the pass, the provoking vertex too",
     namespace VC = VideoCommon::Nvn;
     CHECK(DrawContext::OpKeepsPass(VC::Op::SetSampleMask));
     CHECK(DrawContext::OpKeepsPass(VC::Op::DrawMeshTasks));
+    CHECK(DrawContext::OpKeepsPass(VC::Op::SetPatchSize));
     CHECK(DrawContext::OpKeepsPass(VC::Op::SetProvokingVertex));
     CHECK_FALSE(DrawContext::OpKeepsPass(VC::Op::Dispatch));
     CHECK_FALSE(DrawContext::OpKeepsPass(VC::Op::EvaluateDlss));
+}
+
+TEST_CASE("NVN draw plan: collisions preserve separate images and merge repeated uses",
+          "[nvn][pass_state]") {
+    Vulkan::Nvn::DrawPlan plan;
+    std::array<std::shared_ptr<Vulkan::Nvn::Storage>, 96> images;
+    for (u32 i = 0; i < images.size(); ++i) {
+        images[i] = std::make_shared<Vulkan::Nvn::Storage>();
+        CHECK(plan.UseImage(images[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true) == i);
+    }
+    for (u32 i = 0; i < images.size(); ++i) {
+        CHECK(plan.UseImage(images[i], VK_IMAGE_LAYOUT_GENERAL, false, true) == i);
+        CHECK(plan.images[i].storage == images[i].get());
+        CHECK(plan.images[i].layout == VK_IMAGE_LAYOUT_GENERAL);
+        CHECK(plan.images[i].write);
+        CHECK_FALSE(plan.images[i].sample_only);
+    }
+    CHECK(plan.images.size() == images.size());
+    plan.Clear();
+    CHECK(plan.UseImage(images.back(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true) == 0);
+    REQUIRE(plan.images.size() == 1);
+    CHECK(plan.images.front().sample_only);
+}
+
+TEST_CASE("NVN draw plan tracks mirror uploads and image hazards per draw", "[nvn][pass_state]") {
+    using Vulkan::Nvn::DrawPlan;
+    using Vulkan::Nvn::Pool;
+    using Vulkan::Nvn::Storage;
+
+    Pool pool;
+    DrawPlan plan;
+    pool.backing = Pool::Backing::Imported;
+    plan.UseRange(&pool, 0, 128, false);
+    CHECK_FALSE(plan.mirror_ranges);
+    plan.Clear();
+    pool.backing = Pool::Backing::Mirror;
+    plan.UseRange(&pool, 0, 128, false, DrawPlan::RangeUse::NO_INFO, false, false, true);
+    CHECK_FALSE(plan.mirror_ranges);
+    plan.UseRange(&pool, 128, 128, false);
+    CHECK(plan.mirror_ranges);
+
+    const auto image = std::make_shared<Storage>();
+    plan.UseImage(image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
+    CHECK_FALSE(plan.tracked_images);
+    plan.UseImage(image, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, true);
+    CHECK(plan.tracked_images);
+    plan.Clear();
+    CHECK_FALSE(plan.mirror_ranges);
+    CHECK_FALSE(plan.tracked_images);
+    plan.UseImage(image, VK_IMAGE_LAYOUT_GENERAL, true);
+    CHECK(plan.tracked_images);
+    plan.Clear();
+    plan.UseImage(image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, false, false, false, true);
+    CHECK(plan.tracked_images);
+}
+
+TEST_CASE("NVN draw plan: borrow only images pinned by this submission", "[nvn][pass_state]") {
+    using Vulkan::Nvn::DrawPlan;
+    using Vulkan::Nvn::Storage;
+
+    DrawPlan plan;
+    const auto pinned = std::make_shared<Storage>();
+    Vulkan::Nvn::InFlight flight;
+    flight.seq = 9;
+    flight.RetainStorage(pinned);
+    plan.flight = &flight;
+    plan.UseImage(pinned, VK_IMAGE_LAYOUT_GENERAL);
+    CHECK(pinned.use_count() == 2);
+    CHECK(flight.touched.size() == 1);
+    auto fresh = std::make_shared<Storage>();
+    fresh->touched_seq = 8;
+    const std::weak_ptr<Storage> previous{fresh};
+    plan.UseImage(fresh, VK_IMAGE_LAYOUT_GENERAL);
+    plan.UseImage(fresh, VK_IMAGE_LAYOUT_GENERAL);
+    CHECK(fresh.use_count() == 2);
+    fresh.reset();
+    CHECK_FALSE(previous.expired());
+    plan.Clear();
+    CHECK_FALSE(previous.expired());
+    CHECK(flight.touched.size() == 2);
+    flight.touched.clear();
+    CHECK(previous.expired());
 }
 
 TEST_CASE("NVN draw plan: image uses merge their layouts, sample-only only when every use samples",
@@ -779,32 +1015,25 @@ TEST_CASE("NVN draw plan: image uses merge their layouts, sample-only only when 
     DrawPlan plan;
     const auto sampled = std::make_shared<Storage>();
     const auto written = std::make_shared<Storage>();
-    const auto absent = std::make_shared<Storage>();
 
-    // Two samples of one image in one layout: one use, nothing but sampling.
-    plan.UseImage(sampled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
-    plan.UseImage(sampled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
-    // Sampled and bound as a storage image: GENERAL, and no longer sample-only.
-    plan.UseImage(written, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
-    plan.UseImage(written, VK_IMAGE_LAYOUT_GENERAL);
+    const u32 first = plan.UseImage(sampled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
+    CHECK(plan.UseImage(sampled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true) == first);
+    const u32 second = plan.UseImage(written, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
+    CHECK(plan.UseImage(written, VK_IMAGE_LAYOUT_GENERAL) == second);
     REQUIRE(plan.images.size() == 2);
-    CHECK(plan.images[0].owner == sampled);
+    CHECK(plan.images[0].storage == sampled.get());
     CHECK(plan.images[0].layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     CHECK(plan.images[0].sample_only);
-    CHECK(plan.images[1].owner == written);
+    CHECK(plan.images[1].storage == written.get());
     CHECK(plan.images[1].layout == VK_IMAGE_LAYOUT_GENERAL);
     CHECK_FALSE(plan.images[1].sample_only);
 
-    // Every descriptor of an image names the merged layout; an image the plan does not use keeps
-    // the descriptor's own.
-    CHECK(plan.LayoutOf(written.get(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) ==
-          VK_IMAGE_LAYOUT_GENERAL);
-    CHECK(plan.LayoutOf(sampled.get(), VK_IMAGE_LAYOUT_GENERAL) ==
-          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    CHECK(plan.LayoutOf(absent.get(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL) ==
-          VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+    plan.images.reserve(plan.images.capacity() + 1);
+    REQUIRE(first == 0);
+    REQUIRE(second == 1);
+    CHECK(plan.images[first].layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    CHECK(plan.images[second].layout == VK_IMAGE_LAYOUT_GENERAL);
 
-    // A storage use first, a sample later: still not sample-only.
     plan.Clear();
     plan.UseImage(written, VK_IMAGE_LAYOUT_GENERAL);
     plan.UseImage(written, VK_IMAGE_LAYOUT_GENERAL, true);
@@ -813,8 +1042,6 @@ TEST_CASE("NVN draw plan: image uses merge their layouts, sample-only only when 
     CHECK_FALSE(plan.images[0].sample_only);
 }
 
-// nvnCommandBufferBarrier: which bits make the console wait (nvn_barrier.h: the methods the NVN
-// driver records per bit). OoT in Kokiri, one frame: 0x12 73 times, 0x11 28, 0x28 14 (of 134).
 TEST_CASE("NVN barrier: only ORDER_PRIMITIVES and ORDER_INDIRECT_DATA wait for all earlier work",
           "[nvn][pass_state]") {
     using Vulkan::Nvn::NvnBarrierOrders;
@@ -824,16 +1051,25 @@ TEST_CASE("NVN barrier: only ORDER_PRIMITIVES and ORDER_INDIRECT_DATA wait for a
         CHECK(NvnBarrierOrdersAllWork(bits));
         CHECK(NvnBarrierOrders(bits));
     }
-    // Pixel work only: PIXEL_SHADER_BARRIER / the tiled cache barrier.
     for (const u32 bits : {0x2u, 0x4u, 0x12u, 0x92u}) {
         INFO("bits " << bits);
         CHECK_FALSE(NvnBarrierOrdersAllWork(bits));
         CHECK(NvnBarrierOrders(bits));
     }
-    // Cache invalidations without a wait (the _NO_WFI methods), and nothing at all.
     for (const u32 bits : {0x0u, 0x10u, 0x20u, 0x40u, 0x80u, 0xF0u}) {
         INFO("bits " << bits);
         CHECK_FALSE(NvnBarrierOrdersAllWork(bits));
         CHECK_FALSE(NvnBarrierOrders(bits));
     }
+}
+
+TEST_CASE("NVN pass reads: a sampled image is tracked when a write keeps its layout",
+          "[nvn][barrier]") {
+    Vulkan::Nvn::DrawPlan::ImageUse use;
+    use.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    CHECK_FALSE(use.ReadNeedsTracking());
+    use.layout = VK_IMAGE_LAYOUT_GENERAL;
+    CHECK(use.ReadNeedsTracking());
+    use.is_storage_image = true;
+    CHECK(use.ReadNeedsTracking());
 }

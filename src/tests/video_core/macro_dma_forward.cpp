@@ -13,9 +13,6 @@
 #include "video_core/macro_turing.h"
 
 namespace {
-// Ocarina of Time's macro 0x16 (start 0) from a trace: the first 40 instructions, each
-// {word 2, word 1, word 0}. It reads 6 words of an occlusion report and writes the first to
-// render_enable.mode (0x556).
 constexpr std::array<std::array<u32, 3>, 40> Macro16{{
     {0x31c10300, 0x18c00455, 0x00940003},
     {0x318c0300, 0x18c01856, 0x8a600003},
@@ -71,7 +68,7 @@ std::vector<u32> Code() {
 
 constexpr u32 MacroRegistersStart = 0xe00;
 constexpr u32 RenderEnableMode = 0x556;
-} // namespace
+}
 
 TEST_CASE("Macro 0x16 forwards its render_enable.mode write", "[macro_dma_forward]") {
     const std::vector<u32> code = Code();
@@ -125,8 +122,6 @@ TEST_CASE("DMA forwarding refuses a call that runs out of parameters", "[macro_d
 TEST_CASE("Recompute gives what macro 0x16's real run writes", "[macro_dma_forward]") {
     const std::vector<u32> code = Code();
     std::array<u32, 0xc00> ram{};
-    // Counter pairs that differ, that are equal and zero, and equal and non-zero (where copying
-    // word 0 would be wrong), with both senses of parameter 0.
     const std::array<std::array<u32, 6>, 4> reports{{{1, 0, 0, 0, 0, 0},
                                                      {0, 0, 0x5dbd248e, 0x17, 0, 0},
                                                      {5, 0, 0x5dbd248e, 0x17, 5, 0},
@@ -141,7 +136,6 @@ TEST_CASE("Recompute gives what macro 0x16's real run writes", "[macro_dma_forwa
                 [](u32 method) { return method == RenderEnableMode; });
             INFO(plan.reason);
             REQUIRE(plan.eligible);
-            // The interpreter with the real words, as the drained front path runs it.
             Tegra::TuringMacroInterpreter interpreter;
             std::vector<u32> fifo(parameters.begin(), parameters.end());
             std::vector<std::pair<u32, u32>> writes;
@@ -162,7 +156,6 @@ TEST_CASE("Recompute gives what macro 0x16's real run writes", "[macro_dma_forwa
             for (size_t i = 0; i < plan.snapshot.first_forwarded; ++i) {
                 CHECK(writes[i] == std::pair<u32, u32>{plan.writes[i].method, plan.writes[i].value});
             }
-            // The back's recomputation from the snapshot.
             std::vector<std::pair<u32, u32>> forwarded;
             REQUIRE(VideoCommon::DmaForward::Recompute(
                 plan.snapshot, report, MacroRegistersStart,

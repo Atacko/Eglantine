@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <vector>
@@ -23,49 +24,33 @@
 namespace VideoCommon {
 
 enum class ImageFlagBits : u32 {
-    AcceleratedUpload = 1 << 0, ///< Upload can be accelerated in the GPU
-    Converted = 1 << 1,   ///< Guest format is not supported natively and it has to be converted
-    CpuModified = 1 << 2, ///< Contents have been modified from the CPU
-    GpuModified = 1 << 3, ///< Contents have been modified from the GPU
-    Tracked = 1 << 4,     ///< Writes and reads are being hooked from the CPU JIT
-    Strong = 1 << 5,      ///< Exists in the image table, the dimensions are can be trusted
-    Registered = 1 << 6,  ///< True when the image is registered
-    Picked = 1 << 7,      ///< Temporary flag to mark the image as picked
-    Remapped = 1 << 8,    ///< Image has been remapped.
-    Sparse = 1 << 9,      ///< Image has non continuous submemory.
+    AcceleratedUpload = 1 << 0,
+    Converted = 1 << 1,
+    CpuModified = 1 << 2,
+    GpuModified = 1 << 3,
+    Tracked = 1 << 4,
+    Strong = 1 << 5,
+    Registered = 1 << 6,
+    Picked = 1 << 7,
+    Remapped = 1 << 8,
+    Sparse = 1 << 9,
 
-    // Garbage Collection Flags
-    BadOverlap = 1 << 10, ///< This image overlaps other but doesn't fit, has higher
-                          ///< garbage collection priority
-    Alias = 1 << 11,      ///< This image has aliases and has priority on garbage
-                          ///< collection
-    CostlyLoad = 1 << 12, ///< Protected from low-tier GC as it is costly to load back.
+    BadOverlap = 1 << 10,
+    Alias = 1 << 11,
+    CostlyLoad = 1 << 12,
 
-    // Rescaler
     Rescaled = 1 << 13,
     CheckingRescalable = 1 << 14,
     IsRescalable = 1 << 15,
 
     AsynchronousDecode = 1 << 16,
-    IsDecoding = 1 << 17, ///< Is currently being decoded asynchronously.
-    Unbacked = 1 << 18,   ///< Host image has no memory (too big to back); never upload/download.
-    /// The host image keeps only mip levels >= host_level_offset (its decoded copy would not fit
-    /// in VRAM); uploads skip the rest, downloads are never done.
+    IsDecoding = 1 << 17,
+    Unbacked = 1 << 18,
     TrimmedLevels = 1 << 19,
-    ZeroFilled = 1 << 20, ///< Cleared to zero blocks before its first asynchronous decode.
-    /// Over Switch 2 sparse blocks nobody wrote: all zeros, so the host image has no memory
-    /// (Unbacked) until the first write, which makes a backed image replace it.
+    ZeroFilled = 1 << 20,
     UnwrittenSparse = 1 << 21,
-    /// A large array over Switch 2 sparse blocks: unbacked, each layer gets device memory when
-    /// something is written to it (Image::BindLayers) and only those layers are uploaded.
     SparseLayers = 1 << 22,
-    /// A large single image over Switch 2 sparse blocks: unbacked, each host sparse block gets
-    /// device memory when the guest memory under it can hold data (Image::BindTiles), and only
-    /// the parts written are uploaded.
     SparseTiles = 1 << 23,
-    /// A SparseTiles image whose guest tiles were unmapped: before its next use its blocks go
-    /// back to the zeroed one and the tiles mapped then are loaded again (TextureCache::
-    /// RefreshUnmappedSparseTiles), instead of deleting and re-creating the image.
     SparseTilesUnmapped = 1 << 24,
 };
 DECLARE_ENUM_FLAG_OPERATORS(ImageFlagBits)
@@ -109,19 +94,15 @@ struct ImageBase {
         return has_scaled;
     }
 
-    mutable u64 trace_identity{}; ///< Diagnostic identity, retained across slot-vector moves.
+    mutable u64 trace_identity{};
     ImageInfo info;
 
     u64 guest_size_bytes = 0;
     u32 unswizzled_size_bytes = 0;
     u32 converted_size_bytes = 0;
     u32 scale_rating = 0;
-    u32 host_level_offset = 0; ///< Guest mip level held by host mip 0 (see TrimmedLevels).
-    /// Large layered images uploaded by layer: one bit per layer written since the last upload
-    /// while CpuModified. Empty while CpuModified means the whole image.
+    u32 host_level_offset = 0;
     std::vector<u64> dirty_layers;
-    /// SparseTiles images: the guest byte ranges (offset, size) written since the last upload while
-    /// CpuModified. Empty while CpuModified means all of it that can hold data.
     std::vector<std::pair<u64, u64>> dirty_ranges;
     u64 scale_tick = 0;
     bool has_scaled = false;
@@ -135,11 +116,11 @@ struct ImageBase {
     VAddr cpu_addr_end = 0;
 
     u64 modification_tick = 0;
-    /// Tick of the latest CPU write: an upload of that data is as new as the write, not newer.
+    u64 newest_alias_tick = 0;
     u64 cpu_modification_tick = 0;
-    u64 first_written_frame = 0; ///< First frame_tick+1 a non-clear GPU write modified this image.
-    u64 last_written_frame = 0;  ///< Last frame_tick+1 a non-clear GPU write modified this image.
-    u64 cleared_frame = 0;       ///< Last frame_tick+1 a full clear invalidated this image.
+    u64 first_written_frame = 0;
+    u64 last_written_frame = 0;
+    u64 cleared_frame = 0;
     size_t lru_index = SIZE_MAX;
     u64 sampled_lru_frame = ~u64{0};
 
@@ -184,4 +165,13 @@ struct ImageAllocBase {
 
 bool AddImageAlias(ImageBase& lhs, ImageBase& rhs, ImageId lhs_id, ImageId rhs_id);
 
-} // namespace VideoCommon
+template <typename Images>
+void SetModificationTick(Images& images, ImageBase& image, u64 tick) {
+    image.modification_tick = tick;
+    for (const AliasedImage& alias : image.aliased_images) {
+        u64& newest = images[alias.id].newest_alias_tick;
+        newest = (std::max)(newest, tick);
+    }
+}
+
+}

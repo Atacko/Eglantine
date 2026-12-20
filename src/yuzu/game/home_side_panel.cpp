@@ -12,7 +12,6 @@
 
 #include "yuzu/game/home_side_panel.h"
 
-/// The strip along the panel's left edge that resizes it.
 class HomeSidePanelGrip : public QWidget {
 public:
     static constexpr int Width = 6;
@@ -37,7 +36,6 @@ protected:
         if (!dragging) {
             return;
         }
-        // The panel sits on the right, so dragging left widens it.
         const int width =
             panel->ClampWidth(press_width + qRound(press_x - event->globalPosition().x()));
         if (width != panel->PreferredWidth()) {
@@ -90,7 +88,6 @@ HomeSidePanel::HomeSidePanel(QWidget* parent) : QFrame{parent} {
     setFocusPolicy(Qt::StrongFocus);
 
     auto* outer = new QVBoxLayout(this);
-    // Leaves room for the border painted in paintEvent.
     outer->setContentsMargins(1, 0, 0, 0);
     outer->setSpacing(0);
 
@@ -112,7 +109,6 @@ QSize HomeSidePanel::sizeHint() const {
 }
 
 int HomeSidePanel::ClampWidth(int width) const {
-    // Leave the games some room beside a docked panel.
     int limit = MaxPanelWidth;
     if (parentWidget()) {
         limit = std::min(limit, parentWidget()->width() - 240);
@@ -164,8 +160,6 @@ void HomeSidePanel::keyPressEvent(QKeyEvent* event) {
 }
 
 void HomeSidePanel::changeEvent(QEvent* event) {
-    // Queued so derived panels are fully constructed, and because setting child style sheets
-    // while Qt is still applying a style change crashes it.
     const auto queue = [this](bool& flag, void (HomeSidePanel::*hook)()) {
         if (flag) {
             return;

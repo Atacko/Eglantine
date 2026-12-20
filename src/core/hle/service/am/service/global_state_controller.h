@@ -33,4 +33,4 @@ private:
     Event m_hdcp_authentication_failed_event;
 };
 
-} // namespace Service::AM
+}

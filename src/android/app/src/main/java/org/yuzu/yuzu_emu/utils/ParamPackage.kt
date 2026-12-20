@@ -3,7 +3,6 @@
 
 package org.yuzu.yuzu_emu.utils
 
-// Kotlin version of src/common/param_package.h
 class ParamPackage(serialized: String = "") {
     private val KEY_VALUE_SEPARATOR = ":"
     private val PARAM_SEPARATOR = ","

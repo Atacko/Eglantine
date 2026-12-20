@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <memory>
 #include <utility>
@@ -43,20 +44,20 @@ class QWheelEvent;
 class EmuThread;
 namespace Core {
 class System;
-} // namespace Core
+}
 
 namespace InputCommon {
 class InputSubsystem;
 enum class MouseButton;
-} // namespace InputCommon
+}
 
 namespace InputCommon::TasInput {
 enum class TasState;
-} // namespace InputCommon::TasInput
+}
 
 namespace VideoCore {
 enum class LoadCallbackStage;
-} // namespace VideoCore
+}
 
 class GRenderWindow : public QWidget, public Core::Frontend::EmuWindow {
     Q_OBJECT
@@ -66,15 +67,14 @@ public:
                            std::shared_ptr<InputCommon::InputSubsystem> input_subsystem_);
     ~GRenderWindow() override;
 
-    // EmuWindow implementation.
     void OnFrameDisplayed() override;
     bool IsShown() const override;
     std::unique_ptr<Core::Frontend::GraphicsContext> CreateSharedContext() const override;
 
     void BackupGeometry();
     void RestoreGeometry();
-    void restoreGeometry(const QByteArray& geometry_); // overridden
-    QByteArray saveGeometry();                         // overridden
+    void restoreGeometry(const QByteArray& geometry_);
+    QByteArray saveGeometry();
 
     qreal windowPixelRatio() const;
 
@@ -85,16 +85,13 @@ public:
 
     void resizeEvent(QResizeEvent* event) override;
 
-    /// Converts a Qt keyboard key into NativeKeyboard key
     static int QtKeyToSwitchKey(Qt::Key qt_keys);
 
-    /// Converts a Qt modifier keys into NativeKeyboard modifier keys
     static int QtModifierToSwitchModifier(Qt::KeyboardModifiers qt_modifiers);
 
     void keyPressEvent(QKeyEvent* event) override;
     void keyReleaseEvent(QKeyEvent* event) override;
 
-    /// Converts a Qt mouse button into MouseInput mouse button
     static InputCommon::MouseButton QtButtonToMouseButton(Qt::MouseButton button);
 
     void mousePressEvent(QMouseEvent* event) override;
@@ -111,35 +108,33 @@ public:
 
     bool InitRenderTarget();
 
-    /// Destroy the previous run's child_widget which should also destroy the child_window
     void ReleaseRenderTarget();
 
     bool IsLoadingComplete() const;
 
     void CaptureScreenshot(const QString& screenshot_path);
 
-    /**
-     * Instructs the window to re-launch the application using the specified program_index.
-     * @param program_index Specifies the index within the application of the program to launch.
-     */
     void ExecuteProgram(std::size_t program_index);
 
-    /// Instructs the window to exit the application.
     void Exit();
+
+    void AdvanceGuestGeneration();
+    u64 GuestGeneration() const;
 
 public slots:
     void OnFramebufferSizeChanged();
 
 signals:
-    /// Emitted when the window is closed
     void Closed();
     void FirstFrameDisplayed();
-    void ExecuteProgramSignal(std::size_t program_index);
-    void ExitSignal();
+    void ExecuteProgramSignal(std::size_t program_index, u64 guest_generation);
+    void ExitSignal(u64 guest_generation);
     void MouseActivity();
     void TasPlaybackStateChanged();
 
 private:
+    std::atomic<u64> guest_generation{0};
+
     void TouchBeginEvent(const QTouchEvent* event);
     void TouchUpdateEvent(const QTouchEvent* event);
     void TouchEndEvent();
@@ -159,12 +154,8 @@ private:
 
     std::shared_ptr<InputCommon::InputSubsystem> input_subsystem;
 
-    // Main context that will be shared with all other contexts that are requested.
-    // If this is used in a shared context setting, then this should not be used directly, but
-    // should instead be shared from
     std::shared_ptr<Core::Frontend::GraphicsContext> main_context;
 
-    /// Temporary storage of the screenshot taken
     QImage screenshot_image;
 
     QByteArray geometry;

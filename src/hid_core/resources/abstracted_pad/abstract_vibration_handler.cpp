@@ -82,11 +82,8 @@ void NpadAbstractVibrationHandler::UpdateVibrationState() {
         applet_resource_holder->handheld_config->is_force_handheld_style_vibration;
 
     if (!is_handheld_hid_enabled && is_force_handheld_style_vibration) {
-        // TODO
     }
 
-    // TODO: This function isn't accurate. It's supposed to get 5 abstracted pads from the
-    // NpadAbstractPropertiesHandler but this handler isn't fully implemented yet
     IAbstractedPad abstracted_pad{};
     const auto npad_id = properties_handler->GetNpadId();
     abstracted_pad.xcd_handle = hid_core->GetEmulatedController(npad_id);
@@ -109,4 +106,4 @@ void NpadAbstractVibrationHandler::UpdateVibrationState() {
     gc_vibration_device->Unmount();
     n64_vibration_device->Unmount();
 }
-} // namespace Service::HID
+}

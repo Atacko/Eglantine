@@ -16,4 +16,4 @@ public:
     ~IDevelopInterface() override;
 };
 
-} // namespace Service::NS
+}

@@ -62,14 +62,14 @@ public:
 
     [[nodiscard]] bool IsRegionUsed(u64 offset, u64 size) const noexcept;
 
-    /// Whether the region was used since the last render pass ended (Scheduler::PassEpoch): by
-    /// a draw of the current pass, its first draw's bindings, or a hoisted upload.
     [[nodiscard]] bool IsRegionUsedInPass(u64 offset, u64 size) const noexcept;
 
     void MarkUsage(u64 offset, u64 size) noexcept;
 
     void ResetUsageTracking() noexcept {
         tracker.Reset();
+        last_mark_tick = ~u64{0};
+        ++usage_serial;
     }
 
     [[nodiscard]] u64 LastUsageTick() const noexcept {
@@ -93,10 +93,15 @@ private:
     vk::Buffer buffer;
     std::vector<BufferView> views;
     VideoCommon::UsageTracker tracker;
-    VideoCommon::UsageTracker pass_tracker; ///< usage within the held render pass
+    VideoCommon::UsageTracker pass_tracker;
     VkDeviceAddress device_address{};
     u64 last_usage_tick{};
     u64 pass_epoch{};
+    u64 last_mark_tick{~u64{0}};
+    u64 last_mark_epoch{};
+    u64 last_mark_offset{};
+    u64 last_mark_size{};
+    u32 usage_serial{};
     bool is_null{};
     bool sparse_compatible{};
 };
@@ -118,8 +123,11 @@ public:
 
     void TickFrame(Common::SlotVector<Buffer>& slot_buffers) noexcept;
 
-    /// Returns the mask of bindings whose repacked state changed.
     u32 SetVertexRepackLayout(const Tegra::Engines::Maxwell3D::Regs& regs, bool dynamic_input);
+
+    [[nodiscard]] u32 VertexRepackBindings() const noexcept {
+        return vertex_repack_mask;
+    }
 
     bool IsVertexRepacked(u32 binding) const {
         return (vertex_repack_mask & (1U << binding)) != 0;
@@ -129,11 +137,14 @@ public:
         return master_semaphore.CurrentTick();
     }
 
+    bool AnyVertexRepacked() const {
+        return vertex_repack_mask != 0;
+    }
+
     bool IsFree(u64 tick);
 
     void Wait(u64 tick);
 
-    /// Waits for a submitted tick without flushing: safe on threads other than the GPU thread.
     void WaitSubmittedTick(u64 tick);
 
     void Finish();
@@ -182,11 +193,9 @@ public:
 
     void BindTransformFeedbackBuffers(VideoCommon::HostBindings<Buffer>& bindings);
 
-    /// This and the two members below are the hooks of VideoCommon::StreamUniformReusable
-    /// (buffer_cache/uniform_stream_reuse.h).
     struct StreamUniformRef {
         VkBuffer buffer;
-        VkDeviceAddress device_address; // base of `buffer`, 0 without buffer device address
+        VkDeviceAddress device_address;
         u32 offset;
         const u8* mapped{};
     };
@@ -205,9 +214,6 @@ public:
         return ref.mapped_span;
     }
 
-    /// Whether EDEN_NX2_HOST_IMPORT is on when it is not set: the NVIDIA proprietary driver on
-    /// Linux, where importing the guest memory was measured (RADV refuses the memfd backing,
-    /// and Windows and macOS are not verified). The emulator copies instead if an import fails.
     [[nodiscard]] bool HostImportByDefault() const noexcept {
 #if defined(__linux__) && !defined(__ANDROID__)
         return device.IsExtExternalMemoryHost() &&
@@ -217,13 +223,14 @@ public:
 #endif
     }
 
+    [[nodiscard]] bool CanImportHostMemory() const noexcept {
+        return host_importer.Usable();
+    }
+
     [[nodiscard]] uintptr_t HostImportChunkSize() const {
         return host_importer.ChunkSize();
     }
 
-    /// Binds the guest's own memory at `host_ptr` as a uniform buffer, with no copy (the host GPU
-    /// reads the pages live). False when the memory cannot be imported or the offset does not
-    /// meet the uniform buffer alignment; the caller then copies as usual.
     bool TryBindImportedUniformBuffer(const u8* host_ptr, u32 size,
                                       std::span<const u8> chunk = {}) {
         const u64 alignment = device.GetUniformBufferAlignment();
@@ -239,15 +246,10 @@ public:
         return true;
     }
 
-    /// The allocation of the latest BindMappedUniformBuffer call.
     [[nodiscard]] StreamUniformRef LastStreamUniformRef() const noexcept {
         return last_stream_uniform;
     }
 
-    /// Adds `ref` to the descriptor payload exactly as BindMappedUniformBuffer did when it made
-    /// the allocation (it is the very same call). The caller guarantees the allocation is still
-    /// live: made on the scheduler tick that is current now, so the staging pool has not recycled
-    /// it and the GPU has not even started on it.
     void RebindStreamUniform(const StreamUniformRef& ref, u32 size) {
         guest_descriptor_queue.AddBuffer(ref.buffer, ref.device_address, ref.offset, size);
         if (ref.mapped) guest_descriptor_queue.TraceMappedBuffer({ref.mapped, size});
@@ -304,7 +306,6 @@ public:
 
     void BindTextureBuffer(Buffer& buffer, u32 offset, u32 size,
                            VideoCore::Surface::PixelFormat format) {
-        // An unmapped texture buffer has no format; its view is the null buffer's anyway.
         if (format == VideoCore::Surface::PixelFormat::Invalid) {
             format = VideoCore::Surface::PixelFormat::R8_UNORM;
         }
@@ -322,8 +323,6 @@ public:
     }
 
 private:
-    /// Set by CanReorderUpload for the CopyBuffer that follows it: the upload can run before
-    /// the held render pass.
     bool hoist_next_upload{};
 
     void BindBuffer(const Buffer& buffer, u32 offset, u32 size) {
@@ -368,7 +367,6 @@ private:
     bool limit_dynamic_storage_buffers = false;
     u32 max_dynamic_storage_buffers = (std::numeric_limits<u32>::max)();
 
-    /// The index buffer BindIndexBuffer recorded last, at scheduler recording epoch bound_index_epoch.
     VkBuffer bound_index_buffer = VK_NULL_HANDLE;
     VkDeviceSize bound_index_offset = 0;
     VkIndexType bound_index_type = VK_INDEX_TYPE_UINT32;
@@ -394,4 +392,4 @@ struct BufferCacheParams {
 
 using BufferCache = VideoCommon::BufferCache<BufferCacheParams>;
 
-} // namespace Vulkan
+}

@@ -20,24 +20,15 @@ void EmitX64::EmitSHA256Hash(EmitContext& ctx, IR::Inst* inst) {
 
     ASSERT(code.HasHostFeature(HostFeature::SHA));
 
-    //      3   2   1   0
-    // x =  d   c   b   a
-    // y =  h   g   f   e
-    // w = wk3 wk2 wk1 wk0
 
     const Xbyak::Xmm x = ctx.reg_alloc.UseScratchXmm(code, args[0]);
     const Xbyak::Xmm y = ctx.reg_alloc.UseScratchXmm(code, args[1]);
     const Xbyak::Xmm w = ctx.reg_alloc.UseXmm(code, args[2]);
 
-    // x64 expects:
-    //         3   2   1   0
-    // src1 =  c   d   g   h
-    // src2 =  a   b   e   f
-    // xmm0 =  -   -  wk1 wk0
 
     code.movaps(xmm0, y);
-    code.shufps(xmm0, x, 0b10111011);  // src1
-    code.shufps(y, x, 0b00010001);     // src2
+    code.shufps(xmm0, x, 0b10111011);
+    code.shufps(y, x, 0b00010001);
     code.movaps(x, xmm0);
 
     code.movaps(xmm0, w);
@@ -81,4 +72,4 @@ void EmitX64::EmitSHA256MessageSchedule1(EmitContext& ctx, IR::Inst* inst) {
     ctx.reg_alloc.DefineValue(code, inst, x);
 }
 
-}  // namespace Dynarmic::Backend::X64
+}

@@ -9,9 +9,7 @@
 
 namespace VideoCommon {
 
-// VTX-HLE's disk caches: the NVN pipeline records and the driver's VkPipelineCache data. Bump
-// NVN_PIPELINE_CACHE_VERSION when the record format changes (nvn_pipeline_disk.h).
-inline constexpr u32 NVN_PIPELINE_CACHE_VERSION = 19;
+inline constexpr u32 NVN_PIPELINE_CACHE_VERSION = 20;
 inline constexpr u32 NVN_DRIVER_CACHE_VERSION = 1;
 
 inline constexpr std::array<char, 8> NVN_PIPELINE_CACHE_MAGIC{'N', 'V', 'N', 'P',
@@ -32,7 +30,6 @@ inline constexpr std::array<std::string_view, 8> EMULATED_VULKAN_CACHE_FILES{
            (name.starts_with("nvn_pipelines.") && name.ends_with(".bin"));
 }
 
-/// Files removed by the title's Remove Vulkan Pipeline Cache action, across both graphics paths.
 [[nodiscard]] constexpr bool IsVulkanPipelineCacheFile(std::string_view name) {
     for (const auto legacy : EMULATED_VULKAN_CACHE_FILES) {
         if (name == legacy) {
@@ -44,9 +41,7 @@ inline constexpr std::array<std::string_view, 8> EMULATED_VULKAN_CACHE_FILES{
 
 enum class NvnCacheTransition { Unchanged, Cleared, Failed };
 
-/// An emulated-path cache is evidence of a previous run. Consume it at VTX-HLE startup so
-/// subsequent VTX-HLE launches can reuse the cache they built.
 NvnCacheTransition ClearShaderCachesForNvn(const std::filesystem::path& title_dir,
                                           bool mario_kart_world);
 
-} // namespace VideoCommon
+}

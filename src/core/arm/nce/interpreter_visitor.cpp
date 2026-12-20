@@ -14,11 +14,10 @@
 namespace Core {
 
 namespace {
-// Prefetch tuning parameters
 [[maybe_unused]] constexpr size_t CACHE_LINE_SIZE = 64;
-[[maybe_unused]] constexpr size_t PREFETCH_STRIDE = 128; // 2 cache lines ahead
-[[maybe_unused]] constexpr size_t SIMD_PREFETCH_THRESHOLD = 32; // Bytes
-} // namespace
+[[maybe_unused]] constexpr size_t PREFETCH_STRIDE = 128;
+[[maybe_unused]] constexpr size_t SIMD_PREFETCH_THRESHOLD = 32;
+}
 
 template <u32 BitSize>
 u64 SignExtendToLong(u64 value) {
@@ -90,48 +89,48 @@ u64 InterpreterVisitor::ExtendReg(size_t bitsize, Reg reg, Imm<3> option, u8 shi
     bool signed_extend;
 
     switch (option.ZeroExtend()) {
-    case 0b000: { // UXTB
+    case 0b000: {
         val &= ((1ULL << 8) - 1);
         len = 8;
         signed_extend = false;
         break;
     }
-    case 0b001: { // UXTH
+    case 0b001: {
         val &= ((1ULL << 16) - 1);
         len = 16;
         signed_extend = false;
         break;
     }
-    case 0b010: { // UXTW
+    case 0b010: {
         val &= ((1ULL << 32) - 1);
         len = 32;
         signed_extend = false;
         break;
     }
-    case 0b011: { // UXTX
+    case 0b011: {
         len = 64;
         signed_extend = false;
         break;
     }
-    case 0b100: { // SXTB
+    case 0b100: {
         val &= ((1ULL << 8) - 1);
         len = 8;
         signed_extend = true;
         break;
     }
-    case 0b101: { // SXTH
+    case 0b101: {
         val &= ((1ULL << 16) - 1);
         len = 16;
         signed_extend = true;
         break;
     }
-    case 0b110: { // SXTW
+    case 0b110: {
         val &= ((1ULL << 32) - 1);
         len = 32;
         signed_extend = true;
         break;
     }
-    case 0b111: { // SXTX
+    case 0b111: {
         len = 64;
         signed_extend = true;
         break;
@@ -153,7 +152,6 @@ u128 InterpreterVisitor::GetVec(Vec v) {
     return m_fpsimd_regs[static_cast<u32>(v)];
 }
 
-// Register 31 is the zero register here; callers handle SP as a base register separately.
 u64 InterpreterVisitor::GetReg(Reg r) {
     if (r == Reg::R31) {
         return 0;
@@ -254,11 +252,9 @@ bool InterpreterVisitor::LDR_lit_gen(bool opc_0, Imm<19> imm19, Reg Rt) {
 
 bool InterpreterVisitor::LDR_lit_fpsimd(Imm<2> opc, Imm<19> imm19, Vec Vt) {
     if (opc == 0b11) {
-        // Unallocated encoding
         return false;
     }
 
-    // Size in bytes
     const u64 size = 4 << opc.ZeroExtend();
     const u64 offset = imm19.SignExtend<u64>() << 2;
     const u64 address = this->GetPc() + offset;
@@ -272,21 +268,17 @@ bool InterpreterVisitor::LDR_lit_fpsimd(Imm<2> opc, Imm<19> imm19, Vec Vt) {
 bool InterpreterVisitor::STP_LDP_gen(Imm<2> opc, bool not_postindex, bool wback, Imm<1> L,
                                      Imm<7> imm7, Reg Rt2, Reg Rn, Reg Rt) {
     if ((L == 0 && opc.Bit<0>() == 1) || opc == 0b11) {
-        // Unallocated encoding
         return false;
     }
 
     const auto memop = L == 1 ? MemOp::Load : MemOp::Store;
     if (memop == MemOp::Load && wback && (Rt == Rn || Rt2 == Rn) && Rn != Reg::R31) {
-        // Unpredictable instruction
         return false;
     }
     if (memop == MemOp::Store && wback && (Rt == Rn || Rt2 == Rn) && Rn != Reg::R31) {
-        // Unpredictable instruction
         return false;
     }
     if (memop == MemOp::Load && Rt == Rt2) {
-        // Unpredictable instruction
         return false;
     }
 
@@ -351,13 +343,11 @@ bool InterpreterVisitor::STP_LDP_gen(Imm<2> opc, bool not_postindex, bool wback,
 bool InterpreterVisitor::STP_LDP_fpsimd(Imm<2> opc, bool not_postindex, bool wback, Imm<1> L,
                                         Imm<7> imm7, Vec Vt2, Reg Rn, Vec Vt) {
     if (opc == 0b11) {
-        // Unallocated encoding
         return false;
     }
 
     const auto memop = L == 1 ? MemOp::Load : MemOp::Store;
     if (memop == MemOp::Load && Vt == Vt2) {
-        // Unpredictable instruction
         return false;
     }
 
@@ -534,7 +524,6 @@ bool InterpreterVisitor::STR_imm_fpsimd_1(Imm<2> size, Imm<1> opc_1, Imm<9> imm9
                                           bool not_postindex, Reg Rn, Vec Vt) {
     const size_t scale = Dynarmic::concatenate(opc_1, size).ZeroExtend<size_t>();
     if (scale > 4) {
-        // Unallocated encoding
         return false;
     }
 
@@ -549,7 +538,6 @@ bool InterpreterVisitor::STR_imm_fpsimd_2(Imm<2> size, Imm<1> opc_1, Imm<12> imm
                                           Vec Vt) {
     const size_t scale = Dynarmic::concatenate(opc_1, size).ZeroExtend<size_t>();
     if (scale > 4) {
-        // Unallocated encoding
         return false;
     }
 
@@ -564,7 +552,6 @@ bool InterpreterVisitor::LDR_imm_fpsimd_1(Imm<2> size, Imm<1> opc_1, Imm<9> imm9
                                           bool not_postindex, Reg Rn, Vec Vt) {
     const size_t scale = Dynarmic::concatenate(opc_1, size).ZeroExtend<size_t>();
     if (scale > 4) {
-        // Unallocated encoding
         return false;
     }
 
@@ -579,7 +566,6 @@ bool InterpreterVisitor::LDR_imm_fpsimd_2(Imm<2> size, Imm<1> opc_1, Imm<12> imm
                                           Vec Vt) {
     const size_t scale = Dynarmic::concatenate(opc_1, size).ZeroExtend<size_t>();
     if (scale > 4) {
-        // Unallocated encoding
         return false;
     }
 
@@ -593,7 +579,6 @@ bool InterpreterVisitor::LDR_imm_fpsimd_2(Imm<2> size, Imm<1> opc_1, Imm<12> imm
 bool InterpreterVisitor::STUR_fpsimd(Imm<2> size, Imm<1> opc_1, Imm<9> imm9, Reg Rn, Vec Vt) {
     const size_t scale = Dynarmic::concatenate(opc_1, size).ZeroExtend<size_t>();
     if (scale > 4) {
-        // Unallocated encoding
         return false;
     }
 
@@ -607,7 +592,6 @@ bool InterpreterVisitor::STUR_fpsimd(Imm<2> size, Imm<1> opc_1, Imm<9> imm9, Reg
 bool InterpreterVisitor::LDUR_fpsimd(Imm<2> size, Imm<1> opc_1, Imm<9> imm9, Reg Rn, Vec Vt) {
     const size_t scale = Dynarmic::concatenate(opc_1, size).ZeroExtend<size_t>();
     if (scale > 4) {
-        // Unallocated encoding
         return false;
     }
 
@@ -631,13 +615,11 @@ bool InterpreterVisitor::RegisterOffset(size_t scale, u8 shift, Imm<2> size, Imm
     } else if (size == 0b11) {
         memop = MemOp::Prefetch;
         if (opc_0 == 1) {
-            // Unallocated encoding
             return false;
         }
     } else {
         memop = MemOp::Load;
         if (size == 0b10 && opc_0 == 1) {
-            // Unallocated encoding
             return false;
         }
         regsize = opc_0 == 1 ? 32 : 64;
@@ -646,7 +628,6 @@ bool InterpreterVisitor::RegisterOffset(size_t scale, u8 shift, Imm<2> size, Imm
 
     const size_t datasize = 8 << scale;
 
-    // Operation
     const u64 offset = this->ExtendReg(64, Rm, option, shift);
 
     u64 address;
@@ -686,7 +667,6 @@ bool InterpreterVisitor::STRx_reg(Imm<2> size, Imm<1> opc_1, Reg Rm, Imm<3> opti
     const size_t scale = size.ZeroExtend<size_t>();
     const u8 shift = S ? static_cast<u8>(scale) : 0;
     if (!option.Bit<1>()) {
-        // Unallocated encoding
         return false;
     }
     return this->RegisterOffset(scale, shift, size, opc_1, opc_0, Rm, option, Rn, Rt);
@@ -698,7 +678,6 @@ bool InterpreterVisitor::LDRx_reg(Imm<2> size, Imm<1> opc_1, Reg Rm, Imm<3> opti
     const size_t scale = size.ZeroExtend<size_t>();
     const u8 shift = S ? static_cast<u8>(scale) : 0;
     if (!option.Bit<1>()) {
-        // Unallocated encoding
         return false;
     }
     return this->RegisterOffset(scale, shift, size, opc_1, opc_0, Rm, option, Rn, Rt);
@@ -709,7 +688,6 @@ bool InterpreterVisitor::SIMDOffset(size_t scale, u8 shift, Imm<1> opc_0, Reg Rm
     const auto memop = opc_0 == 1 ? MemOp::Load : MemOp::Store;
     const size_t datasize = 8 << scale;
 
-    // Operation
     const u64 offset = this->ExtendReg(64, Rm, option, shift);
 
     u64 address;
@@ -744,12 +722,10 @@ bool InterpreterVisitor::STR_reg_fpsimd(Imm<2> size, Imm<1> opc_1, Reg Rm, Imm<3
     const Imm<1> opc_0{0};
     const size_t scale = Dynarmic::concatenate(opc_1, size).ZeroExtend<size_t>();
     if (scale > 4) {
-        // Unallocated encoding
         return false;
     }
     const u8 shift = S ? static_cast<u8>(scale) : 0;
     if (!option.Bit<1>()) {
-        // Unallocated encoding
         return false;
     }
     return this->SIMDOffset(scale, shift, opc_0, Rm, option, Rn, Vt);
@@ -760,12 +736,10 @@ bool InterpreterVisitor::LDR_reg_fpsimd(Imm<2> size, Imm<1> opc_1, Reg Rm, Imm<3
     const Imm<1> opc_0{1};
     const size_t scale = Dynarmic::concatenate(opc_1, size).ZeroExtend<size_t>();
     if (scale > 4) {
-        // Unallocated encoding
         return false;
     }
     const u8 shift = S ? static_cast<u8>(scale) : 0;
     if (!option.Bit<1>()) {
-        // Unallocated encoding
         return false;
     }
     return this->SIMDOffset(scale, shift, opc_0, Rm, option, Rn, Vt);
@@ -790,4 +764,4 @@ std::optional<u64> MatchAndExecuteOneInstruction(Core::Memory::Memory& memory, m
     return was_executed ? std::optional<u64>(pc + 4) : std::nullopt;
 }
 
-} // namespace Core
+}

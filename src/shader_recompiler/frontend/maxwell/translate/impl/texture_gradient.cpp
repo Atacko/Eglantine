@@ -139,9 +139,6 @@ void Impl(TranslatorVisitor& v, u64 insn, bool is_bindless) {
 
     IR::F32 lod_clamp;
     if (has_lod_clamp) {
-        // Lod Clamp is a Fixed Point 4.8, we need to transform it to float.
-        // to convert a fixed point, float(value) / float(1 << fixed_point)
-        // in this case the fixed_point is 8.
         const IR::F32 conv4_8fixp_f{v.ir.Imm32(static_cast<f32>(1U << 8))};
         const IR::F32 fixp_lc{v.ir.ConvertUToF(
             32, 16, v.ir.BitFieldExtract(v.X(last_reg), v.ir.Imm32(20), v.ir.Imm32(12)))};
@@ -167,7 +164,7 @@ void Impl(TranslatorVisitor& v, u64 insn, bool is_bindless) {
         v.ir.SetPred(txd.sparse_pred, v.ir.LogicalNot(v.ir.GetSparseFromOp(sample)));
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::TXD(u64 insn) {
     Impl(*this, insn, false);
@@ -177,4 +174,4 @@ void TranslatorVisitor::TXD_b(u64 insn) {
     Impl(*this, insn, true);
 }
 
-} // namespace Shader::Maxwell
+}

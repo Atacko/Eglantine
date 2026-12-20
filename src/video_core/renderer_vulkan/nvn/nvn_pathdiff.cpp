@@ -1,11 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// EDEN_NX2_PATHDIFF on the NVN HLE path (video_core/pathdiff.h): what a selected dispatch or draw
-// reads, copied in GPU order from the very buffers its descriptors name (BuildDescriptors'
-// `scratch_writes`), the bytes behind every mapped pointer in its constant buffers, its texture
-// and sampler state, and after it what it may have written. The emulated path writes the same
-// records (vk_pathdiff.cpp); tools/pathdiff.py names the first input that differs.
 
 #include <algorithm>
 #include <cstring>
@@ -27,8 +22,6 @@ namespace {
 constexpr std::array<const char*, STAGE_COUNT> STAGE_NAMES{"vs",  "fs", "gs",   "tcs",
                                                            "tes", "cs", "task", "mesh"};
 
-/// The constant buffer a uniform binding stands for (c0 driver bank, c1 program constants, c2
-/// handle tables, c3+ the game's).
 u32 CbufIndexOf(const VC::DescriptorBinding& binding, u32 element) {
     switch (binding.role) {
     case VC::DescriptorRole::DriverTable:
@@ -47,7 +40,7 @@ std::string StagePrefix(bool graphics, u32 stage) {
                                                   : std::string{};
 }
 
-} // Anonymous namespace
+}
 
 std::vector<u8> DrawContext::PathDiffUniformBytes(u64 address, u64 size) const {
     std::vector<u8> bytes(size);
@@ -76,7 +69,6 @@ std::optional<InFlight::PathDiff> DrawContext::PathDiffBegin(
     if (present < spec.present || pathdiff_selector.Done()) {
         return std::nullopt;
     }
-    // The selected stage: the first whose program is listed (by stage hash or code key).
     u32 stage = STAGE_COUNT;
     u64 code_key = 0;
     for (u32 s = 0; s < STAGE_COUNT && stage == STAGE_COUNT; ++s) {
@@ -121,7 +113,6 @@ std::optional<InFlight::PathDiff> DrawContext::PathDiffBegin(
     capture.code_key = code_key;
     capture.raw_global = pipe.descriptors.uses_raw_global_memory;
 
-    // Copies from GPU buffers, made before (and for what may be written, after) the op.
     struct Source {
         u32 range;
         VkBuffer buffer;
@@ -141,7 +132,6 @@ std::optional<InFlight::PathDiff> DrawContext::PathDiffBegin(
         capture.ranges.push_back(std::move(range));
         sources.push_back({index, buffer, offset, size, after});
     };
-    // CPU views of the constant buffers, to find the pointers in them.
     struct CpuView {
         u32 cbuf;
         std::string prefix;
@@ -208,7 +198,6 @@ std::optional<InFlight::PathDiff> DrawContext::PathDiffBegin(
                 }
                 if (binding->role == VC::DescriptorRole::ProgramConstants ||
                     info.range == VK_WHOLE_SIZE) {
-                    // c1 is the program's own constant section: the guest bytes of the program.
                     range.view = "guest";
                     if (const auto it = impl.programs.find(stages[bstage].program_serial);
                         it != impl.programs.end()) {
@@ -285,7 +274,6 @@ std::optional<InFlight::PathDiff> DrawContext::PathDiffBegin(
         add_gpu(std::move(range), indirect->buffer, indirect->offset, indirect_size, false);
     }
 
-    // The bytes behind every pointer of the constant buffers that is an address of this path.
     u32 pointer_order = 0;
     for (const CpuView& view : cpu_views) {
         if (pointer_order >= spec.max_pointers) {
@@ -342,7 +330,6 @@ std::optional<InFlight::PathDiff> DrawContext::PathDiffBegin(
             cursor += source.size;
         }
     }
-    // Every earlier write is visible to the copies; the op's writes wait for them.
     host->HostMarkWritten();
     host->HostFlushBarrier();
     vk::CommandBuffer cmd = host->HostCmd();
@@ -386,7 +373,8 @@ void DrawContext::PathDiffTextures(const PipelineBase& pipe, bool graphics, PD::
             const u32 texture_word =
                 ReadBindingHandleWord(pipe.descriptors, binding, texture_ref,
                                       is_image ? VC::HandleWordKind::Image
-                                               : VC::HandleWordKind::Texture)
+                                               : VC::HandleWordKind::Texture,
+                                      i)
                     .value_or(0);
             const u32 sampler_word =
                 sampler_ref.source != VC::HandleSource::None
@@ -408,8 +396,7 @@ void DrawContext::PathDiffTextures(const PipelineBase& pipe, bool graphics, PD::
                 t.depth = s.extent.depth;
                 t.levels = s.levels;
                 t.layers = s.layers;
-                ViewKey key{};
-                ViewKeyOf(*texture, s, binding.type, is_image, key);
+                const ViewKey& key = ViewOf(*texture, s, binding.type, is_image).key;
                 t.format = static_cast<u32>(key.format);
                 t.view_type = static_cast<u32>(key.type);
                 t.base_level = key.base_level;
@@ -434,4 +421,4 @@ void DrawContext::PathDiffTextures(const PipelineBase& pipe, bool graphics, PD::
     }
 }
 
-} // namespace Vulkan::Nvn
+}

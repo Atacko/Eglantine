@@ -8,9 +8,6 @@
 // SPDX-FileCopyrightText: Ryujinx Team and Contributors
 // SPDX-License-Identifier: GPL-2.0-or-later AND MIT
 
-// This files contains code from Ryujinx
-// A copy of the code can be obtained from https://github.com/Ryujinx/Ryujinx
-// The sections using code from Ryujinx are marked with a link to the original version
 
 #include <algorithm>
 #include <array>
@@ -300,7 +297,6 @@ template <u32 GOB_EXTENT>
 
 [[nodiscard]] constexpr u32 AlignLayerSize(u32 size_bytes, Extent3D size, Extent3D block,
                                            u32 tile_size_y, u32 tile_width_spacing) {
-    // https://github.com/Ryujinx/Ryujinx/blob/1c9aba6de1520aea5480c032e0ff5664ac1bb36f/Ryujinx.Graphics.Texture/SizeCalculator.cs#L134
     if (tile_width_spacing > 0) {
         const u32 alignment_log2 = GOB_SIZE_SHIFT + tile_width_spacing + block.height + block.depth;
         return Common::AlignUpLog2(size_bytes, alignment_log2);
@@ -378,7 +374,6 @@ template <u32 GOB_EXTENT>
     const auto end = offsets.begin() + new_info.resources.levels;
     const auto it = std::find(offsets.begin(), end, static_cast<u32>(mip_offset));
     if (it == end) {
-        // Mipmap is not aligned to any valid size
         return std::nullopt;
     }
     const SubresourceBase base{
@@ -429,7 +424,6 @@ template <u32 GOB_EXTENT>
         return std::nullopt;
     }
     const ImageInfo& info = overlap.info;
-    // The new image starts at the overlap's mip base->level: compare that mip with its level 0.
     if (!IsBlockLinearSizeCompatible(info, new_info, base->level, 0, strict_size)) {
         return std::nullopt;
     }
@@ -459,7 +453,6 @@ template <u32 GOB_EXTENT>
 }
 
 [[nodiscard]] Extent2D PitchLinearAlignedSize(const ImageInfo& info) {
-    // https://github.com/Ryujinx/Ryujinx/blob/1c9aba6de1520aea5480c032e0ff5664ac1bb36f/Ryujinx.Graphics.Texture/SizeCalculator.cs#L212
     static constexpr u32 STRIDE_ALIGNMENT = 32;
     ASSERT(info.type == ImageType::Linear);
     const Extent2D num_tiles{
@@ -474,7 +467,6 @@ template <u32 GOB_EXTENT>
 }
 
 [[nodiscard]] Extent3D BlockLinearAlignedSize(const ImageInfo& info, u32 level) {
-    // https://github.com/Ryujinx/Ryujinx/blob/1c9aba6de1520aea5480c032e0ff5664ac1bb36f/Ryujinx.Graphics.Texture/SizeCalculator.cs#L176
     ASSERT(info.type != ImageType::Linear);
     const Extent3D size = AdjustMipSize(info.size, level);
     const Extent3D num_tiles{
@@ -581,7 +573,7 @@ void SwizzleBlockLinearImage(Tegra::MemoryManager& gpu_memory, GPUVAddr gpu_addr
     ASSERT(host_offset - copy.buffer_offset == copy.buffer_size);
 }
 
-} // Anonymous namespace
+}
 
 u64 CalculateGuestSizeInBytes(const ImageInfo& info) noexcept {
     if (info.type == ImageType::Buffer) {
@@ -625,7 +617,6 @@ u32 CalculateConvertedSizeBytes(const ImageInfo& info) noexcept {
                     info.astc_opaque
                 ? 2
                 : 1;
-        // NumBlocksPerLayer doesn't account for this correctly, so we have to do it manually.
         u32 output_size = 0;
         for (s32 i = 0; i < info.resources.levels; i++) {
             const auto mip_size = AdjustMipSize(info.size, i);
@@ -790,7 +781,6 @@ boost::container::small_vector<ImageCopy, 16> MakeShrinkImageCopies(const ImageI
         const Extent3D mip_size = AdjustMipSize(dst.size, base.level + level);
         copy.extent = AdjustSamplesSize(mip_size, dst.num_samples);
         if (both_2d && CanShareAttachmentStorage(dst, src)) {
-            // Logical attachment growth can preserve tiled backing without enlarging the source.
             const Extent3D src_extent = AdjustSamplesSize(src.size, src.num_samples);
             copy.extent.width = (std::min)(copy.extent.width, src_extent.width);
             copy.extent.height = (std::min)(copy.extent.height, src_extent.height);
@@ -941,14 +931,13 @@ boost::container::small_vector<BufferImageCopy, 16> UnswizzleImage(Tegra::Memory
 }
 
 namespace {
-// A 2D mip in block-linear order. A column is one GOB wide and 2^block_height GOBs tall.
 struct BlockLinearLevel {
-    u32 offset;         ///< Into the image
-    u32 width;          ///< Texels
+    u32 offset;
+    u32 width;
     u32 height;
-    u32 block_height;   ///< Log2 of the GOBs a block is tall
-    u32 block_texels;   ///< Texels across a column
-    u32 block_rows;     ///< Texel rows in a column
+    u32 block_height;
+    u32 block_texels;
+    u32 block_rows;
     u32 block_bytes;
     u32 blocks_per_row;
 };
@@ -981,7 +970,6 @@ std::vector<BlockLinearLevel> BlockLinearLevels(const ImageInfo& info) {
     return levels;
 }
 
-// Rows of blocks a rectangle covers, and its blocks across.
 struct RectBlocks {
     u32 first_row;
     u32 last_row;
@@ -1003,7 +991,7 @@ RectBlocks BlocksOf(const BlockLinearLevel& level, const LevelRect& rect) {
 u32 BlockRowTexelRows(const BlockLinearLevel& level, u32 row) {
     return (std::min)(level.block_rows, level.height - row * level.block_rows);
 }
-} // Anonymous namespace
+}
 
 std::vector<LevelRect> SparseTileRects(const ImageInfo& info,
                                        std::span<const std::pair<u64, u64>> ranges, u32 tile_width,
@@ -1144,8 +1132,6 @@ std::vector<BufferImageCopy> UnswizzleImageRects(Tegra::MemoryManager& gpu_memor
         const size_t linear_row_bytes = size_t{width} << bpp_log2;
         const size_t swizzled_row_bytes = size_t{blocks.num_blocks} * level.block_bytes;
         swizzled.resize(swizzled_row_bytes);
-        // Unswizzled GOB rows are contiguous in staging. One copy covers the rectangle even
-        // when its first or last row only uses part of the GOB.
         const size_t first_row_skip = (rect.y % level.block_rows) / block_size.height;
         const u32 block_rows = Common::DivCeil(rect.height, block_size.height);
         copies.push_back(BufferImageCopy{
@@ -1192,8 +1178,6 @@ UnswizzlePlan PlanUnswizzleImageRows(
     const u32 layer_size = CalculateLevelBytes(level_sizes, num_levels);
     const u32 layer_stride = AlignLayerSize(layer_size, info.size, level_info.block, tile_size.height,
                                             info.tile_width_spacing);
-    // Tiles across one GOB (64 bytes). Runs of blocks are unswizzled one GOB aligned: tile width
-    // spacing only pads the end of each block row.
     const u32 gob_tiles = 1U << (GOB_SIZE_X_SHIFT - bpp_log2);
     const u32 run_alignment = GOB_SIZE_X_SHIFT - bpp_log2;
     std::vector<bool> dirty_blocks;
@@ -1204,8 +1188,6 @@ UnswizzlePlan PlanUnswizzleImageRows(
         const Extent3D num_tiles = AdjustTileSize(level_size, tile_size);
         const Extent3D block =
             AdjustMipBlockSize(num_tiles, level_info.block, level, level_info.num_levels);
-        // Each block (one GOB wide, GOB height << block height tall) is contiguous, and blocks are
-        // stored left to right, one block row after the other.
         const u32 rows_per_band = GOB_SIZE_Y << block.height;
         const u32 block_bytes = GOB_SIZE << block.height;
         const u32 num_bands = Common::DivCeil(num_tiles.height, rows_per_band);
@@ -1252,9 +1234,8 @@ UnswizzlePlan PlanUnswizzleImageRows(
                     }
                     const u32 first_tile = first * gob_tiles;
                     if (first_tile >= num_tiles.width) {
-                        break; // padding blocks past the image's width
+                        break;
                     }
-                    // A run of consecutive blocks is laid out like an image that many GOBs wide.
                     const u32 run_tiles = (last - first) * gob_tiles;
                     const size_t guest_bytes = size_t{last - first} * block_bytes;
                     const size_t host_bytes = (size_t{tile_rows} * run_tiles) << bpp_log2;
@@ -1310,7 +1291,6 @@ void ExecuteUnswizzlePlan(Tegra::MemoryManager& gpu_memory, const UnswizzlePlan&
 }
 
 void ConvertedLayout(const ImageInfo& info, std::span<BufferImageCopy> copies) {
-    // Same offsets and sizes as ConvertImage below.
     const auto recompression = Settings::GetAstcRecompression();
     const bool astc = IsPixelFormatASTC(info.format);
     u64 output_offset = 0;
@@ -1372,8 +1352,6 @@ void ConvertImage(std::span<const u8> input, const ImageInfo& info, std::span<u8
                              copy.image_subresource.num_layers *
                              BytesPerBlock(PixelFormat::A8B8G8R8_UNORM);
         } else if (astc) {
-            // BC1 uses 0.5 bytes per texel
-            // BC3 uses 1 byte per texel
             const bool bc1 =
                 recompression_setting == Settings::AstcRecompression::Bc1 || info.astc_opaque;
             const auto compress =
@@ -1541,6 +1519,31 @@ bool IsBlockLinearSizeCompatible(const ImageInfo& lhs, const ImageInfo& rhs, u32
     }
 }
 
+bool IsPaddedWidth(const ImageInfo& info, u32 width) noexcept {
+    if (info.type != ImageType::e2D || info.num_samples != 1 || width == 0 ||
+        info.size.width <= width) {
+        return false;
+    }
+    ImageInfo narrow = info;
+    narrow.size.width = width;
+    return IsBlockLinearSizeCompatible(info, narrow, 0, 0, false);
+}
+
+bool IsPaddedSquare(const ImageInfo& info) noexcept {
+    return IsPaddedWidth(info, info.size.height);
+}
+
+u32 PaddedTargetWidth(const ImageInfo& info, u32 clip_right) noexcept {
+    return IsPaddedWidth(info, clip_right) ? clip_right : info.size.width;
+}
+
+u32 PaddedBlitWidth(const ImageInfo& info, s32 x0, s32 x1) noexcept {
+    if (x0 < 0 || x0 >= x1 || !IsPaddedWidth(info, static_cast<u32>(x1))) {
+        return info.size.width;
+    }
+    return static_cast<u32>(x1);
+}
+
 bool IsBlockLinearSizeCompatibleBPPRelaxed(const ImageInfo& lhs, const ImageInfo& rhs,
                                            u32 lhs_level, u32 rhs_level) noexcept {
     ASSERT(lhs.type != ImageType::Linear);
@@ -1593,7 +1596,6 @@ std::optional<OverlapResult> ResolveOverlap(const ImageInfo& new_info, GPUVAddr 
     if (overlap.gpu_addr > gpu_addr) {
         return ResolveOverlapRightAddress(new_info, gpu_addr, cpu_addr, overlap, strict_size);
     }
-    // if overlap.gpu_addr < gpu_addr
     return ResolveOverlapLeftAddress(new_info, gpu_addr, cpu_addr, overlap, strict_size);
 }
 
@@ -1612,7 +1614,6 @@ bool CanShareAttachmentStorage(const ImageInfo& lhs, const ImageInfo& rhs) {
     if (DefaultBlockWidth(lhs.format) != 1 || DefaultBlockHeight(lhs.format) != 1) {
         return false;
     }
-    // Equal footprints preserve tiled row pitch and the guest bytes covered by the image.
     return IsBlockLinearSizeCompatible(lhs, rhs, 0, 0, false) &&
            CalculateGuestSizeInBytes(lhs) == CalculateGuestSizeInBytes(rhs);
 }
@@ -1640,7 +1641,6 @@ std::optional<Extent3D> GrowAttachmentExtent(const ImageInfo& candidate, const I
 
 bool IsLayerStrideCompatible(const ImageInfo& lhs, const ImageInfo& rhs,
                              bool single_layer_padding) {
-    // No array offset is addressed in a single-mip 2D image. The texel layout must still match.
     if (single_layer_padding && lhs.type == ImageType::e2D && rhs.type == ImageType::e2D &&
         lhs.resources.layers == 1 && rhs.resources.layers == 1 &&
         lhs.resources.levels == 1 && rhs.resources.levels == 1 && lhs.format == rhs.format &&
@@ -1648,13 +1648,6 @@ bool IsLayerStrideCompatible(const ImageInfo& lhs, const ImageInfo& rhs,
         lhs.tile_width_spacing == rhs.tile_width_spacing && lhs.num_samples == rhs.num_samples) {
         return true;
     }
-    // A single-mip 2D image against a single-layer mip chain of the same layout: the layer stride
-    // of the chain counts its smaller levels, but with one layer no array offset is addressed and
-    // level 0 starts at the base either way, so the single-mip image is the chain's level 0.
-    // Mario Kart World renders its bloom input into a 640x360 target and samples the same memory
-    // as a 5-level texture; refusing this split them into two images, and the bloom chain never
-    // saw the target's writes (a self-feeding loop that turned the screen white).
-    // Two chains of the same base extent can also share their common mip levels.
     if (lhs.type == ImageType::e2D && rhs.type == ImageType::e2D &&
         lhs.resources.layers == 1 && rhs.resources.layers == 1 &&
         lhs.resources.levels != rhs.resources.levels &&
@@ -1665,20 +1658,15 @@ bool IsLayerStrideCompatible(const ImageInfo& lhs, const ImageInfo& rhs,
         lhs.maxwell_gob_layout == rhs.maxwell_gob_layout) {
         return true;
     }
-    // If either of the layer strides is zero, we can assume they are compatible
-    // These images generally come from rendertargets
     if (lhs.layer_stride == 0) {
         return true;
     }
     if (rhs.layer_stride == 0) {
         return true;
     }
-    // It's definitely compatible if the layer stride matches
     if (lhs.layer_stride == rhs.layer_stride) {
         return true;
     }
-    // Although we also have to compare for cases where it can be unaligned
-    // This can happen if the image doesn't have layers, so the stride is not aligned
     if (lhs.maybe_unaligned_layer_stride == rhs.maybe_unaligned_layer_stride) {
         return true;
     }
@@ -1698,21 +1686,27 @@ std::optional<SubresourceBase> FindSubresource(const ImageInfo& candidate, const
         existing.size.width >= candidate.size.width && existing.size.height >= candidate.size.height) {
         return base;
     }
-    // Render targets can pad the width to a GOB while the multisample descriptor contains the
-    // logical extent. Join them as aliases, leaving each host image with its declared dimensions.
     if (True(options & RelaxedOptions::Size) && candidate_addr == image.gpu_addr &&
         candidate.num_samples > 1 && CanShareAttachmentStorage(existing, candidate)) {
         return base;
     }
+    if (True(options & RelaxedOptions::Size) && candidate_addr == image.gpu_addr &&
+        candidate.is_color_target && candidate.native_tiling && candidate.num_samples == 1 &&
+        existing.maxwell_gob_layout && existing.resources.levels > 1 &&
+        candidate.layer_stride == image.mip_level_offsets[1]) {
+        ImageInfo level_zero = existing;
+        level_zero.resources.levels = 1;
+        ImageInfo attachment = candidate;
+        attachment.maxwell_gob_layout = existing.maxwell_gob_layout;
+        if (CanShareAttachmentStorage(attachment, level_zero)) {
+            return base;
+        }
+    }
     if (True(options & RelaxedOptions::Format)) {
-        // Format checking is relaxed, but we still have to check for matching bytes per block.
-        // This avoids creating a view for blits on UE4 titles where formats with different bytes
-        // per block are aliased.
         if (BytesPerBlock(existing.format) != BytesPerBlock(candidate.format)) {
             return std::nullopt;
         }
     } else {
-        // Format compatibility is not relaxed, ensure we are creating a view on a compatible format
         if (!IsViewCompatible(existing.format, candidate.format, broken_views, native_bgr)) {
             return std::nullopt;
         }
@@ -1741,7 +1735,15 @@ std::optional<SubresourceBase> FindSubresource(const ImageInfo& candidate, const
     if (!IsBlockLinearSizeCompatible(existing, candidate, base->level, 0, strict_size)) {
         return std::nullopt;
     }
-    // TODO: compare block sizes
+    if (True(options & RelaxedOptions::RequireBlockLayout)) {
+        const LevelInfo existing_layout = MakeLevelInfo(existing);
+        const LevelInfo candidate_layout = MakeLevelInfo(candidate);
+        if (existing.format != candidate.format ||
+            TileShift(existing_layout, base->level) != TileShift(candidate_layout, 0) ||
+            NumGobs(existing_layout, base->level) != NumGobs(candidate_layout, 0)) {
+            return std::nullopt;
+        }
+    }
     return base;
 }
 
@@ -1801,7 +1803,6 @@ void DeduceBlitImages(ImageInfo& dst_info, ImageInfo& src_info, const ImageBase*
 
 u64 MapSizeBytes(const ImageBase& image) {
     if (True(image.flags & ImageFlagBits::AcceleratedUpload) && image.host_level_offset != 0) {
-        // Each layer's mip chain from host_level_offset on (see UploadImageContents).
         const auto uploads = FullUploadSwizzles(image.info);
         const u32 tail = image.info.layer_stride -
                          static_cast<u32>(uploads[image.host_level_offset].buffer_offset);
@@ -1866,4 +1867,4 @@ static_assert(ValidateLayerSize(PixelFormat::A8B8G8R8_UNORM, 518, 572, 4, 3, 1) 
 static_assert(ValidateLayerSize(PixelFormat::BC5_UNORM, 1024, 1024, 3, 4, 11) == 0x160000,
               "Compressed tile width spacing is not working");
 
-} // namespace VideoCommon
+}

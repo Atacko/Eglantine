@@ -12,7 +12,6 @@ layout(binding = 1, rgba8ui) writeonly uniform uimage3D bc4_output;
 layout(location = 0) uniform uvec3 src_offset;
 layout(location = 1) uniform uvec3 dst_offset;
 
-// https://www.khronos.org/registry/OpenGL/extensions/ARB/ARB_texture_compression_rgtc.txt
 uint DecompressBlock(uint64_t bits, uvec2 coord) {
     const uint code_offset = 16 + 3 * (4 * coord.y + coord.x);
     const uint code = uint(bits >> code_offset) & 7;

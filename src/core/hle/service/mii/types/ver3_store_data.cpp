@@ -85,7 +85,6 @@ void Ver3StoreData::BuildToStoreData(StoreData& out_store_data) const {
     out_store_data.SetBeardColor(
         RawData::GetHairColorFromVer3(appearance_bits9.beard_color.Value()));
 
-    // Glass type is compatible as it is. It doesn't need a table
     out_store_data.SetGlassType(static_cast<GlassType>(appearance_bits10.glass_type.Value()));
     out_store_data.SetGlassColor(
         RawData::GetGlassColorFromVer3(appearance_bits10.glass_color.Value()));
@@ -154,7 +153,6 @@ void Ver3StoreData::BuildFromStoreData(const StoreData& store_data) {
     appearance_bits11.mole_x.Assign(store_data.GetMoleX());
     appearance_bits11.mole_y.Assign(store_data.GetMoleY());
 
-    // These types are converted to V3 from a table
     appearance_bits1.faceline_color.Assign(
         RawData::FromVer3GetFacelineColor(static_cast<u8>(store_data.GetFacelineColor())));
     appearance_bits3.hair_color.Assign(
@@ -241,4 +239,4 @@ u32 Ver3StoreData::IsValid() const {
     return is_valid;
 }
 
-} // namespace Service::Mii
+}

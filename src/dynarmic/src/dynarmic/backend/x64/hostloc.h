@@ -14,10 +14,7 @@
 
 namespace Dynarmic::Backend::X64 {
 
-// Our static vector will contain 32 elements, stt. an uint8_t will fill up 64 bytes
-// (an entire cache line). Thanks.
 enum class HostLoc : std::uint8_t {
-    // Ordering of the registers is intentional. See also: HostLocToX64.
     RAX,
     RCX,
     RDX,
@@ -114,10 +111,6 @@ constexpr std::bitset<32> BuildRegSet(std::initializer_list<HostLoc> regs) {
     return {bits};
 }
 
-// RSP is preserved for function calls
-// R13 contains fastmem pointer if any
-// R14 contains the pagetable pointer
-// R15 contains the JitState pointer
 const std::bitset<32> any_gpr = BuildRegSet({
     HostLoc::RAX,
     HostLoc::RBX,
@@ -133,16 +126,9 @@ const std::bitset<32> any_gpr = BuildRegSet({
     HostLoc::R12,
     HostLoc::R13,
     HostLoc::R14,
-    //HostLoc::R15,
 });
 
-// XMM0 is reserved for use by instructions that implicitly use it as an argument
-// XMM1 is used by 128 mem accessors
-// XMM2 is also used by that (and other stuff)
-// Basically dont use either XMM0, XMM1 or XMM2 ever; they're left for the regsel
 const std::bitset<32> any_xmm = BuildRegSet({
-    //HostLoc::XMM1,
-    //HostLoc::XMM2,
     HostLoc::XMM3,
     HostLoc::XMM4,
     HostLoc::XMM5,
@@ -168,4 +154,4 @@ inline Xbyak::Xmm HostLocToXmm(HostLoc loc) noexcept {
     return Xbyak::Xmm(int(loc) - int(HostLoc::XMM0));
 }
 
-}  // namespace Dynarmic::Backend::X64
+}

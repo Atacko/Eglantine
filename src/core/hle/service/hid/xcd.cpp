@@ -40,4 +40,4 @@ XCD_SYS::XCD_SYS(Core::System& system_) : ServiceFramework{system_, "xcd:sys"} {
 
 XCD_SYS::~XCD_SYS() = default;
 
-} // namespace Service::HID
+}

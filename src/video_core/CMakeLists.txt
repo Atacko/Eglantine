@@ -16,9 +16,6 @@ if(LIBVA_FOUND)
     list(APPEND FFmpeg_LIBRARIES ${LIBVA_LIBRARIES})
 endif()
 
-# Identity of the shader translation sources (see CMakeModules/GenerateTranslationEpoch.cmake):
-# VTX-HLE's pipeline disk cache is keyed by it instead of by the git revision. Recomputed at every
-# build; the generated file only changes when a translation input did.
 set(NVN_TRANSLATION_EPOCH_SOURCE ${CMAKE_CURRENT_BINARY_DIR}/nvn_translation_epoch.cpp)
 add_custom_target(nvn_translation_epoch
     BYPRODUCTS ${NVN_TRANSLATION_EPOCH_SOURCE}
@@ -156,6 +153,8 @@ add_library(video_core STATIC
     nvn/sink_gate.cpp
     nvn/sink_gate.h
     nvn/state_layouts.h
+    nvn/submit_hashes.cpp
+    nvn/submit_hashes.h
     nvn/timestamp_mode.cpp
     nvn/timestamp_mode.h
     nvn/uniform_snapshot.cpp
@@ -177,6 +176,8 @@ add_library(video_core STATIC
     nx2.h
     nx2_debug_control.cpp
     nx2_debug_control.h
+    nx2_fast_draw.cpp
+    nx2_fast_draw.h
     nx2_resource_trace.cpp
     nx2_resource_trace.h
     nx2_diag.h
@@ -200,15 +201,15 @@ add_library(video_core STATIC
     query_cache.h
     rasterizer_interface.h
     renderer_base.cpp
+    savestate_channel.cpp
+    savestate_channel.h
     renderer_base.h
 
-    # Null
     renderer_null/null_rasterizer.cpp
     renderer_null/null_rasterizer.h
     renderer_null/renderer_null.cpp
     renderer_null/renderer_null.h
 
-    # Vulkan
     renderer_vulkan/present/anti_alias_pass.h
     renderer_vulkan/present/filters.cpp
     renderer_vulkan/present/filters.h
@@ -244,13 +245,19 @@ add_library(video_core STATIC
     renderer_vulkan/vk_viewport_scale.h
     renderer_vulkan/nvn/nvn_alias_gpu.cpp
     renderer_vulkan/nvn/nvn_alias_gpu.h
+    renderer_vulkan/nvn/nvn_fsr3_gpu.cpp
+    renderer_vulkan/nvn/nvn_fsr3_gpu.h
     renderer_vulkan/nvn/nvn_astc_gpu.cpp
     renderer_vulkan/nvn/nvn_astc_gpu.h
     renderer_vulkan/nvn/nvn_backing_log.h
     renderer_vulkan/nvn/nvn_barrier.h
     renderer_vulkan/nvn/nvn_bc_encode.cpp
     renderer_vulkan/nvn/nvn_bc_encode.h
+    renderer_vulkan/nvn/nvn_scaled_copy.cpp
+    renderer_vulkan/nvn/nvn_scaled_copy.h
     renderer_vulkan/nvn/nvn_barrier_track.h
+    renderer_vulkan/nvn/nvn_command_stream.cpp
+    renderer_vulkan/nvn/nvn_command_stream.h
     renderer_vulkan/nvn/nvn_compute.cpp
     renderer_vulkan/nvn/nvn_condition_prefetch.h
     renderer_vulkan/nvn/nvn_context.cpp
@@ -260,12 +267,17 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_counters.cpp
     renderer_vulkan/nvn/nvn_counters.h
     renderer_vulkan/nvn/nvn_debug.cpp
+    renderer_vulkan/nvn/nvn_debug_capture.cpp
+    renderer_vulkan/nvn/nvn_debug_capture.h
+    renderer_vulkan/nvn/nvn_debug_read.h
+    renderer_vulkan/nvn/nvn_debug_requests.cpp
     renderer_vulkan/nvn/nvn_debug.h
     renderer_vulkan/nvn/nvn_diag_textures.cpp
     renderer_vulkan/nvn/nvn_diag_textures.h
     renderer_vulkan/nvn/nvn_draw.cpp
     renderer_vulkan/nvn/nvn_draw.h
     renderer_vulkan/nvn/nvn_draw_clear.cpp
+    renderer_vulkan/nvn/nvn_draw_capture.cpp
     renderer_vulkan/nvn/nvn_draw_debug.cpp
     renderer_vulkan/nvn/nvn_draw_probe.cpp
     renderer_vulkan/nvn/nvn_bindless.cpp
@@ -299,10 +311,15 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_pathdiff.cpp
     renderer_vulkan/nvn/nvn_pipeline_cache.cpp
     renderer_vulkan/nvn/nvn_pipeline_cache.h
+    renderer_vulkan/nvn/nvn_discovery_writer.cpp
+    renderer_vulkan/nvn/nvn_discovery_writer.h
+    renderer_vulkan/nvn/nvn_pipeline_discovery.h
     renderer_vulkan/nvn/nvn_pipeline_cache_disk.cpp
     renderer_vulkan/nvn/nvn_pipeline_disk.cpp
     renderer_vulkan/nvn/nvn_pipeline_disk.h
     renderer_vulkan/nvn/nvn_pipeline_gpl.cpp
+    renderer_vulkan/nvn/nvn_program_warmup.cpp
+    renderer_vulkan/nvn/nvn_program_warmup.h
     renderer_vulkan/nvn/nvn_pipeline_impl.h
     renderer_vulkan/nvn/nvn_pipeline_log.cpp
     renderer_vulkan/nvn/nvn_pipeline_state.cpp
@@ -402,6 +419,8 @@ add_library(video_core STATIC
     renderer_vulkan/vk_render_pass_cache.h
     renderer_vulkan/vk_resource_pool.cpp
     renderer_vulkan/vk_resource_pool.h
+    renderer_vulkan/vk_gpu_pass_timer.cpp
+    renderer_vulkan/vk_gpu_pass_timer.h
     renderer_vulkan/vk_scheduler.cpp
     renderer_vulkan/vk_scheduler.h
     renderer_vulkan/end_renderpass_barriers.h
@@ -423,6 +442,7 @@ add_library(video_core STATIC
     renderer_vulkan/vk_turbo_mode.h
     renderer_vulkan/vk_update_descriptor.cpp
     renderer_vulkan/vk_update_descriptor.h
+    vulkan_common/vulkan_commands.inc
     vulkan_common/vulkan_debug_callback.cpp
     vulkan_common/vulkan_debug_callback.h
     vulkan_common/vulkan_device.cpp
@@ -553,6 +573,7 @@ if (ENABLE_RESHADE)
             ${CMAKE_CURRENT_SOURCE_DIR}/post_processing/GenerateBundledEffects.cmake
             ${BUNDLED_FX_DIR} ${BUNDLED_FX_HEADER}
         DEPENDS ${BUNDLED_FX_FILES}
+            ${CMAKE_CURRENT_SOURCE_DIR}/post_processing/GenerateBundledEffects.cmake
     )
 
     set(BUNDLED_PRESET_DIR ${CMAKE_SOURCE_DIR}/dist/post_presets)
@@ -565,6 +586,7 @@ if (ENABLE_RESHADE)
             ${CMAKE_CURRENT_SOURCE_DIR}/post_processing/GenerateBundledPresets.cmake
             ${BUNDLED_PRESET_DIR} ${BUNDLED_PRESET_HEADER}
         DEPENDS ${BUNDLED_PRESET_FILES}
+            ${CMAKE_CURRENT_SOURCE_DIR}/post_processing/GenerateBundledPresets.cmake
     )
 
     target_sources(video_core PRIVATE
@@ -646,7 +668,6 @@ if (ENABLE_OPENGL)
 endif()
 
 target_link_libraries(video_core PUBLIC common core)
-# Shader precache builder: game archives use zstd (also with dictionaries) and zlib.
 target_link_libraries(video_core PRIVATE zstd::zstd ZLIB::ZLIB)
 target_link_libraries(video_core PUBLIC shader_recompiler stb bc_decoder gpu_logging)
 if (ENABLE_OPENGL)
@@ -667,7 +688,6 @@ target_include_directories(video_core PRIVATE ${HOST_SHADERS_INCLUDE})
 
 target_link_libraries(video_core PRIVATE sirit::sirit)
 
-# Header-only stuff needed by all dependent targets
 target_link_libraries(video_core PUBLIC Vulkan::Headers Vulkan::UtilityHeaders GPUOpen::VulkanMemoryAllocator)
 
 if (ENABLE_NSIGHT_AFTERMATH)
@@ -683,13 +703,11 @@ endif()
 
 if (MSVC)
     target_compile_options(video_core PRIVATE
-        /we4242 # 'identifier': conversion from 'type1' to 'type2', possible loss of data
-        /we4244 # 'conversion': conversion from 'type1' to 'type2', possible loss of data
+        /we4242
+        /we4244
     )
 else()
     if (APPLE)
-        # error: declaration shadows a typedef in 'interval_base_set<SubType, DomainT, Compare, Interval, Alloc>'
-        # error: implicit conversion loses integer precision: 'int' to 'boost::icl::bound_type' (aka 'unsigned char')
         target_compile_options(video_core PRIVATE
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-shadow>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-local-typedef>)
@@ -699,7 +717,6 @@ else()
 
     target_compile_options(video_core PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-sign-conversion>)
 
-    # These graphics sources report recoverable failures through status APIs.
     set_property(SOURCE
         host1x/codecs/decoder.cpp
         host1x/codecs/h264.cpp
@@ -723,10 +740,8 @@ else()
         APPEND PROPERTY COMPILE_OPTIONS -fno-exceptions
     )
 
-    # xbyak
     set_source_files_properties(macro/macro_jit_x64.cpp PROPERTIES COMPILE_OPTIONS "-Wno-conversion;-Wno-shadow")
 
-    # Get around GCC failing with intrinsics in Debug
     if (CXX_GCC AND CMAKE_BUILD_TYPE MATCHES "Debug")
         set_property(SOURCE host1x/vic.cpp APPEND PROPERTY COMPILE_OPTIONS -O2)
     endif()
@@ -748,9 +763,6 @@ if (ANDROID AND ARCHITECTURE_arm64)
     target_link_libraries(video_core PRIVATE adrenotools)
 endif()
 
-# NVIDIA DLSS through NVIDIA Streamline, in place of a game's DLSS (before FSR 3.1) when the
-# setting is on. Only Streamline's MIT-licensed headers are compiled in and nothing of NVIDIA's is
-# linked or copied: sl.interposer.dll and the DLSS plugins are loaded at run time from the user's PC.
 cmake_dependent_option(ENABLE_NVIDIA_DLSS "Enable NVIDIA DLSS through NVIDIA Streamline" ON
                        "MSVC AND ARCHITECTURE_x86_64" OFF)
 set(EGLANTINE_STREAMLINE_SDK "" CACHE PATH

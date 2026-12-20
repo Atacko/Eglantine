@@ -11,4 +11,4 @@ public:
     virtual void Close() const = 0;
 };
 
-} // namespace Core::Frontend
+}

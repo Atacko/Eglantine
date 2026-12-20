@@ -24,7 +24,7 @@ class HostRoom;
 namespace Core {
 class System;
 class AnnounceMultiplayerSession;
-} // namespace Core
+}
 
 class ConnectionError;
 class ComboBoxProxyModel;
@@ -44,16 +44,11 @@ public:
                             Core::System& system_);
     ~HostRoomWindow();
 
-    /**
-     * Updates the dialog with a new game list model.
-     * This model should be the original model of the game list.
-     */
     void UpdateGameList(QStandardItemModel* list);
     void RetranslateUi();
 
 signals:
     void SaveConfig();
-    /// Asks the main window to open Configuration > System > Profiles.
     void RequestProfileConfiguration();
 
 private:
@@ -68,10 +63,6 @@ private:
     Core::System& system;
 };
 
-/**
- * Proxy Model for the game list combo box so we can reuse the game list model while still
- * displaying the fields slightly differently
- */
 class ComboBoxProxyModel : public QSortFilterProxyModel {
     Q_OBJECT
 

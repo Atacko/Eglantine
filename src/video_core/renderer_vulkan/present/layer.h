@@ -114,4 +114,4 @@ private:
     std::vector<u64> resource_ticks{};
 };
 
-} // namespace Vulkan
+}

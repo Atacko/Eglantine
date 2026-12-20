@@ -71,4 +71,4 @@ private:
     Core::System& system;
 };
 
-} // namespace Kernel
+}

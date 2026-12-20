@@ -64,4 +64,4 @@ private:
 
 KResourceLimit* CreateResourceLimitForProcess(Core::System& system, s64 physical_memory_size);
 
-} // namespace Kernel
+}

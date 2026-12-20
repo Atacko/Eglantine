@@ -96,4 +96,4 @@ private:
     bool m_initialized{};
 };
 
-} // namespace Kernel
+}

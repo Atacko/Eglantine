@@ -36,14 +36,12 @@ size_t ResourcePool::CommitResource() {
         master_semaphore->Refresh();
         found = find_free(master_semaphore->KnownGpuTick());
         if (!found) {
-            // Both searches failed, the pool is full; handle it.
             const size_t free_resource = ManageOverflow();
 
             ticks[free_resource] = master_semaphore->CurrentTick();
             found = free_resource;
         }
     }
-    // Free iterator is hinted to the resource after the one that's been committed.
     hint_iterator = (*found + 1) % ticks.size();
     return *found;
 }
@@ -52,8 +50,6 @@ size_t ResourcePool::ManageOverflow() {
     const size_t old_capacity = ticks.size();
     Grow();
 
-    // The last entry is guaranteed to be free, since it's the first element of the freshly
-    // allocated resources.
     return old_capacity;
 }
 
@@ -63,4 +59,4 @@ void ResourcePool::Grow() {
     Allocate(old_capacity, old_capacity + grow_step);
 }
 
-} // namespace Vulkan
+}

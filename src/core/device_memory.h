@@ -17,7 +17,7 @@ enum : u64 {
     KernelReserveBase = Base + 0x60000,
     SlabHeapBase = KernelReserveBase + 0x85000,
 };
-}; // namespace DramMemoryMap
+};
 
 class DeviceMemory {
 public:
@@ -68,4 +68,4 @@ public:
     Common::HostMemory buffer;
 };
 
-} // namespace Core
+}

@@ -55,4 +55,4 @@ protected:
     void WaitFence(Fence& fence) override;
 };
 
-} // namespace OpenGL
+}

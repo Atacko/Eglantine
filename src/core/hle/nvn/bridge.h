@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <shared_mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -20,6 +21,7 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "core/hardware_properties.h"
 #include "core/hle/kernel/svc_types.h"
 #include "core/hle/nvn/config.h"
 #include "core/hle/nvn/thunk_encoding.h"
@@ -27,20 +29,23 @@
 namespace Core {
 class ArmInterface;
 class System;
-} // namespace Core
+}
 
 namespace Kernel {
+class KProcess;
 class KThread;
+}
+
+namespace VideoCommon::Nvn {
+class Recorder;
 }
 
 namespace Core::NvnHle {
 
-/// HLE function body. Reads its arguments from / writes its results to the guest register context.
-/// The bridge sets pc = x30 after the body returns, so the thunk's ldr/br tail never runs.
 using HleFn = void (*)(Core::System&, Kernel::Svc::ThreadContext&);
 
-/// Guest register and memory access for the bridge. Real implementation wraps the ArmInterface of
-/// the halted core; tests supply a fake.
+using ScalarFn = bool (*)(VideoCommon::Nvn::Recorder&, u64& x0, const std::array<u64, 4>& args);
+
 class GuestPort {
 public:
     virtual ~GuestPort() = default;
@@ -53,23 +58,15 @@ public:
 
 enum class SlotKind : u8 {
     Free,
-    /// Pass-through counting thunk. May carry an HLE body (nv:: hooks) when HLE is active.
     Count,
-    /// Count + log x0/x1 (nv::InitializeGraphics).
     CountLog,
-    /// Pass-through that swaps lr for the return trampoline and replaces x0 on return.
     WrapProc,
-    /// HLE-implemented NVN function (registered body, or the unimplemented stub).
     Hle,
-    /// HLE nvnBootstrapLoader(name)
     HleBootstrap,
-    /// HLE nvnDeviceGetProcAddress(device, name)
     HleProcAddress,
-    /// Shared return trampoline (slot 2047).
     Return,
 };
 
-/// A locally linked bootstrap whose entry branches to its implementation.
 struct StandaloneBootstrap {
     u32 entry;
     u32 target;
@@ -78,27 +75,19 @@ struct StandaloneBootstrap {
 [[nodiscard]] std::optional<StandaloneBootstrap> FindStandaloneBootstrap(
     std::span<const u8> image, u32 text_offset, u32 text_size);
 
-/// Everything LoadModule needs to prepare the module image (load pass).
 struct SdkImage {
-    std::span<u8> image;       ///< codeset.memory, already extended by Thunk::RegionBytes
-    u32 region_offset{};       ///< offset of the thunk region in `image` (= module-relative)
-    u64 load_base{};           ///< guest VA the module is loaded at
-    std::string_view build_id; ///< hex build id for the log
+    std::span<u8> image;
+    u32 region_offset{};
+    u64 load_base{};
+    std::string_view build_id;
     std::optional<StandaloneBootstrap> standalone{};
 };
 
-/// The names the game sdk's own nvnDeviceGetProcAddress / nvnBootstrapLoader resolve (3.2.0
-/// sdk+0x5da700: a binary search over a sorted table of names without the "nvn" prefix, then a
-/// strcmp chain of extension names). Read from the module image itself.
 struct SdkProcNames {
-    std::vector<std::string> table;  ///< the binary-searched table, sorted, with the "nvn" prefix
-    std::vector<std::string> extras; ///< the strcmp-chain names (NVX extensions), sorted
+    std::vector<std::string> table;
+    std::vector<std::string> extras;
 };
 
-/// Finds the table in `image` (empty when the image has none). The table: an array of u32 string
-/// offsets that starts at offset 0 and lists ascending identifiers, located through the name
-/// "DeviceGetProcAddress" every NVN SDK has. The extras: the other NUL-delimited "nvn<Upper>..."
-/// identifiers of the image outside the dynamic string table.
 [[nodiscard]] SdkProcNames FindSdkProcNames(std::span<const u8> image);
 
 class Bridge {
@@ -108,19 +97,23 @@ public:
     Bridge(const Bridge&) = delete;
     Bridge& operator=(const Bridge&) = delete;
 
-    /// Process-wide bridge configured from the environment and the real NVN function table.
     static Bridge& Instance();
 
-    /// PhysicalCore hook: handles `svc` when it is a thunk SVC of the registered region. Returns
-    /// false when the call is not ours, in which case the caller falls through to Svc::Call.
-    static bool Handle(Core::System& system, Kernel::KThread* thread, Core::ArmInterface& interface,
+    static bool Handle(Core::System& system, Kernel::KThread* thread, Core::ArmInterface& cpu,
                        u32 svc);
 
-    /// System shutdown hook: stops the reporter and writes the final reports. Idempotent.
+    [[nodiscard]] static Bridge* ScalarCandidate(u32 svc);
+    [[nodiscard]] static bool CanRunScalar(Core::System& system, Core::ArmInterface& cpu,
+                                           Kernel::KThread* thread, Kernel::KProcess* process,
+                                           u32 core);
+    [[nodiscard]] bool TryHandleScalar(Core::System& system, const void* process, u32 svc, u64 pc,
+                                       u64& x0, const std::array<u64, 4>& values);
+    [[nodiscard]] bool TryDispatchScalar(const void* process, u32 svc, u64 pc,
+                                         VideoCommon::Nvn::Recorder& recorder, u64& x0,
+                                         const std::array<u64, 4>& values, u32 core = 0);
+
     static void Shutdown();
 
-    /// Returns true when the renderer can host NVN HLE (RendererBase::NvnSink() != nullptr). It is
-    /// evaluated at the first HLE entry, because the renderer does not exist yet at module load.
     using BackendProbe = bool (*)(Core::System*);
     void SetBackendProbe(BackendProbe probe);
 
@@ -128,63 +121,41 @@ public:
         return config;
     }
 
-    /// Whether the next PrepareSdk takes NVN over. The process-wide bridge outlives a game, and
-    /// the graphics path is chosen per game, so the loader sets it before every PrepareSdk.
     void SetHle(bool on) {
         config.hle = on;
     }
 
-    /// Replaces the NVN function name table (id = index). Names must outlive the bridge.
     void SetFunctionNames(std::span<const std::string_view> names);
 
-    /// Registers the HLE body of NVN function `function_id` (index in nvn_functions.inc).
-    void RegisterHle(u32 function_id, HleFn fn);
+    void RegisterHle(u32 function_id, HleFn fn, ScalarFn scalar = nullptr,
+                     std::span<const u32> guest_code = {});
 
-    /// Registers an HLE body for a hooked nv:: symbol (exact mangled name). Used when HLE is
-    /// active; without a body the original guest function runs (pass-through).
     void RegisterNvHook(std::string_view mangled_name, HleFn fn);
 
-    /// Like RegisterNvHook, but the body only observes the call: the original guest function runs
-    /// afterwards (the body must not change the registers). For nv:: functions whose real work
-    /// the rest of the sdk depends on (nv::InitializeGraphics sets the state nn::vi::Initialize
-    /// checks).
     void RegisterNvObserver(std::string_view mangled_name, HleFn fn);
 
-    /// Load pass: writes the slot code, resets all state, allocates hook slots for the sdk dynsym
-    /// entries we intercept and rewrites their st_value in `sdk.image`. HLE is requested when
-    /// the config says so; it is confirmed or dropped at the first guest call.
-    /// Returns the number of hooks installed.
     size_t PrepareSdk(const SdkImage& sdk);
 
-    /// After process.LoadModule + reprotect: marks the region live for `owner`.
     void Activate(const void* owner, u64 region_base, u64 title_id);
 
-    /// Dispatch of one thunk SVC. See Handle.
     bool Dispatch(Core::System* system, GuestPort& port, const void* owner, u32 svc);
 
-    /// Writes census-<title>.tsv and (HLE) unimplemented-<title>.tsv using `frames` for
-    /// calls_per_frame. Returns false if a file could not be written.
     bool WriteReports(u64 frames, bool final_report = false);
 
-    /// Stops the reporter thread and writes the final reports.
     void Stop();
 
-    /// One row of unsupported-<title>.tsv.
     struct UnsupportedRow {
-        std::string where; ///< recorder, replay or shader
+        std::string where;
         std::string reason;
         u64 count{};
     };
     using UnsupportedProvider = std::function<std::vector<UnsupportedRow>()>;
-    /// The HLE runtime supplies every once-logged unsupported reason; written with the other TSVs.
     void SetUnsupportedProvider(UnsupportedProvider provider);
 
-    // ---- Introspection (reports, tests) ----
     struct Row {
         std::string name;
         u64 calls{};
     };
-    /// Every obtained function aggregated by name (0-call rows included), sorted by calls desc.
     [[nodiscard]] std::vector<Row> CensusRows() const;
     [[nodiscard]] std::vector<Row> UnimplementedRows() const;
     [[nodiscard]] static std::string FormatTsv(const std::vector<Row>& rows, u64 frames);
@@ -194,24 +165,66 @@ public:
     [[nodiscard]] bool IsHleActive() const {
         return hle_active.load(std::memory_order_acquire);
     }
+    [[nodiscard]] bool IsRenderEntryReady() const {
+        return IsActive() && IsHleActive() && render_entry_hooked.load(std::memory_order_acquire);
+    }
     [[nodiscard]] u64 SlotCalls(u32 slot) const;
     [[nodiscard]] SlotKind GetSlotKind(u32 slot) const;
+    [[nodiscard]] std::array<u32, 4> SlotCode(u32 slot) const {
+        return slots[slot].code;
+    }
+    [[nodiscard]] u32 SlotSpan(u32 slot) const {
+        return slots[slot].span;
+    }
     [[nodiscard]] std::string_view SlotName(u32 slot) const;
     [[nodiscard]] u32 AllocatedSlots() const {
         return next_slot.load(std::memory_order_acquire);
     }
+    [[nodiscard]] u64 BindingQueues() const {
+        return binding_queues ? region_base + Thunk::BindingOffset : 0;
+    }
     [[nodiscard]] u64 RegionBase() const {
         return region_base;
     }
-    /// Names in the game sdk's GetProcAddress table (0 = not found: proc lookups fall back to the
-    /// HLE function table).
     [[nodiscard]] u32 SdkProcTableSize() const {
         return sdk_table_size;
+    }
+
+    struct SaveSlot {
+        u32 index{};
+        u8 kind{};
+        u32 function_id{~0u};
+        u32 span{1};
+        std::string name;
+    };
+    struct SaveStateView {
+        u64 region_base{};
+        u64 title_id{};
+        std::string build_id;
+        u32 next_slot{};
+        u8 hle_state{};
+        bool binding_queues{};
+        u32 sdk_table_size{};
+        u64 open_wrapped_calls{};
+        std::vector<SaveSlot> slots;
+    };
+    [[nodiscard]] SaveStateView CaptureSaveState();
+    [[nodiscard]] std::string CheckFreshSaveState(u32 saved_next_slot,
+                                                  std::span<const SaveSlot> saved,
+                                                  bool saved_binding_queues);
+    bool RestoreSaveState(Core::System* system, u32 saved_next_slot,
+                          std::span<const SaveSlot> saved);
+    [[nodiscard]] size_t OpenWrappedCalls() {
+        std::scoped_lock lock{frame_mutex};
+        return shadow_frames.size();
     }
 
 private:
     struct Slot {
         std::atomic<u64> calls{0};
+        std::atomic<bool> scalar_candidate{false};
+        std::array<u32, 4> code{};
+        u32 span{1};
         std::atomic<u8> kind{static_cast<u8>(SlotKind::Free)};
         u32 function_id{~0u};
         u8 name_arg{};
@@ -228,23 +241,17 @@ private:
         std::string name;
     };
 
-    /// Per-slot call counters feed the census and the thread dump only; without either, a call
-    /// does no counting.
     void CountCall(Slot& slot) const {
         if (count_calls) {
             slot.calls.fetch_add(1, std::memory_order_relaxed);
         }
     }
-    /// `config.output_dir`, or `OutputDirectory()` when the config leaves it empty.
     [[nodiscard]] std::filesystem::path ReportDirectory() const;
-    s32 AllocateSlot();
+    s32 AllocateSlot(u32 count = 1);
     void Publish(u32 slot, SlotKind kind, std::string name, u32 function_id, u8 name_arg,
                  HleFn hle, bool observer = false);
-    /// Slot (thunk) address for a proc the game obtained. 0 when no slot is left.
     u64 CountThunkFor(GuestPort& port, const std::string& name, u64 target);
-    u64 HleThunkFor(u32 function_id);
-    /// nvnDeviceGetProcAddress / nvnBootstrapLoader under HLE: NULL for a name the game's sdk does
-    /// not resolve, the HLE thunk otherwise. Logs each distinct name once with its answer.
+    u64 HleThunkFor(u32 function_id, u32 count = 1);
     u64 ResolveHleProc(const std::string& name);
     [[nodiscard]] u64 SlotAddress(u32 slot) const {
         return region_base + Thunk::SlotOffset(slot);
@@ -268,6 +275,16 @@ private:
     std::span<const std::string_view> names;
     std::map<std::string, u32, std::less<>> name_ids;
     std::array<HleFn, MaxFunctions> hle_bodies{};
+    std::array<ScalarFn, MaxFunctions> scalar_bodies{};
+    std::map<u32, std::span<const u32>> guest_bodies;
+    struct alignas(64) ScalarCore {
+        std::shared_mutex mutex;
+    };
+    using ScalarLocks = std::array<std::unique_lock<std::shared_mutex>, Hardware::NUM_CPU_CORES>;
+    [[nodiscard]] ScalarLocks LockScalarCores();
+    std::array<ScalarCore, Hardware::NUM_CPU_CORES> scalar_cores;
+    bool scalar_active{};
+    bool binding_queues{};
     std::map<std::string, HleFn, std::less<>> nv_hooks;
     std::map<std::string, HleFn, std::less<>> nv_observers;
     std::array<std::atomic<u64>, MaxFunctions> unimplemented_calls{};
@@ -279,7 +296,6 @@ private:
     std::mutex thunk_mutex;
     std::map<std::pair<u64, std::string>, u32> count_thunks;
     std::vector<s32> hle_slots;
-    /// FindSdkProcNames of the prepared sdk: table and extras, with the "nvn" prefix.
     std::set<std::string, std::less<>> sdk_procs;
     u32 sdk_table_size{};
     std::mutex proc_log_mutex;
@@ -295,7 +311,8 @@ private:
     u64 title_id{};
     std::string build_id;
     std::atomic<bool> hle_active{false};
-    std::atomic<u8> hle_state{0}; // 0 undecided, 1 active, 2 backend unavailable
+    std::atomic<bool> render_entry_hooked{false};
+    std::atomic<u8> hle_state{0};
     BackendProbe backend_probe;
 
     std::mutex report_mutex;
@@ -309,4 +326,4 @@ private:
     std::atomic<bool> missing_frame_logged{false};
 };
 
-} // namespace Core::NvnHle
+}

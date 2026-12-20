@@ -33,4 +33,4 @@ IApplicationVersionInterface::IApplicationVersionInterface(Core::System& system_
 
 IApplicationVersionInterface::~IApplicationVersionInterface() = default;
 
-} // namespace Service::NS
+}

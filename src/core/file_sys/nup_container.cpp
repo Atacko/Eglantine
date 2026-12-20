@@ -13,6 +13,7 @@
 #include <list>
 #include <map>
 #include <random>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -34,6 +35,7 @@
 
 #include "common/fs/path_util.h"
 #include "common/logging.h"
+#include "common/string_util.h"
 #include "common/swap.h"
 #include "core/file_sys/vfs/vfs_offset.h"
 #include "core/file_sys/common_funcs.h"
@@ -95,9 +97,6 @@ bool ProcessAlive(u64 pid) {
 #endif
 }
 
-// Removes spill files of processes that ended without deleting them (a crash or a forced
-// stop on Windows, where an open file cannot be unlinked), and files of older builds that
-// named them without the owner's process ID once they are an hour old.
 void RemoveSpillsOfEndedRuns(const std::filesystem::path& dir) {
     std::error_code ec;
     u64 removed = 0;
@@ -141,12 +140,11 @@ constexpr std::size_t DirRecordSize = 0x18;
 constexpr std::size_t FileRecordSize = 0x50;
 constexpr std::size_t TocHeaderSize = 0x30;
 constexpr std::size_t TlvHeaderSize = 0x8;
-constexpr u32 TocMagic = 0x01434F54; // "TOC\x01" little-endian
+constexpr u32 TocMagic = 0x01434F54;
 constexpr u8 CodecRaw = 0;
 constexpr std::array<u8, 4> ZstdMagic{0x28, 0xB5, 0x2F, 0xFD};
 constexpr u8 CodecZstd = 1;
 constexpr u8 PackageFlagStandaloneUpdate = 0x01;
-// Bit 1 is reserved for .listing retention (SPEC §6.3).
 constexpr u8 PackageFlagLaunchProgram = 0x04;
 constexpr u32 MaxDirDepth = 128;
 
@@ -179,18 +177,18 @@ struct TocHeader {
 static_assert(sizeof(TocHeader) == TocHeaderSize);
 
 struct PackageRecord {
-    u64_le title_id; // 0x00
-    u32_le root_dir; // 0x08
-    u32_le exefs_dir; // 0x0C
-    u32_le romfs_dir; // 0x10
-    u32_le version; // 0x14
-    u8 kind; // 0x18
-    u8 flags; // 0x19
-    u16_le reserved; // 0x1A
-    u32_le reserved2; // 0x1C
-    u64_le meta_offset; // 0x20
-    u32_le meta_size; // 0x28
-    std::array<u8, 20> reserved3; // 0x2C
+    u64_le title_id;
+    u32_le root_dir;
+    u32_le exefs_dir;
+    u32_le romfs_dir;
+    u32_le version;
+    u8 kind;
+    u8 flags;
+    u16_le reserved;
+    u32_le reserved2;
+    u64_le meta_offset;
+    u32_le meta_size;
+    std::array<u8, 20> reserved3;
 };
 static_assert(sizeof(PackageRecord) == PackageRecordSize);
 static_assert(offsetof(PackageRecord, title_id) == 0x00);
@@ -215,16 +213,16 @@ struct DirRecord {
 static_assert(sizeof(DirRecord) == DirRecordSize);
 
 struct FileRecord {
-    u32_le name_offset; // 0x00
-    u32_le name_length; // 0x04
-    u64_le size; // 0x08
-    u64_le extent_offset; // 0x10
-    u64_le extent_size; // 0x18
-    std::array<u8, 0x20> sha256; // 0x20
-    u8 codec; // 0x40
-    u8 codec_flags; // 0x41
-    u16_le reserved2; // 0x42
-    std::array<u8, 12> reserved3; // 0x44
+    u32_le name_offset;
+    u32_le name_length;
+    u64_le size;
+    u64_le extent_offset;
+    u64_le extent_size;
+    std::array<u8, 0x20> sha256;
+    u8 codec;
+    u8 codec_flags;
+    u16_le reserved2;
+    std::array<u8, 12> reserved3;
 };
 static_assert(sizeof(FileRecord) == FileRecordSize);
 static_assert(offsetof(FileRecord, name_offset) == 0x00);
@@ -263,8 +261,6 @@ bool Sha256(const u8* data, std::size_t size, std::array<u8, 0x20>& out) {
     return length == out.size();
 }
 
-/// A member file whose extent is zstd-compressed. Decompresses on first read and caches the
-/// result (LRU-evicted); a file over half the cache cap is decompressed once to a temporary file.
 class NupVfsFile final : public VfsFile {
 public:
     NupVfsFile(VirtualFile backing_, u64 extent_offset_, u64 extent_size_, u64 uncompressed_size_,
@@ -316,7 +312,6 @@ public:
             }
         }
 
-        // Miss: decompress without holding the lock, then publish and copy.
         auto scratch = Decompress();
         if (scratch.size() == 0) {
             return 0;
@@ -377,7 +372,6 @@ private:
         std::random_device random;
         std::error_code ec;
         std::filesystem::create_directories(cache->spill_dir, ec);
-        // The owner's process ID lets a later run remove files a crashed run left behind.
         spill.path = cache->spill_dir / fmt::format("{}-{:08x}{:08x}-{}.tmp", CurrentProcessId(),
                                                     random(), random(), cache_index);
         Common::FS::IOFile{spill.path, Common::FS::FileAccessMode::Write}.Close();
@@ -387,7 +381,6 @@ private:
             return fail("cannot create the temporary file");
         }
 #ifndef _WIN32
-        // Unlinked while open: the system frees it when the process ends, even on a crash.
         std::filesystem::remove(spill.path, ec);
         spill.path.clear();
 #endif
@@ -460,14 +453,13 @@ private:
     bool cache_enabled;
 };
 
-} // namespace
+}
 
 std::map<u64, std::size_t> NupContainer::SelectAddonPackages(u64 program_id,
                                                            u64 alternate_id) const {
     std::map<u64, std::size_t> selected;
     for (std::size_t i = 0; i < packages.size(); ++i) {
         const auto& package = packages[i];
-        // A package with no RomFS directory carries no add-on content to mount or list.
         const u64 base = GetBaseTitleID(package.title_id);
         if (package.kind != PackageKind::Addon || package.romfs_dir == NoDir ||
             package.title_id < GetAOCBaseTitleID(base) ||
@@ -578,7 +570,6 @@ bool NupContainer::Parse() {
         return false;
     }
 
-    // The counts come from the file, so bound them by the TOC size before multiplying.
     if (header.dir_count > toc.size() / DirRecordSize ||
         header.file_count > toc.size() / FileRecordSize) {
         status = Loader::ResultStatus::ErrorNUPBadFormat;
@@ -684,6 +675,7 @@ bool NupContainer::Parse() {
         return false;
     }
 
+    ResolveSiblingRomFS();
     for (auto& package : packages) {
         if (!ParseMeta(package)) {
             status = Loader::ResultStatus::ErrorNUPBadFormat;
@@ -744,6 +736,32 @@ bool NupContainer::ValidateDirTree() const {
     return true;
 }
 
+void NupContainer::ResolveSiblingRomFS() {
+    const auto child_dirs = [this](u32 index) {
+        return std::span{children}.subspan(dirs[index].first_child, dirs[index].child_count) |
+               std::views::filter([this](u32 child) { return child < dirs.size(); });
+    };
+    for (auto& package : packages) {
+        if (package.kind == PackageKind::Addon || package.exefs_dir == NoDir ||
+            package.romfs_dir != NoDir) {
+            continue;
+        }
+        for (u32 parent = 0; parent < dirs.size(); ++parent) {
+            auto siblings = child_dirs(parent);
+            if (std::ranges::find(siblings, package.exefs_dir) == siblings.end()) {
+                continue;
+            }
+            const auto romfs = std::ranges::find_if(siblings, [this](u32 child) {
+                return Common::ToLower(dirs[child].name) == "romfs";
+            });
+            if (romfs != siblings.end()) {
+                package.romfs_dir = *romfs;
+            }
+            break;
+        }
+    }
+}
+
 bool NupContainer::ParseMeta(PackageInfo& package) {
     if (package.meta_offset == 0) {
         return true;
@@ -768,7 +786,6 @@ bool NupContainer::ParseMeta(PackageInfo& package) {
             package.npdm.assign(payload, payload + header.size);
             break;
         case MetaNacp:
-            // Raw NACP carries edition launch metadata and legacy save/DLC ownership.
             if (header.size != 0x4000) {
                 return false;
             }
@@ -854,7 +871,6 @@ std::vector<u64> NupContainer::GetProgramIds() const {
             add(package.title_id);
         }
     }
-    // A program without a base boots from its standalone update (update-only dumps).
     for (const auto& package : packages) {
         if (package.kind == PackageKind::Update && package.standalone_update &&
             !FindPackage(PackageKind::Base, package.title_id)) {
@@ -889,7 +905,6 @@ std::optional<std::size_t> NupContainer::FindBasePackage(std::optional<u64> prog
     if (!program_id) {
         program_id = FindLaunchProgram();
     }
-    // A single-program container keeps v1's rule: its one base, whatever its title ID.
     if (GetProgramIds().size() <= 1) {
         return FindPackage(PackageKind::Base);
     }
@@ -958,7 +973,6 @@ std::optional<bool> NupContainer::HasZstdMagic(std::size_t file_index) const {
         }
         return head == ZstdMagic;
     }
-    // The first block decodes the first bytes, and a block takes at most 128 KiB plus headers.
     const std::size_t compressed_size =
         static_cast<std::size_t>(std::min<u64>(node.extent_size, 132 * 1024));
     const auto compressed =
@@ -987,8 +1001,6 @@ std::optional<bool> NupContainer::HasZstdMagic(std::size_t file_index) const {
 
 std::optional<std::size_t> NupContainer::FindStandIn(std::size_t damaged,
                                                      std::span<const std::size_t> siblings) const {
-    // Same directory and same last name token ("Nrm.bntx.zs"), longest common name prefix,
-    // then the closest size: a texture of the same kind and, often, the same resolution.
     const std::string& name = files[damaged].name;
     const std::size_t separator = name.rfind('_');
     if (separator == std::string::npos) {
@@ -1032,8 +1044,6 @@ void NupContainer::BuildDirTree(u32 dir_index, VectorVfsDirectory& out, bool ser
         if (child >= dirs.size()) {
             const std::size_t index = child - static_cast<u32>(dirs.size());
             dir_files.push_back(index);
-            // A game .zs is already compressed, so the NUP only recompresses one that shrinks,
-            // which a zeroed range does: only those members need their header checked.
             const FileNode& member = files[index];
             if (serve_stand_ins && member.codec == CodecZstd && member.name.ends_with(".zs") &&
                 HasZstdMagic(index) == false) {
@@ -1065,6 +1075,37 @@ void NupContainer::BuildDirTree(u32 dir_index, VectorVfsDirectory& out, bool ser
                     files[index].name, files[*stand_in].name);
         out.AddFile(OpenFileAs(*stand_in, files[index].name));
     }
+}
+
+bool NupContainer::WalkPackageTree(std::size_t package_index, const TreeVisitor& visit) const {
+    if (package_index >= packages.size()) {
+        return true;
+    }
+    std::vector<std::string> path;
+    return WalkDir(packages[package_index].root_dir, path, visit);
+}
+
+bool NupContainer::WalkDir(u32 dir_index, std::vector<std::string>& path,
+                           const TreeVisitor& visit) const {
+    const DirNode& node = dirs[dir_index];
+    const u64 end = static_cast<u64>(node.first_child) + node.child_count;
+    for (u64 slot = node.first_child; slot < end; ++slot) {
+        const u32 child = children[slot];
+        bool keep_going;
+        if (child >= dirs.size()) {
+            const std::size_t index = child - static_cast<u32>(dirs.size());
+            path.push_back(files[index].name);
+            keep_going = visit(path, index);
+        } else {
+            path.push_back(dirs[child].name);
+            keep_going = visit(path, std::nullopt) && WalkDir(child, path, visit);
+        }
+        path.pop_back();
+        if (!keep_going) {
+            return false;
+        }
+    }
+    return true;
 }
 
 VirtualDir NupContainer::BuildPackageDir(u32 dir_index, bool serve_stand_ins) {
@@ -1099,7 +1140,6 @@ VirtualDir NupContainer::GetRomFSDir(std::size_t package_index) {
         romfs_dir_cache.resize(packages.size());
     }
     if (romfs_dir_cache[package_index] == nullptr) {
-        // Only the game sees stand-ins; extraction and other package readers get stored bytes.
         romfs_dir_cache[package_index] = BuildPackageDir(packages[package_index].romfs_dir, true);
     }
     return romfs_dir_cache[package_index];
@@ -1191,4 +1231,4 @@ Loader::ResultStatus NupContainer::VerifyIntegrity(
     return Loader::ResultStatus::Success;
 }
 
-} // namespace FileSys
+}

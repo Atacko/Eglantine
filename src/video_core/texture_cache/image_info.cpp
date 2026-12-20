@@ -7,9 +7,7 @@
 // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <algorithm>
-#include <array>
-#include <vector>
+#include <atomic>
 #include <fmt/ranges.h>
 
 #include "common/assert.h"
@@ -40,6 +38,19 @@ ImageInfo::ImageInfo(const TICEntry& config) noexcept {
     dma_downloaded = forced_flushed;
     format = PixelFormatFromTextureInfo(config.format, config.r_type, config.g_type, config.b_type,
                                         config.a_type, config.srgb_conversion);
+    if (static_cast<u32>(config.format.Value()) == 0) {
+        static std::atomic<bool> logged{};
+        if (!logged.exchange(true)) {
+            LOG_WARNING(HW_GPU,
+                        "format-0 TIC raw {:016x} {:016x} {:016x} {:016x}: type {} header_ver {} "
+                        "{}x{}x{} pitch {:#x} addr {:#x}",
+                        config.raw[0], config.raw[1], config.raw[2], config.raw[3],
+                        static_cast<unsigned>(config.texture_type.Value()),
+                        static_cast<unsigned>(config.header_version.Value()), config.Width(),
+                        config.Height(), config.Depth(),
+                        config.IsPitchLinear() ? config.Pitch() : 0, config.Address());
+        }
+    }
     num_samples = NumSamples(config.msaa_mode);
     resources.levels = config.max_mip_level + 1;
     if (config.IsPitchLinear()) {
@@ -123,7 +134,6 @@ ImageInfo::ImageInfo(const TICEntry& config) noexcept {
         size.height = config.Height();
         size.depth = config.Depth();
         resources.layers = 1;
-        // A few distinct 3D descriptors, raw (to check Switch 2 volume fields).
         static std::vector<std::array<u64, 4>> logged;
         if (logged.size() < 16 && std::find(logged.begin(), logged.end(), config.raw) == logged.end()) {
             logged.push_back(config.raw);
@@ -147,7 +157,6 @@ ImageInfo::ImageInfo(const TICEntry& config) noexcept {
         size.height *= NumSamplesY(config.msaa_mode);
     }
     if (type != ImageType::Linear) {
-        // FIXME: Call this without passing *this
         layer_stride = CalculateLayerStride(*this);
         maybe_unaligned_layer_stride = CalculateLayerSize(*this);
         rescaleable &= (block.depth == 0) && resources.levels == 1;
@@ -159,6 +168,7 @@ ImageInfo::ImageInfo(const TICEntry& config) noexcept {
 
 ImageInfo::ImageInfo(const Maxwell3D::Regs::RenderTargetConfig& ct,
                      Tegra::Texture::MsaaMode msaa_mode) noexcept {
+    is_color_target = true;
     forced_flushed =
         ct.tile_mode.is_pitch_linear && !Settings::values.use_reactive_flushing.GetValue();
     dma_downloaded = forced_flushed;
@@ -264,8 +274,6 @@ ImageInfo::ImageInfo(const Fermi2D::Surface& config) noexcept {
             .height = config.block_height,
             .depth = config.block_depth,
         };
-        // 3D blits with more than once slice are not implemented for now
-        // Render to individual slices
         size = Extent3D{
             .width = config.width,
             .height = config.height,
@@ -318,4 +326,4 @@ ImageInfo::ImageInfo(const Tegra::DMA::ImageOperand& config) noexcept {
     downscaleable = size.height > DownscaleHeightThreshold;
 }
 
-} // namespace VideoCommon
+}

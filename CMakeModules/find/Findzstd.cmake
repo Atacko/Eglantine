@@ -36,6 +36,5 @@ if (NOT TARGET zstd::libzstd)
         add_library(zstd::libzstd ALIAS zstd::zstd)
     endif()
 elseif(YUZU_STATIC_BUILD AND TARGET zstd::libzstd_static)
-    # zstd::libzstd links to shared zstd by default
     set_target_properties(zstd::libzstd PROPERTIES INTERFACE_LINK_LIBRARIES zstd::libzstd_static)
 endif()

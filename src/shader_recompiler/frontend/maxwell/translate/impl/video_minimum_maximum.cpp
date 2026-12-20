@@ -29,7 +29,7 @@ enum class VideoMinMaxOps : u64 {
         throw NotImplementedException("VMNMX op {}", op);
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::VMNMX(u64 insn) {
     union {
@@ -66,7 +66,6 @@ void TranslatorVisitor::VMNMX(u64 insn) {
     const VideoWidth b_width{GetVideoSourceWidth(vmnmx.src_b_width, is_b_imm)};
 
     const u32 a_selector{static_cast<u32>(vmnmx.src_a_selector)};
-    // Immediate values can't have a selector
     const u32 b_selector{is_b_imm ? 0U : static_cast<u32>(vmnmx.src_b_selector)};
 
     const bool src_a_signed{vmnmx.src_a_sign != 0};
@@ -74,7 +73,6 @@ void TranslatorVisitor::VMNMX(u64 insn) {
     const IR::U32 op_a{ExtractVideoOperandValue(ir, src_a, a_width, a_selector, src_a_signed)};
     const IR::U32 op_b{ExtractVideoOperandValue(ir, src_b, b_width, b_selector, src_b_signed)};
 
-    // First operation's sign is only dependent on operand b's sign
     const bool op_1_signed{src_b_signed};
 
     const IR::U32 lhs{vmnmx.mx != 0 ? ir.IMax(op_a, op_b, op_1_signed)
@@ -82,4 +80,4 @@ void TranslatorVisitor::VMNMX(u64 insn) {
     X(vmnmx.dest_reg, ApplyVideoMinMaxOp(ir, lhs, src_c, vmnmx.op, vmnmx.dest_sign != 0));
 }
 
-} // namespace Shader::Maxwell
+}

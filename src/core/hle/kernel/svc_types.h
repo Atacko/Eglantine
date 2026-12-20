@@ -53,7 +53,7 @@ enum class MemoryAttribute : u32 {
     DeviceShared = (1 << 2),
     Uncached = (1 << 3),
     PermissionLocked = (1 << 4),
-    GpuAccessible = (1 << 5), // Switch 2 (svc 0x80)
+    GpuAccessible = (1 << 5),
 };
 DECLARE_ENUM_FLAG_OPERATORS(MemoryAttribute);
 
@@ -131,7 +131,6 @@ struct PageInfo {
     u32 flags;
 };
 
-// Info Types.
 enum class InfoType : u32 {
     CoreMask = 0,
     PriorityMask = 1,
@@ -162,16 +161,10 @@ enum class InfoType : u32 {
     IsSvcPermitted = 26,
     IoRegionHint = 27,
     AliasRegionExtraSize = 28,
-    // Switch 2 kernels: address/size of a region the SDK queries between the alias and
-    // ASLR regions during nnosInitialize; likely the VAMM address-space region.
     Nx2RegionAddress = 29,
     Nx2RegionSize = 30,
-    // Switch 2 kernels: nn::os::GetRemoteMemoryUsage returns {id 31, id 32}; used by
-    // nn::gsv/nn::nvsrv BootWithRemoteMemory (memory set aside for the graphics stack).
     Nx2RemoteMemorySize = 31,
     Nx2RemoteMemoryUsed = 32,
-    // Switch 2 kernels: a page granule. The SDK aligns module ranges and VAMM's first
-    // MapPhysicalMemory to it.
     Nx2VammSize = 33,
 
     TransferMemoryHint = 34,
@@ -289,13 +282,12 @@ struct DebugInfoCreateProcess {
     u64 process_id;
     std::array<char, 0xC> name;
     u32 flags;
-    u64 user_exception_context_address; // 5.0.0+
+    u64 user_exception_context_address;
 };
 
 struct DebugInfoCreateThread {
     u64 thread_id;
     u64 tls_address;
-    // Removed in 11.0.0 u64 entrypoint;
 };
 
 struct DebugInfoExitProcess {
@@ -374,7 +366,7 @@ struct SecureMonitorArguments {
     std::array<u64, 8> r;
 };
 static_assert(sizeof(SecureMonitorArguments) == 0x40);
-} // namespace lp64
+}
 
 namespace ilp32 {
 struct LastThreadContext {
@@ -395,13 +387,12 @@ struct DebugInfoCreateProcess {
     u64 process_id;
     std::array<char, 0xC> name;
     u32 flags;
-    u32 user_exception_context_address; // 5.0.0+
+    u32 user_exception_context_address;
 };
 
 struct DebugInfoCreateThread {
     u64 thread_id;
     u32 tls_address;
-    // Removed in 11.0.0 u32 entrypoint;
 };
 
 struct DebugInfoExitProcess {
@@ -479,7 +470,7 @@ struct SecureMonitorArguments {
     std::array<u32, 8> r;
 };
 static_assert(sizeof(SecureMonitorArguments) == 0x20);
-} // namespace ilp32
+}
 
 struct ThreadContext {
     std::array<u64, 29> r;
@@ -517,7 +508,6 @@ enum class LimitableResource : u32 {
 };
 
 enum class IoPoolType : u32 {
-    // Not supported.
     Count = 0,
 };
 
@@ -630,10 +620,8 @@ enum class ProcessActivity : u32 {
 };
 
 enum class CreateProcessFlag : u32 {
-    // Is 64 bit?
     Is64Bit = (1 << 0),
 
-    // What kind of address space?
     AddressSpaceShift = 1,
     AddressSpaceMask = (7 << AddressSpaceShift),
     AddressSpace32Bit = (0 << AddressSpaceShift),
@@ -641,19 +629,14 @@ enum class CreateProcessFlag : u32 {
     AddressSpace32BitWithoutAlias = (2 << AddressSpaceShift),
     AddressSpace64Bit = (3 << AddressSpaceShift),
 
-    // Should JIT debug be done on crash?
     EnableDebug = (1 << 4),
 
-    // Should ASLR be enabled for the process?
     EnableAslr = (1 << 5),
 
-    // Is the process an application?
     IsApplication = (1 << 6),
 
-    // 4.x deprecated: Should use secure memory?
     DeprecatedUseSecureMemory = (1 << 7),
 
-    // 5.x+ Pool partition type.
     PoolPartitionShift = 7,
     PoolPartitionMask = (0xF << PoolPartitionShift),
     PoolPartitionApplication = (0 << PoolPartitionShift),
@@ -661,16 +644,12 @@ enum class CreateProcessFlag : u32 {
     PoolPartitionSystem = (2 << PoolPartitionShift),
     PoolPartitionSystemNonSecure = (3 << PoolPartitionShift),
 
-    // 7.x+ Should memory allocation be optimized? This requires IsApplication.
     OptimizeMemoryAllocation = (1 << 11),
 
-    // 11.x+ DisableDeviceAddressSpaceMerge.
     DisableDeviceAddressSpaceMerge = (1 << 12),
 
-    // 18.x+ Add extra size to the already available AliasRegionSize
     EnableAliasRegionExtraSize = (1 << 13),
 
-    // Mask of all flags.
     All = Is64Bit | AddressSpaceMask | EnableDebug | EnableAslr | IsApplication |
           PoolPartitionMask | OptimizeMemoryAllocation | DisableDeviceAddressSpaceMerge |
           EnableAliasRegionExtraSize,
@@ -697,4 +676,4 @@ enum class InitialProcessIdRangeInfo : u64 {
     Maximum = 1,
 };
 
-} // namespace Kernel::Svc
+}

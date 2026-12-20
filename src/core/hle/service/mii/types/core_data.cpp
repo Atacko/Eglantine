@@ -809,4 +809,4 @@ Nickname CoreData::GetInvalidNickname() const {
     return {u'?', u'?', u'?'};
 }
 
-} // namespace Service::Mii
+}

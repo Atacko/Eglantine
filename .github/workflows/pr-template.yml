@@ -21,7 +21,7 @@ jobs:
       # Reads only the pull request event, so no PR code is checked out or run. It warns instead of
       # failing until the maintainers decide it should block.
       - name: Check the description
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const body = (context.payload.pull_request.body || '').replace(/<!--[\s\S]*?-->/g, '');

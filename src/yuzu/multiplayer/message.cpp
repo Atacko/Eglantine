@@ -98,21 +98,18 @@ bool WarnDisconnect() {
 }
 
 namespace {
-/// What the user chose when warned about a default profile name or nickname.
 enum class DefaultNameAction {
-    Continue,    ///< Use the name as it is
-    ChangeName,  ///< Fix the name in the settings the button pointed at
-    UseNickname, ///< Rename the user profile to the current nickname
-    Cancel,      ///< Do not join, host or connect
+    Continue,
+    ChangeName,
+    UseNickname,
+    Cancel,
 };
 
-/// Which of the two names a default-name warning is about.
 enum class DefaultNameKind {
-    ProfileName, ///< The user profile name
-    Nickname,    ///< The lobby nickname
+    ProfileName,
+    Nickname,
 };
 
-/// A name the emulator projects ship as a default, and whether this one shipped it as the nickname.
 struct DefaultDisplayName {
     const char* name;
     bool shipped_as_nickname;
@@ -182,7 +179,7 @@ DefaultNameAction WarnDefaultName(QWidget* parent, const QString& name, DefaultN
     }
     return DefaultNameAction::Cancel;
 }
-} // Anonymous namespace
+}
 
 std::string GetProfileUsername(Core::System& system) {
     const auto& current_user =
@@ -236,7 +233,6 @@ bool ConfirmDisplayName(QWidget* parent, Core::System& system, QLineEdit* nickna
         }
 
         const bool profile_is_default = !default_profile_name.isEmpty();
-        // Only useful when the nickname is a name of the user's own
         const bool offer_nickname = profile_is_default && default_nickname.isEmpty() &&
                                     nickname_text.compare(profile_name, Qt::CaseInsensitive) != 0;
         const QString detected = profile_is_default ? default_profile_name : default_nickname;
@@ -261,7 +257,6 @@ bool ConfirmDisplayName(QWidget* parent, Core::System& system, QLineEdit* nickna
         }
         case DefaultNameAction::ChangeName: {
             if (!profile_is_default) {
-                // Only the nickname is a default one, so let the user type a new one here
                 nickname->setFocus();
                 nickname->selectAll();
                 return false;
@@ -269,8 +264,6 @@ bool ConfirmDisplayName(QWidget* parent, Core::System& system, QLineEdit* nickna
 
             open_profile_settings();
 
-            // Carry a profile name picked in that dialog over to the nickname, unless the user
-            // chose a nickname of their own
             const QString updated_profile_name = QString::fromStdString(GetProfileUsername(system));
             const bool nickname_is_default =
                 !default_nickname.isEmpty() ||
@@ -289,4 +282,4 @@ bool ConfirmDisplayName(QWidget* parent, Core::System& system, QLineEdit* nickna
     }
 }
 
-} // namespace NetworkMessage
+}

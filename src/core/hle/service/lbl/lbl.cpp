@@ -212,7 +212,6 @@ private:
     }
 
     void SetBrightnessReflectionDelayLevel(HLERequestContext& ctx) {
-        // This is Intentional, this function does absolutely nothing
         LOG_DEBUG(Service_LBL, "called");
 
         IPC::ResponseBuilder rb{ctx, 2};
@@ -220,7 +219,6 @@ private:
     }
 
     void GetBrightnessReflectionDelayLevel(HLERequestContext& ctx) {
-        // This is intentional, the function is hard coded to return 0.0f on hardware
         LOG_DEBUG(Service_LBL, "called");
 
         IPC::ResponseBuilder rb{ctx, 3};
@@ -229,7 +227,6 @@ private:
     }
 
     void SetCurrentBrightnessMapping(HLERequestContext& ctx) {
-        // This is Intentional, this function does absolutely nothing
         LOG_DEBUG(Service_LBL, "called");
 
         IPC::ResponseBuilder rb{ctx, 2};
@@ -237,16 +234,13 @@ private:
     }
 
     void GetCurrentBrightnessMapping(HLERequestContext& ctx) {
-        // This is Intentional, this function does absolutely nothing
         LOG_DEBUG(Service_LBL, "called");
 
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
-        // This function is suppose to return something but it seems like it doesn't
     }
 
     void SetCurrentAmbientLightSensorMapping(HLERequestContext& ctx) {
-        // This is Intentional, this function does absolutely nothing
         LOG_DEBUG(Service_LBL, "called");
 
         IPC::ResponseBuilder rb{ctx, 2};
@@ -254,19 +248,16 @@ private:
     }
 
     void GetCurrentAmbientLightSensorMapping(HLERequestContext& ctx) {
-        // This is Intentional, this function does absolutely nothing
         LOG_DEBUG(Service_LBL, "called");
 
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
-        // This function is suppose to return something but it seems like it doesn't
     }
 
     void IsAmbientLightSensorAvailable(HLERequestContext& ctx) {
         LOG_WARNING(Service_LBL, "(STUBBED) called");
         IPC::ResponseBuilder rb{ctx, 3};
         rb.Push(ResultSuccess);
-        // TODO(ogniK): Only return true if there's no device error
         rb.Push(true);
     }
 
@@ -343,7 +334,7 @@ private:
     bool backlight_enabled = true;
     bool update_instantly = false;
     bool auto_brightness = false;
-    bool auto_brightness_supported = true; // TODO(ogniK): Move to system settings
+    bool auto_brightness_supported = true;
 };
 
 void LoopProcess(Core::System& system) {
@@ -353,4 +344,4 @@ void LoopProcess(Core::System& system) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::LBL
+}

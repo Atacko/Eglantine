@@ -19,4 +19,4 @@ Fatal_P::Fatal_P(std::shared_ptr<Module> module_, Core::System& system_)
 
 Fatal_P::~Fatal_P() = default;
 
-} // namespace Service::Fatal
+}

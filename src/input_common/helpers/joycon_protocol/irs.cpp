@@ -100,7 +100,6 @@ Common::Input::DriverResult IrsProtocol::SetIrsConfig(IrsMode mode, IrsResolutio
         break;
     }
 
-    // Restart feature
     if (is_enabled) {
         DisableIrs();
         return EnableIrs();
@@ -207,7 +206,6 @@ Common::Input::DriverResult IrsProtocol::WriteRegistersStep1() {
     do {
         result = SendSubCommand(SubCommand::SET_MCU_CONFIG, request_data, output);
 
-        // First time we need to set the report mode
         if (result == Common::Input::DriverResult::Success && tries == 0) {
             result = SendMCUCommand(SubCommand::SET_REPORT_MODE, mcu_request);
         }
@@ -299,4 +297,4 @@ bool IrsProtocol::IsEnabled() const {
     return is_enabled;
 }
 
-} // namespace InputCommon::Joycon
+}

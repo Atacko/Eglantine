@@ -18,7 +18,7 @@
 namespace Shader::IR {
 class Inst;
 class Value;
-} // namespace Shader::IR
+}
 
 namespace Shader::Backend::GLASM {
 
@@ -107,7 +107,6 @@ public:
     void FreeReg(Register reg);
 
     void InvalidateConditionCodes() {
-        // This does nothing for now
     }
 
     [[nodiscard]] size_t NumUsedRegisters() const noexcept {
@@ -122,10 +121,8 @@ public:
         return register_use.none() && long_register_use.none();
     }
 
-    /// Returns true if the instruction is expected to be aliased to another
     static bool IsAliased(const IR::Inst& inst);
 
-    /// Returns the underlying value out of an alias sequence
     static IR::Inst& AliasInst(IR::Inst& inst);
 
 private:
@@ -179,7 +176,7 @@ auto FormatTo(FormatContext& ctx, Id id) {
     }
 }
 
-} // namespace Shader::Backend::GLASM
+}
 
 template <>
 struct fmt::formatter<Shader::Backend::GLASM::Id> {

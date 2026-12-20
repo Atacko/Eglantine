@@ -155,7 +155,7 @@ void WriteTextureResultsU32(TranslatorVisitor& v, u32 dest, u32 second_dest, u32
     }
 }
 
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::TEX(const Instruction& insn) {
     const u32 opcode = insn.Bits(0, 12);
@@ -177,10 +177,8 @@ void TranslatorVisitor::TEX(const Instruction& insn) {
     const bool has_lod = lod == 2U || lod == 3U || lod == 6U || lod == 7U;
     const u32 count = coordinates + handle_slot + (has_lod ? 1U : 0U) + (offsets ? 1U : 0U) +
                       (depth_compare ? 1U : 0U);
-    const u32 in_a = opcode == 0x361U && !insn.Bits(60, 1) ? coordinates
-                     : count <= 4U                         ? (count + 1U) / 2U
-                     : opcode == 0x361U                    ? coordinates
-                                                           : 4U;
+    const bool packed = insn.Bits(60, 1) != 0U && count <= 4U;
+    const u32 in_a = packed ? (count + 1U) / 2U : coordinates;
     const auto reg_at = [&](u32 i) -> u32 {
         if (i < in_a) {
             return source_a == 255U ? 255U : source_a + i;
@@ -194,7 +192,12 @@ void TranslatorVisitor::TEX(const Instruction& insn) {
             return TextureDescriptorHandle(insn.Bits(54, 5), insn.Bits(40, 14));
         }
         if (opcode == 0xf60U) {
-            return UR(insn.Bits(40, 6));
+            const u32 handle_register = insn.Bits(40, 6);
+            if (insn.Bits(91, 1) != 0U || handle_register == 63U) {
+                return UR(handle_register);
+            }
+            return ir.BitwiseOr(ir.BitwiseAnd(UR(handle_register), ir.Imm32(0xfffffU)),
+                                ir.ShiftLeftLogical(UR(handle_register + 1U), ir.Imm32(20U)));
         }
         return R(reg_at(coordinates));
     }();
@@ -544,4 +547,4 @@ void TranslatorVisitor::TXQ(const Instruction& insn) {
     WriteTextureResultsU32(*this, dest, second_dest, mask, query);
 }
 
-} // namespace Shader::Ampere
+}

@@ -40,13 +40,11 @@ HostRoomWindow::HostRoomWindow(QWidget* parent, QStandardItemModel* list,
       ui(std::make_unique<Ui::HostRoom>()), announce_multiplayer_session(session), system{system_} {
     ui->setupUi(this);
 
-    // set up validation for all of the fields
     ui->room_name->setValidator(validation.GetRoomName());
     ui->username->setValidator(validation.GetNickname());
     ui->port->setValidator(validation.GetPort());
     ui->port->setPlaceholderText(QString::number(Network::DefaultRoomPort));
 
-    // Create a proxy to the game list to display the list of preferred games
     game_list = new QStandardItemModel;
     UpdateGameList(list);
 
@@ -55,14 +53,11 @@ HostRoomWindow::HostRoomWindow(QWidget* parent, QStandardItemModel* list,
     proxy->sort(0, Qt::AscendingOrder);
     ui->game_list->setModel(proxy);
 
-    // Connect all the widgets to the appropriate events
     connect(ui->host, &QPushButton::clicked, this, &HostRoomWindow::Host);
 
-    // Restore the settings:
     ui->username->setText(
         QString::fromStdString(UISettings::values.multiplayer_room_nickname.GetValue()));
     if (ui->username->text().isEmpty() && !Settings::values.eden_username.GetValue().empty()) {
-        // Use Eden Web Service user name as nickname by default
         ui->username->setText(QString::fromStdString(Settings::values.eden_username.GetValue()));
     }
     ui->room_name->setText(
@@ -183,10 +178,8 @@ void HostRoomWindow::Host() {
                 return;
             }
         }
-        // Start the announce session if they chose Public
         if (is_public) {
             if (auto session = announce_multiplayer_session.lock()) {
-                // Register the room first to ensure verify_uid is present when we connect
                 WebService::WebResult result = session->Register();
                 if (result.result_code != WebService::WebResult::Code::Success) {
                     QMessageBox::warning(
@@ -224,11 +217,9 @@ void HostRoomWindow::Host() {
             }
         }
 #endif
-        // TODO: Check what to do with this
         member->Join(ui->username->text().toStdString(), "127.0.0.1", port, 0,
                      Network::NoPreferredIP, password, token);
 
-        // Store settings
         UISettings::values.multiplayer_room_nickname = ui->username->text().toStdString();
         UISettings::values.multiplayer_room_name = ui->room_name->text().toStdString();
         UISettings::values.multiplayer_game_id =
@@ -252,7 +243,6 @@ void HostRoomWindow::Host() {
 QVariant ComboBoxProxyModel::data(const QModelIndex& idx, int role) const {
     if (role != Qt::DisplayRole) {
         auto val = QSortFilterProxyModel::data(idx, role);
-        // If its the icon, shrink it to 16x16
         if (role == Qt::DecorationRole)
             val = val.value<QImage>().scaled(16, 16, Qt::KeepAspectRatio);
         return val;

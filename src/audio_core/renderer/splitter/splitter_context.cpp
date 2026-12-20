@@ -4,10 +4,16 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <array>
+#include <vector>
+
+#include <fmt/format.h>
+
 #include "audio_core/common/audio_renderer_parameter.h"
 #include "audio_core/common/workbuffer_allocator.h"
 #include "audio_core/renderer/behavior/behavior_info.h"
 #include "audio_core/renderer/splitter/splitter_context.h"
+#include "common/savestate/archive.h"
 #include "common/alignment.h"
 
 namespace AudioCore::Renderer {
@@ -137,10 +143,6 @@ u32 SplitterContext::UpdateInfo(const u8* input, u32 offset, const u32 splitter_
 
 u32 SplitterContext::UpdateData(const u8* input, u32 offset, const u32 count) {
     for (u32 i = 0; i < count; i++) {
-        // Version selection based on feature flags:
-        // - REV12: integer biquad params (Version2a)
-        // - REV15: float coeff/biquad v2b
-        // - older: no biquad fields
         if (!splitter_biquad_param_supported) {
             const auto* data_header =
                 reinterpret_cast<const SplitterDestinationData::InParameter*>(input + offset);
@@ -159,7 +161,6 @@ u32 SplitterContext::UpdateData(const u8* input, u32 offset, const u32 count) {
             splitter_destinations[data_header->id].Update(modified_params);
             offset += sizeof(SplitterDestinationData::InParameter);
         } else if (!splitter_float_coeff_supported) {
-            // Version 2a: struct contains legacy fixed-point biquad filter fields (REV12+)
             const auto* data_header_v2a =
                 reinterpret_cast<const SplitterDestinationData::InParameterVersion2a*>(input +
                                                                                        offset);
@@ -171,7 +172,6 @@ u32 SplitterContext::UpdateData(const u8* input, u32 offset, const u32 count) {
                 continue;
             }
 
-            // Map common fields to the base format
             SplitterDestinationData::InParameter mapped{};
             mapped.magic = data_header_v2a->magic;
             mapped.id = data_header_v2a->id;
@@ -184,13 +184,11 @@ u32 SplitterContext::UpdateData(const u8* input, u32 offset, const u32 count) {
             auto& destination = splitter_destinations[data_header_v2a->id];
             destination.Update(mapped);
 
-            // Convert legacy fixed-point biquad params into float representation
             auto biquad_filters = destination.GetBiquadFilters();
             for (size_t filter_idx = 0; filter_idx < MaxBiquadFilters; filter_idx++) {
                 const auto& legacy = data_header_v2a->biquad_filters[filter_idx];
                 auto& out = biquad_filters[filter_idx];
                 out.enabled = legacy.enabled;
-                // s16 fixed-point scale: use Q14 like voices (b and a are s16, 1.0 ~= 1<<14)
                 constexpr float scale = 1.0f / static_cast<float>(1 << 14);
                 out.numerator[0] = static_cast<float>(legacy.b[0]) * scale;
                 out.numerator[1] = static_cast<float>(legacy.b[1]) * scale;
@@ -201,7 +199,6 @@ u32 SplitterContext::UpdateData(const u8* input, u32 offset, const u32 count) {
 
             offset += static_cast<u32>(sizeof(SplitterDestinationData::InParameterVersion2a));
         } else {
-            // Version 2b: struct contains extra biquad filter fields with float coeffs
             const auto* data_header_v2b =
                 reinterpret_cast<const SplitterDestinationData::InParameterVersion2b*>(input +
                                                                                        offset);
@@ -213,7 +210,6 @@ u32 SplitterContext::UpdateData(const u8* input, u32 offset, const u32 count) {
                 continue;
             }
 
-            // Map common fields to the old format
             SplitterDestinationData::InParameter mapped{};
             mapped.magic = data_header_v2b->magic;
             mapped.id = data_header_v2b->id;
@@ -223,11 +219,9 @@ u32 SplitterContext::UpdateData(const u8* input, u32 offset, const u32 count) {
             mapped.reset_prev_volume =
                 splitter_prev_volume_reset_supported ? data_header_v2b->reset_prev_volume : false;
 
-            // Store biquad filters from V2b (REV15+)
             auto& destination = splitter_destinations[data_header_v2b->id];
             destination.Update(mapped);
 
-            // Copy biquad filter parameters
             auto biquad_filters = destination.GetBiquadFilters();
             for (size_t filter_idx = 0; filter_idx < MaxBiquadFilters; filter_idx++) {
                 biquad_filters[filter_idx] = data_header_v2b->biquad_filters[filter_idx];
@@ -302,4 +296,133 @@ u64 SplitterContext::CalcWorkBufferSize(const BehaviorInfo& behavior,
     return size;
 }
 
-} // namespace AudioCore::Renderer
+namespace {
+struct SavedSplitter {
+    u32 sample_rate;
+    u32 destination_count;
+    u32 channel_count;
+    s32 first_destination;
+    u8 has_new_connection;
+    u8 reserved[7];
+};
+struct SavedDestination {
+    s32 destination_id;
+    s32 next;
+    std::array<f32, MaxMixBuffers> mix_volumes;
+    std::array<f32, MaxMixBuffers> prev_mix_volumes;
+    std::array<SplitterDestinationData::BiquadFilterParameter2, MaxBiquadFilters> biquad_filters;
+    u8 in_use;
+    u8 need_update;
+    u8 reserved[6];
+};
+}
+
+void SplitterContext::CaptureForSaveState(Common::SaveState::Archive& ar) const {
+    const auto index_of = [this](const SplitterDestinationData* d) -> s32 {
+        return d == nullptr ? -1 : static_cast<s32>(d - splitter_destinations);
+    };
+    std::vector<SavedSplitter> infos;
+    for (s32 i = 0; i < info_count; ++i) {
+        const auto& info = splitter_infos[i];
+        infos.push_back({info.sample_rate, info.destination_count, info.channel_count,
+                         index_of(info.destinations), u8(info.has_new_connection), {}});
+    }
+    std::vector<SavedDestination> destinations;
+    for (s32 i = 0; i < destinations_count; ++i) {
+        const auto& d = splitter_destinations[i];
+        destinations.push_back({d.destination_id, index_of(d.next), d.mix_volumes,
+                                d.prev_mix_volumes, d.biquad_filters, u8(d.in_use),
+                                u8(d.need_update), {}});
+    }
+    ar.Do(infos);
+    ar.Do(destinations);
+}
+
+bool SplitterContext::RestoreForSaveState(Common::SaveState::Archive& ar, s32 mix_count,
+                                          std::string& error, bool apply) {
+    std::vector<SavedSplitter> infos;
+    std::vector<SavedDestination> destinations;
+    ar.Do(infos);
+    ar.Do(destinations);
+    if (!ar.Ok()) {
+        error = "splitter data is damaged";
+        return false;
+    }
+    if (ar.Remaining() != 0) {
+        error = "routing data has trailing bytes";
+        return false;
+    }
+    if (info_count < 0 || destinations_count < 0 ||
+        infos.size() != static_cast<size_t>(info_count) ||
+        destinations.size() != static_cast<size_t>(destinations_count)) {
+        error = fmt::format("{} splitters and {} destinations saved, this renderer has {} and {}",
+                            infos.size(), destinations.size(), info_count, destinations_count);
+        return false;
+    }
+    const auto valid = [this](s32 index) { return index >= -1 && index < destinations_count; };
+    for (const auto& info : infos) {
+        if (!valid(info.first_destination)) {
+            error = "a splitter links to a destination out of range";
+            return false;
+        }
+        if (info.destination_count > static_cast<u32>(destinations_count)) {
+            error = "a splitter names more destinations than exist";
+            return false;
+        }
+    }
+    for (const auto& d : destinations) {
+        if (!valid(d.next)) {
+            error = "a splitter destination links out of range";
+            return false;
+        }
+        if (d.destination_id != UnusedMixId &&
+            (d.destination_id < 0 || d.destination_id >= mix_count)) {
+            error = "a splitter destination names a mix out of range";
+            return false;
+        }
+    }
+    std::vector<u8> visit_state(destinations.size(), 0);
+    for (s32 start = 0; start < destinations_count; ++start) {
+        s32 i = start;
+        while (i >= 0 && visit_state[i] == 0) {
+            visit_state[i] = 1;
+            i = destinations[i].next;
+        }
+        if (i >= 0 && visit_state[i] == 1) {
+            error = "a splitter destination chain loops";
+            return false;
+        }
+        for (s32 j = start; j >= 0 && visit_state[j] == 1; j = destinations[j].next) {
+            visit_state[j] = 2;
+        }
+    }
+    if (!apply) {
+        return true;
+    }
+    const auto at = [this](s32 index) {
+        return index < 0 ? nullptr : &splitter_destinations[index];
+    };
+    for (s32 i = 0; i < info_count; ++i) {
+        auto& info = splitter_infos[i];
+        const auto& saved = infos[i];
+        info.sample_rate = saved.sample_rate;
+        info.destination_count = saved.destination_count;
+        info.channel_count = saved.channel_count;
+        info.destinations = at(saved.first_destination);
+        info.has_new_connection = saved.has_new_connection != 0;
+    }
+    for (s32 i = 0; i < destinations_count; ++i) {
+        auto& d = splitter_destinations[i];
+        const auto& saved = destinations[i];
+        d.destination_id = saved.destination_id;
+        d.next = at(saved.next);
+        d.mix_volumes = saved.mix_volumes;
+        d.prev_mix_volumes = saved.prev_mix_volumes;
+        d.biquad_filters = saved.biquad_filters;
+        d.in_use = saved.in_use != 0;
+        d.need_update = saved.need_update != 0;
+    }
+    return true;
+}
+
+}

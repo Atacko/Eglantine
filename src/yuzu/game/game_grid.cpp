@@ -18,6 +18,7 @@
 #include "yuzu/game/common.h"
 #include "yuzu/game/game_card.h"
 #include "yuzu/game/game_grid.h"
+#include "yuzu/game/flat_game_list.h"
 
 namespace {
 constexpr int AppearanceDurationMs = 220;
@@ -32,7 +33,7 @@ int MinimumCellWidth() {
                                  : width_margin;
     return item_width + margin;
 }
-} // namespace
+}
 
 GameGrid::GameGrid(QWidget* parent) : QListView{parent} {
     m_gameCard = new GameCard(this);
@@ -179,6 +180,9 @@ void GameGrid::AnimateCardPositions() {
         return;
     }
     doItemsLayout();
+    motions.removeIf([this](const CardMotion& item) {
+        return !item.index.isValid() || isRowHidden(item.index.row());
+    });
     bool changed = false;
     QSet<QPersistentModelIndex> captured;
     for (auto& item : motions) {
@@ -243,7 +247,7 @@ void GameGrid::mousePressEvent(QMouseEvent* event) {
     QListView::mousePressEvent(event);
 }
 
-void GameGrid::SetModel(GameListModel* model) {
+void GameGrid::SetModel(GameListModel* source, FlatGameList* model) {
     QListView::setModel(model);
     const auto clear_appearances = [this] {
         appearance_timer.stop();
@@ -255,18 +259,24 @@ void GameGrid::SetModel(GameListModel* model) {
         clear_appearances();
         CaptureCardPositions();
     });
-    connect(model, &QAbstractItemModel::layoutChanged, this, [this] {
+    connect(model, &QAbstractItemModel::layoutChanged, this, [this, model] {
+        ApplyFilter(filter_text, model);
         AnimateCardPositions();
     });
-    connect(model, &GameListModel::PopulatingStarted, this, [this] {
+    connect(source, &GameListModel::PopulatingStarted, this, [this] {
         populating = true;
         appearance_timer.stop();
         appearance_times.clear();
         appearance_clock.start();
     });
-    connect(model, &GameListModel::PopulatingCompleted, this, [this] { populating = false; });
+    connect(source, &GameListModel::PopulatingCompleted, this, [this] { populating = false; });
     connect(model, &QAbstractItemModel::rowsInserted, this,
             [this, model](const QModelIndex& parent, int first, int last) {
+                if (!parent.isValid() && !filter_text.isEmpty()) {
+                    for (int row = first; row <= last; ++row) {
+                        setRowHidden(row, !Yuzu::FilterMatches(filter_text, model->index(row, 0)));
+                    }
+                }
                 if (!populating || !isVisible() || parent != rootIndex()) {
                     return;
                 }
@@ -279,22 +289,34 @@ void GameGrid::SetModel(GameListModel* model) {
                 }
                 viewport()->update();
             });
+    connect(model, &QAbstractItemModel::modelReset, this,
+            [this, model] { ApplyFilter(filter_text, model); });
     UpdateIconSize();
 }
 
-void GameGrid::ApplyFilter(const QString& edit_filter_text, GameListModel* model) {
-    int row_count = model->rowCount();
-
+void GameGrid::ApplyFilter(const QString& edit_filter_text, QAbstractItemModel* model,
+                           bool animate) {
+    filter_text = edit_filter_text;
+    const int row_count = model->rowCount();
+    QVector<bool> hidden;
+    hidden.reserve(row_count);
+    bool changed = false;
     for (int i = 0; i < row_count; ++i) {
-        QStandardItem* item = model->item(i, 0);
-        if (!item)
-            continue;
-
-        if (Yuzu::FilterMatches(edit_filter_text, item)) {
-            setRowHidden(i, false);
-        } else {
-            setRowHidden(i, true);
+        const QModelIndex item = model->index(i, 0);
+        const bool hide = item.isValid() && !Yuzu::FilterMatches(edit_filter_text, item);
+        hidden.push_back(hide);
+        changed |= isRowHidden(i) != hide;
+    }
+    if (animate && changed) {
+        CaptureCardPositions();
+    }
+    for (int i = 0; i < row_count; ++i) {
+        if (isRowHidden(i) != hidden[i]) {
+            setRowHidden(i, hidden[i]);
         }
+    }
+    if (animate && changed) {
+        AnimateCardPositions();
     }
 }
 
@@ -304,7 +326,6 @@ void GameGrid::UpdateIconSize() {
     int heightMargin = 0;
 
     if (UISettings::values.show_game_name) {
-        // Room for the card's margins and two title lines, in the font GameCard draws them in.
         QFont title_font = font();
         title_font.setBold(true);
         title_font.setPixelSize(

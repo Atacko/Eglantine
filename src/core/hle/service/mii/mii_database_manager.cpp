@@ -31,7 +31,6 @@ Result DatabaseManager::MountSaveData() {
                               "system/save/8000000000000031";
         }
 
-        // mount point should be "mii:"
 
         if (!Common::FS::CreateDirs(system_save_dir)) {
             return ResultUnknown;
@@ -68,7 +67,6 @@ Result DatabaseManager::Initialize(DatabaseSessionMetadata& metadata, bool& is_d
     }
 
     if (is_database_broken) {
-        // Dragons happen here for simplicity just clean the database
         LOG_ERROR(Service_Mii, "Mii database is corrupted");
         database.CleanDatabase();
         return ResultUnknown;
@@ -105,7 +103,6 @@ u32 DatabaseManager::GetCount(const DatabaseSessionMetadata& metadata) const {
         return database_size;
     }
 
-    // Special mii can't be used. Skip those.
 
     u32 mii_count{};
     for (std::size_t index = 0; index < database_size; ++index) {
@@ -126,8 +123,6 @@ void DatabaseManager::Get(StoreData& out_store_data, std::size_t index,
         return;
     }
 
-    // The index refeers to the mii index without special mii.
-    // Search on the database until we find it
 
     u32 virtual_index = 0;
     const u32 database_size = database.GetDatabaseLength();
@@ -143,7 +138,6 @@ void DatabaseManager::Get(StoreData& out_store_data, std::size_t index,
         virtual_index++;
     }
 
-    // This function doesn't fail. It returns the first mii instead
     out_store_data = database.Get(0);
 }
 
@@ -204,8 +198,6 @@ Result DatabaseManager::FindIndex(const DatabaseSessionMetadata& metadata, u32& 
         return ResultSuccess;
     }
 
-    // The index refeers to the mii index without special mii.
-    // Search on the database until we find it
 
     for (std::size_t i = 0; i <= index; ++i) {
         const auto& store_data = database.Get(i);
@@ -345,7 +337,6 @@ Result DatabaseManager::Append(DatabaseSessionMetadata& metadata, const CharInfo
     u32 index{};
     StoreData store_data{};
 
-    // Loop until the mii we created is not on the database
     do {
         store_data.BuildWithCharInfo(char_info);
     } while (database.GetIndexByCreatorId(index, store_data.GetCreateId()));
@@ -374,7 +365,6 @@ Result DatabaseManager::DestroyFile(DatabaseSessionMetadata& metadata) {
 
 Result DatabaseManager::DeleteFile() {
     const bool result = Common::FS::RemoveFile(system_save_dir / DbFileName);
-    // TODO: Return proper FS error here
     return result ? ResultSuccess : ResultUnknown;
 }
 
@@ -386,7 +376,6 @@ void DatabaseManager::Format(DatabaseSessionMetadata& metadata) {
 }
 
 Result DatabaseManager::SaveDatabase() {
-    // TODO: Replace unknown error codes with proper FS error codes when available
 
     if (!Common::FS::Exists(system_save_dir / DbFileName)) {
         if (!Common::FS::NewFile(system_save_dir / DbFileName)) {
@@ -420,4 +409,4 @@ Result DatabaseManager::SaveDatabase() {
     return ResultSuccess;
 }
 
-} // namespace Service::Mii
+}

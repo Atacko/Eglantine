@@ -124,7 +124,6 @@ TEST_CASE("Ampere I2F keeps unsigned 16-bit sources unsigned", "[video_core][amp
 }
 
 TEST_CASE("Ampere I2F converts 16-bit uniform sources", "[video_core][ampere]") {
-    // Star Fox's graphics shader: I2F.F32.U16 R2, UR4.
     std::array<Instruction, 7> code{{
         PTR0,
         PTR1,
@@ -139,7 +138,6 @@ TEST_CASE("Ampere I2F converts 16-bit uniform sources", "[video_core][ampere]") 
     CHECK(HasOpcode(unsigned_lower, Shader::IR::Opcode::BitFieldUExtract));
     CHECK(HasOpcode(unsigned_lower, Shader::IR::Opcode::ConvertF32U32));
 
-    // Upper half selector (bits 60..61 == 1)
     Instruction upper_inst{{0x00047d06, 0x10000004, 0x08101000, 0x000ef000}};
     code[4] = upper_inst;
     code[5] = StoreAt(4, 0);
@@ -148,11 +146,9 @@ TEST_CASE("Ampere I2F converts 16-bit uniform sources", "[video_core][ampere]") 
     CHECK(HasOpcode(upper_half, Shader::IR::Opcode::BitFieldUExtract));
     CHECK(HasOpcode(upper_half, Shader::IR::Opcode::ConvertF32U32));
 
-    // Selector 2 out of range for 16-bit source
     upper_inst.words[1] = 0x20000004;
     REQUIRE_FALSE(static_cast<bool>(AnalyzeProgram(std::array{upper_inst, EXIT})));
 
-    // Signed 16-bit uniform source
     Instruction signed_inst{{0x00027d06, 0x00000004, 0x08101400, 0x000e6200}};
     code[4] = signed_inst;
     code[5] = StoreAt(2, 0);
@@ -161,9 +157,8 @@ TEST_CASE("Ampere I2F converts 16-bit uniform sources", "[video_core][ampere]") 
     CHECK(HasOpcode(signed_prog, Shader::IR::Opcode::BitFieldSExtract));
     CHECK(HasOpcode(signed_prog, Shader::IR::Opcode::ConvertF32S32));
 
-    // UR64 out of range
     signed_inst.words[1] = 64;
     REQUIRE_FALSE(static_cast<bool>(AnalyzeProgram(std::array{signed_inst, EXIT})));
 }
 
-} // namespace
+}

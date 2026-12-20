@@ -92,9 +92,6 @@ struct EnumMetadata {
         return (std::vector<std::pair<std::string_view, NAME>>{PAIR(NAME, __VA_ARGS__)}).back().second; \
     }
 
-// AudioEngine must be specified discretely due to having existing but slightly different
-// canonicalizations
-// TODO (lat9nq): Remove explicit definition of AudioEngine/sink_id
 enum class AudioEngine : u32 { Auto, Cubeb, Sdl3, Null, };
 template<>
 inline std::vector<std::pair<std::string_view, AudioEngine>> EnumMetadata<AudioEngine>::Canonicalizations() {
@@ -105,7 +102,6 @@ inline std::vector<std::pair<std::string_view, AudioEngine>> EnumMetadata<AudioE
         {"null", AudioEngine::Null},
     };
 }
-/// @brief This is just a sufficiently large number that is more than the number of other enums declared here
 template<>
 inline u32 EnumMetadata<AudioEngine>::Index() {
     return 100;
@@ -120,8 +116,6 @@ inline AudioEngine EnumMetadata<AudioEngine>::GetLast() {
 }
 
 ENUM(AudioMode, Mono, Stereo, Surround);
-//static_assert(EnumMetadata<AudioMode>::GetFirst() == AudioMode::Mono);
-//static_assert(EnumMetadata<AudioMode>::GetLast() == AudioMode::Surround);
 
 ENUM(Language, Japanese, EnglishAmerican, French, German, Italian, Spanish, Chinese, Korean, Dutch,
      Portuguese, Russian, Taiwanese, EnglishBritish, FrenchCanadian, SpanishLatin,
@@ -141,7 +135,7 @@ ENUM(RendererBackend, OpenGL_GLSL, Vulkan, Null, OpenGL_GLASM, OpenGL_SPIRV);
 ENUM(GpuAccuracy, Low, High);
 ENUM(DmaAccuracy, Default, Unsafe, Safe);
 ENUM(GpuFenceBehavior, Default, Immediate, Balanced, Accurate);
-ENUM(CpuBackend, Dynarmic, Nce);
+ENUM(CpuBackend, Dynarmic, Nce, ScarletNx);
 ENUM(CpuAccuracy, Auto, Accurate, Unsafe, Paranoid, Debugging);
 ENUM(CpuClock, Normal, Boost, Overclock)
 ENUM(MemoryLayout, Memory_4Gb, Memory_6Gb, Memory_8Gb, Memory_10Gb, Memory_12Gb);
@@ -149,6 +143,7 @@ ENUM(ConfirmStop, Ask_Always, Ask_Based_On_Game, Ask_Never);
 ENUM(FullscreenMode, Borderless, Exclusive);
 ENUM(NvdecEmulation, Off, Cpu, Gpu);
 ENUM(ResolutionSetup, Res1_4X, Res1_2X, Res3_4X, Res1X, Res5_4X, Res3_2X, Res2X, Res3X, Res4X, Res5X, Res6X, Res7X, Res8X);
+ENUM(Nx2RenderTarget, Legacy, Target720p, Target1080p, Target1440p, Target2160p);
 ENUM(ScalingFilter, NearestNeighbor, Bilinear, Bicubic, Gaussian, Lanczos, ScaleForce, Fsr, Area, ZeroTangent, BSpline, Mitchell, Spline1, Mmpx, Sgsr, SgsrEdge, Fsr3);
 ENUM(AntiAliasing, None, Fxaa, Smaa);
 ENUM(DlssQuality, Performance, Balanced, Quality, DLAA);
@@ -167,7 +162,6 @@ ENUM(GameListMode, TreeView, GridView, CarouselView);
 ENUM(SpeedMode, Standard, Turbo, Slow);
 ENUM(FrameGenType, Lsfg, Fsr3);
 ENUM(GraphicsPath, Hle, Emulated);
-// VTX-HLE upscaler choices (video_core/upscaler.h); no setting selects one yet, the replay uses Auto.
 ENUM(Upscaler, Auto, Game, Fsr, Bilinear, Dlss, Dlaa);
 ENUM(ColdHintMode, Off, WhenRamIsLow, Always);
 ENUM(MeshShaderMode, Auto, Native, ComputeFallback);
@@ -191,7 +185,7 @@ inline Type ToEnum(const std::string& canonicalization) {
             return value;
     return {};
 }
-} // namespace Settings
+}
 
 #undef ENUM
 #undef PAIR

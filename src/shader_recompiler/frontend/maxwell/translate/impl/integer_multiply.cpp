@@ -74,7 +74,7 @@ void IMAD(TranslatorVisitor& v, u64 insn, const IR::U32& b, const IR::U32& c) {
     v.X(op.dest, v.ir.IAdd(product, c));
 }
 
-} // namespace
+}
 
 void TranslatorVisitor::IMUL_reg(u64 insn) {
     IMUL(*this, insn, GetReg20(insn), false);
@@ -108,4 +108,4 @@ void TranslatorVisitor::IMAD_imm(u64 insn) {
     IMAD(*this, insn, GetImm20(insn), GetReg39(insn));
 }
 
-} // namespace Shader::Maxwell
+}

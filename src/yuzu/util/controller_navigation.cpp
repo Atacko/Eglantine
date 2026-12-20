@@ -60,7 +60,6 @@ void ControllerNavigation::ControllerUpdateButton() {
 
     for (std::size_t i = 0; i < player1_buttons.size(); ++i) {
         const bool button = player1_buttons[i].value || handheld_buttons[i].value;
-        // Trigger only once
         button_values[i].locked = button == button_values[i].value;
         button_values[i].value = button;
     }
@@ -106,7 +105,6 @@ void ControllerNavigation::ControllerUpdateStick() {
             .up = player1_sticks[i].up || handheld_sticks[i].up,
             .down = player1_sticks[i].down || handheld_sticks[i].down,
         };
-        // Trigger only once
         if (stick.down != stick_values[i].down || stick.left != stick_values[i].left ||
             stick.right != stick_values[i].right || stick.up != stick_values[i].up) {
             update = true;

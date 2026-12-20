@@ -19,6 +19,7 @@
 #include <QAbstractButton>
 #include <QCheckBox>
 #include <QPushButton>
+#include <QScreen>
 #include <QSignalBlocker>
 #include <QString>
 #include <QTimer>
@@ -105,11 +106,19 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
     }
 
     LoadConfiguration();
+    applied_settings = CaptureState();
+
+    if (UISettings::values.game_properties_size.isValid()) {
+        resize(UISettings::values.game_properties_size);
+    }
+    if (const QScreen* current_screen = parent ? parent->screen() : screen()) {
+        const int available_height = std::max(1, current_screen->availableGeometry().height() - 64);
+        resize(width(), std::min(height(), available_height));
+    }
 }
 
 ConfigurePerGame::~ConfigurePerGame() {
-    // Deleting the tab pages makes the tab widget switch tabs; don't run the handler on a
-    // half-destroyed dialog.
+    UISettings::values.game_properties_size = size();
     ui->tabWidget->blockSignals(true);
 }
 
@@ -159,7 +168,6 @@ void ConfigurePerGame::ApplyRecommendedSettings(const std::set<std::string>& key
     if (preset == nullptr || keys.empty() || system.IsPoweredOn()) {
         return;
     }
-    // Keep the edits made in the other tabs, then rebuild them to show the new values.
     ApplySettingTabs();
     Settings::SetRecommendedSettings(Settings::values, *preset, false, &keys);
 
@@ -194,6 +202,33 @@ void ConfigurePerGame::ApplyConfiguration() {
     Settings::LogSettings();
 
     game_config->SaveAllValues();
+
+    Settings::SettingsSnapshot current = CaptureState();
+    const Settings::RestartChanges changes = Settings::CompareSettings(applied_settings, current);
+    applied_settings = std::move(current);
+    RequestRestart(changes);
+}
+
+Settings::SettingsSnapshot ConfigurePerGame::CaptureState() const {
+    return Settings::CaptureSettings({&Settings::values.linkage, &UISettings::values.linkage});
+}
+
+void ConfigurePerGame::RequestRestart(const Settings::RestartChanges& changes) {
+    if (!changes.RequiresAnyRestart()) {
+        return;
+    }
+    const auto choice =
+        ConfigurationShared::AskRestart(this, changes, system.IsPoweredOn());
+    if (choice == ConfigurationShared::RestartChoice::Emulator) {
+        emit RestartEmulatorRequested();
+    } else if (choice == ConfigurationShared::RestartChoice::Game) {
+        emit RestartGameRequested();
+    } else {
+        return;
+    }
+    if (isVisible()) {
+        reject();
+    }
 }
 
 void ConfigurePerGame::changeEvent(QEvent* event) {
@@ -215,8 +250,6 @@ void ConfigurePerGame::HandleApplyButtonClicked() {
 
 void ConfigurePerGame::LoadFromFile(FileSys::VirtualFile file_) {
     file = std::move(file_);
-    // Which graphics path the game gets decides what the Graphics pages grey out: VTX-HLE only
-    // exists for Switch 2 programs, and a running game keeps the path it started on.
     ConfigurationShared::VtxHleGrey& vtx_hle = builder->VtxHle();
     vtx_hle.SetSwitch2Program(Loader::IsSwitch2Program(file, title_id, 0));
     vtx_hle.SetTargetIsRunningGame(system.IsPoweredOn() &&

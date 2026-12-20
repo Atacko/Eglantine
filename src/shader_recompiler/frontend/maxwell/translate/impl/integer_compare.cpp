@@ -26,7 +26,7 @@ void ICMP(TranslatorVisitor& v, u64 insn, const IR::U32& src_a, const IR::U32& o
 
     v.X(icmp.dest_reg, result);
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::ICMP_reg(u64 insn) {
     ICMP(*this, insn, GetReg20(insn), GetReg39(insn));
@@ -44,4 +44,4 @@ void TranslatorVisitor::ICMP_imm(u64 insn) {
     ICMP(*this, insn, GetImm20(insn), GetReg39(insn));
 }
 
-} // namespace Shader::Maxwell
+}

@@ -84,7 +84,6 @@ QPushButton* Widget::CreateRestoreGlobalButton(bool using_global, QWidget* paren
     restore_button->setObjectName(QStringLiteral("RestoreButton%1").arg(restore_button_count));
     restore_button->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
 
-    // Workaround for dark theme causing min-width to be much larger than 0
     restore_button->setStyleSheet(
         QStringLiteral("QAbstractButton#%1 { min-width: 0px }").arg(restore_button->objectName()));
 
@@ -165,16 +164,43 @@ QWidget* Widget::CreateCombobox(std::function<std::string()>& serializer,
         return -1;
     };
 
+    const bool nx2_target = type == Settings::EnumMetadata<Settings::Nx2RenderTarget>::Index();
+    const auto legacy = static_cast<u32>(Settings::Nx2RenderTarget::Legacy);
+    const auto select_value = [this, find_index, nx2_target](u32 value) {
+        const bool use_multiplier = nx2_target && value == legacy;
+        if (nx2_target) {
+            combobox->setProperty("nx2Legacy", use_multiplier);
+        }
+        if (use_multiplier) {
+            const auto matching = Settings::MatchingNx2RenderTarget(
+                Settings::values.resolution_setup.GetValue(), Settings::IsDockedMode());
+            if (matching) {
+                combobox->setCurrentIndex(find_index(static_cast<u32>(*matching)));
+                return;
+            }
+            combobox->setCurrentIndex(-1);
+            combobox->setPlaceholderText(tr("Existing multiplier"));
+            return;
+        }
+        combobox->setCurrentIndex(find_index(value));
+    };
     const u32 setting_value = std::strtoul(setting.ToString().c_str(), nullptr, 0);
-    combobox->setCurrentIndex(find_index(setting_value));
+    select_value(setting_value);
+    if (nx2_target) {
+        combobox->connect(combobox, QOverload<int>::of(&QComboBox::activated),
+                          [this] { combobox->setProperty("nx2Legacy", false); });
+    }
 
-    serializer = [this]() {
+    serializer = [this, nx2_target]() {
+        if (nx2_target && combobox->property("nx2Legacy").toBool()) {
+            return std::to_string(legacy);
+        }
         return std::to_string(combobox->currentData().toUInt());
     };
 
-    restore_func = [this, find_index]() {
+    restore_func = [this, select_value]() {
         const u32 global_value = std::strtoul(RelevantDefault(setting).c_str(), nullptr, 0);
-        combobox->setCurrentIndex(find_index(global_value));
+        select_value(global_value);
     };
 
     if (!Settings::IsConfiguringGlobal()) {
@@ -520,8 +546,6 @@ void Widget::SetupComponent(const QString& label, std::function<void()>& load_fu
     layout->setContentsMargins(0, 0, 0, 0);
 
     if (other_setting == nullptr) {
-        // A paired setting without the Paired specialization gets a widget of its own, and
-        // several settings can share it, so they must not each save their own checkbox to it
         auto* const paired_setting = setting.PairedSetting();
         if (paired_setting != nullptr &&
             paired_setting->Specialization() == Settings::Specialization::Paired) {
@@ -788,8 +812,6 @@ void Widget::SetUnavailable(const QString& reason, const QString& label_suffix) 
     }
     unavailable = make_unavailable;
 
-    // The controls are the layout's direct widgets; the restore-global button of a custom
-    // configuration is not greyed, it is how a custom value is dropped.
     constexpr const char* was_enabled_property = "vtxHleWasEnabled";
     QLayout* const row = layout();
     for (int index = 0; row != nullptr && index < row->count(); ++index) {
@@ -806,11 +828,9 @@ void Widget::SetUnavailable(const QString& reason, const QString& label_suffix) 
         }
     }
 
-    // The text that names the setting: the label, or the checkbox of a bool.
     const auto retitle = [&](const QString& title, const auto& apply) {
         if (unavailable) {
             available_title = title;
-            // "GPU Mode:" reads "GPU Mode (Emulated GPU only):"
             QString suffixed = title;
             if (suffixed.endsWith(QLatin1Char(':'))) {
                 suffixed.chop(1);
@@ -898,4 +918,4 @@ VtxHleGrey& Builder::VtxHle() const {
     return *vtx_hle;
 }
 
-} // namespace ConfigurationShared
+}
