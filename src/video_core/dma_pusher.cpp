@@ -805,8 +805,7 @@ void DmaPusher::CallMethod(u32 argument) {
             ReportUnboundSubchannel();
             return;
         }
-        if (auto& split = VideoCommon::GpuSplit::Get();
-            split.Active() && split.FrontMacros() &&
+        if (split.Active() && split.FrontMacros() &&
             subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Maxwell3D) {
             auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
             if (maxwell3d->GetNativeMacroEngine().native_turing) {
@@ -877,8 +876,7 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
             ReportUnboundSubchannel();
             return;
         }
-        if (auto& split = VideoCommon::GpuSplit::Get();
-            split.Active() && split.FrontMacros() &&
+        if (split.Active() && split.FrontMacros() &&
             subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Maxwell3D) {
             auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
             if (maxwell3d->GetNativeMacroEngine().native_turing) {

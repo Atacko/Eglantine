@@ -383,7 +383,7 @@ std::array<u32, Maxwell3D::Regs::NUM_REGS> MakeFastDrawParamTable() {
             table[method] |= always;
         }
     }
-    for (const u32 method : {
+    for (const size_t method : {
              MAXWELL3D_REG_INDEX(const_buffer.size),
              MAXWELL3D_REG_INDEX(const_buffer.address_high),
              MAXWELL3D_REG_INDEX(const_buffer.address_low),

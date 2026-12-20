@@ -162,7 +162,7 @@ void KScheduler::OnThreadStart(KernelCore& kernel) {
 }
 
 u64 KScheduler::UpdateHighestPriorityThread(KernelCore& kernel, KThread* highest_thread) {
-    if (KThread* prev_highest_thread = m_state.highest_priority_thread;
+    if (KThread* prev_highest_thread = m_state.highest_priority_thread.load();
         prev_highest_thread != highest_thread) [[likely]] {
         if (prev_highest_thread != nullptr) [[likely]] {
             IncrementScheduledCount(prev_highest_thread);
@@ -186,7 +186,7 @@ u64 KScheduler::UpdateHighestPriorityThread(KernelCore& kernel, KThread* highest
             }
         }
 
-        std::atomic_ref{m_state.highest_priority_thread}.store(highest_thread);
+        m_state.highest_priority_thread.store(highest_thread);
         m_state.needs_scheduling = true;
         return (1ULL << m_core_id);
     } else {
@@ -347,7 +347,7 @@ void KScheduler::ScheduleImpl(KernelCore& kernel) {
     std::atomic_thread_fence(std::memory_order_seq_cst);
 
     KThread* const cur_thread{GetCurrentThreadPointer(kernel)};
-    KThread* highest_priority_thread{m_state.highest_priority_thread};
+    KThread* highest_priority_thread{m_state.highest_priority_thread.load()};
 
     if (m_state.interrupt_task_runnable) {
         highest_priority_thread = nullptr;
@@ -409,7 +409,7 @@ void KScheduler::ScheduleImplFiber(KernelCore& kernel) {
         m_state.needs_scheduling.store(false, std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_seq_cst);
 
-        highest_priority_thread = m_state.highest_priority_thread;
+        highest_priority_thread = m_state.highest_priority_thread.load();
     }
 
     Reload(kernel, highest_priority_thread);
@@ -626,7 +626,7 @@ void KScheduler::YieldWithCoreMigration(KernelCore& kernel) {
 
                 if (KThread* running_on_suggested_core =
                         (suggested_core >= 0)
-                            ? kernel.Scheduler(suggested_core).m_state.highest_priority_thread
+                            ? kernel.Scheduler(suggested_core).m_state.highest_priority_thread.load()
                             : nullptr;
                     running_on_suggested_core != suggested) {
                     if ((suggested->GetPriority() > cur_thread.GetPriority()) ||

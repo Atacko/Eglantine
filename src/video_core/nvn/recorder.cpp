@@ -2585,7 +2585,7 @@ void RebuildStorageIndex(std::span<const u64> words, size_t index_end,
                                                bool allow_unbounded_end,
                                                std::span<const u8> expand_bytes,
                                                std::span<const u8> uniforms_bytes,
-                                               std::optional<u64> expected_last_record) {
+                                               const std::optional<u64>& expected_last_record) {
     const size_t word_count = words_bytes.size() / sizeof(u64);
     const size_t expand_count = expand_bytes.size() / sizeof(u64);
     const size_t uniform_count = uniforms_bytes.size() / sizeof(u64);

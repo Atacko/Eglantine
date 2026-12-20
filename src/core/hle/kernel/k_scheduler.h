@@ -67,7 +67,7 @@ public:
     }
 
     bool HasWork() {
-        const KThread* next = std::atomic_ref{m_state.highest_priority_thread}.load();
+        const KThread* next = m_state.highest_priority_thread.load();
         return !IsIdle() || m_state.needs_scheduling.load() ||
                (next != nullptr && next != m_idle_thread);
     }
@@ -149,7 +149,7 @@ private:
         bool interrupt_task_runnable{false};
         bool should_count_idle{false};
         u64 idle_count{0};
-        KThread* highest_priority_thread{nullptr};
+        std::atomic<KThread*> highest_priority_thread{nullptr};
         void* idle_thread_stack{nullptr};
         std::atomic<KThread*> prev_thread{nullptr};
         KInterruptTaskManager* interrupt_task_manager{nullptr};
