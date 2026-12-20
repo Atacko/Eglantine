@@ -23,6 +23,7 @@ enum : u8 {
     FreshBuffers = 12,
     TerrainTrace = 13,
     SkipMkwMovieUpload = 14,
+    StrictFpContraction = 15,
 };
 
 [[nodiscard]] inline bool Live(bool start_value, u8 knob) {
@@ -40,6 +41,10 @@ inline const bool g_nan_safe_min_max_start = [] {
 
 [[nodiscard]] inline bool FreshBuffersOn() {
     return Live(false, FreshBuffers);
+}
+
+[[nodiscard]] inline bool StrictFpContractionOn() {
+    return Live(false, StrictFpContraction);
 }
 
 }

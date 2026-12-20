@@ -114,12 +114,13 @@ other dynamic state extensions and skip those cases.
 | Item | Status | Detail |
 | --- | --- | --- |
 | Patch pipelines | `verified` on an RX 9070 XT with RADV (Mesa 26.3.2) only | `[nvn][tessellation]`; skips without Vulkan tessellation |
-| Pipeline keys, state, disk cache, GPL, shader refresh | `verified` on the device that ran them; `skipped` without GPL or dynamic state | Only `devices[0]` runs |
+| Pipeline keys, state, disk cache, GPL, shader refresh | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO; `skipped` without GPL or dynamic state | All GPU pipeline tests use the shared device fixture and `EDEN_TEST_VK_DEVICE`; GPL cases opt into `.nvn_hle = true, .nvn_pipeline_library = true` |
+| `GPL: the emulated GPU path ignores nvn_pipeline_library` | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO | Uses the fixture explicit `.graphics_path = Emulated` with `.nvn_pipeline_library = true`, which clears `EDEN_NX2_NVN_HLE` for the device and restores it; passes in a plain `[nvn]` run and with `EDEN_NX2_NVN_HLE=1` | None |
 | `nvn_pipeline_log.*` | `gap` | No test reads the pipeline log output |
 
 ## Known gaps
 
-- Most GPU pipeline tests select the first physical device and skip on missing
+- GPU pipeline tests use the shared device fixture and skip on missing
   capabilities; no automated cross-vendor matrix is stored in this checkout.
 - Shader refresh tests use shortened intervals and do not prove long-running
   60-second UI refresh behavior in a game.

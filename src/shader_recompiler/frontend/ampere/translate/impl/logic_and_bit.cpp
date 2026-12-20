@@ -9,6 +9,10 @@ namespace {
 
 [[nodiscard]] IR::U32 SafeShiftLeft32(IR::IREmitter& ir, const IR::U32& base, const IR::U32& shift,
                                       bool wrap) {
+    if (shift.IsImmediate()) {
+        const u32 amount = wrap ? shift.U32() & 31U : shift.U32();
+        return amount < 32U ? IR::U32{ir.ShiftLeftLogical(base, ir.Imm32(amount))} : ir.Imm32(0U);
+    }
     if (wrap) {
         return ir.ShiftLeftLogical(base, ir.BitwiseAnd(shift, ir.Imm32(31U)));
     }
@@ -18,6 +22,11 @@ namespace {
 
 [[nodiscard]] IR::U32 SafeShiftRight32(IR::IREmitter& ir, const IR::U32& base, const IR::U32& shift,
                                        bool is_signed, bool wrap) {
+    if (shift.IsImmediate() && (wrap || shift.U32() < 32U)) {
+        const IR::U32 amount = ir.Imm32(wrap ? shift.U32() & 31U : shift.U32());
+        return is_signed ? IR::U32{ir.ShiftRightArithmetic(base, amount)}
+                         : IR::U32{ir.ShiftRightLogical(base, amount)};
+    }
     const IR::U32 safe_shift = wrap ? ir.BitwiseAnd(shift, ir.Imm32(31U)) : shift;
     const IR::U32 shifted = is_signed ? IR::U32{ir.ShiftRightArithmetic(base, safe_shift)}
                                       : IR::U32{ir.ShiftRightLogical(base, safe_shift)};

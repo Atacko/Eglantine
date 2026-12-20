@@ -94,6 +94,8 @@ class UniformBindingCollector {
 public:
     UniformBindingCollector(UniformSnapshotScratch& scratch, UniformSnapshotTotals& totals);
     void Add(const RecordHeader* header);
+    void AddStorage(const RecordHeader* header);
+    bool storage{};
 
 private:
     std::vector<UniformBindingRange>& ranges;
@@ -104,6 +106,7 @@ private:
 inline constexpr u64 UNIFORM_SNAPSHOT_MERGE_GAP = 256;
 inline constexpr u64 UNIFORM_SNAPSHOT_MERGE_LIMIT = 64 * 1024;
 inline constexpr u64 UNIFORM_SNAPSHOT_MAX_BINDING = 64 * 1024;
+inline constexpr u64 STORAGE_SNAPSHOT_MAX_BINDING = 1024 * 1024;
 
 void RearmUniformSnapshotPools(UniformSnapshotPools& pools, UniformSnapshotCpuPages& cpu,
                                GuestMemory& memory, std::vector<std::pair<u64, u64>>& runs,

@@ -11,6 +11,8 @@
 #include <fmt/format.h>
 
 #include "common/logging.h"
+#include "video_core/nvn/state_layouts.h"
+#include "video_core/nvn/submit_hashes.h"
 #include "video_core/nvn_draw_probe.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 
@@ -163,7 +165,10 @@ void DrawContext::AppendBindingDump(std::string& text, const PipelineBase& pipe)
             where = "unknown";
             read_guest();
         }
-        text += fmt::format(" bound {:#x}: {}\n", size, where);
+        text += fmt::format(" bound {:#x}: {} [buffer {:#x} + {:#x} range {:#x}]\n", size, where,
+                            static_cast<u64>(reinterpret_cast<uintptr_t>(info->buffer)),
+                            info->offset, info->range);
+        AppendSubmitHash(text, game.address, game.size);
         if (!readable) {
             text += "  (not CPU-readable)\n";
             return;
@@ -392,6 +397,25 @@ void DrawContext::AppendBindingDump(std::string& text, const PipelineBase& pipe)
     }
 }
 
+void DrawContext::AppendSubmitHash(std::string& text, u64 address, u64 size) const {
+    if (submission == nullptr || !submission->submit_hashes || address == 0 || size == 0) {
+        return;
+    }
+    u64 expected = 0;
+    if (!VC::FindSubmitHash(*submission->submit_hashes, address, size, expected)) {
+        text += "  submit hash: not captured (over the per-range cap or unreadable at submit)\n";
+        return;
+    }
+    VC::GuestMemory* memory = impl.guest.load(std::memory_order_acquire);
+    u64 now = 0;
+    if (memory == nullptr || !VC::HashGuestRange(*memory, address, size, now)) {
+        text += fmt::format("  submit hash {:016x}, replay bytes unreadable\n", expected);
+        return;
+    }
+    text += fmt::format("  submit hash {:016x}, replay hash {:016x} {}\n", expected, now,
+                        now == expected ? "SAME" : "CHANGED since submit");
+}
+
 bool DrawContext::ProbeDraw(const PipelineBase& pipe, u32 mode, u32 element_count,
                             const IndexRange* index,
                             const std::array<BufferRef, MAX_VERTEX_STREAMS>& vertex,
@@ -444,8 +468,8 @@ bool DrawContext::ProbeDraw(const PipelineBase& pipe, u32 mode, u32 element_coun
         return skip;
     }
 
-    std::string text = fmt::format("NVN draw dump {} of {}\nhashes:", ticket->index + 1,
-                                   ticket->count);
+    std::string text = fmt::format("NVN draw dump {} of {} (draw {} of this program in its frame)\nhashes:",
+                                   ticket->index + 1, ticket->count, ticket->ordinal);
     for (u32 stage = 0; stage < Probe::StageCount; ++stage) {
         if (info.hashes[stage] != 0) {
             text += fmt::format(" {}={:016x}", StageNames[stage], info.hashes[stage]);
@@ -453,6 +477,50 @@ bool DrawContext::ProbeDraw(const PipelineBase& pipe, u32 mode, u32 element_coun
     }
     text += fmt::format("\nmode={} count={} indexed={} indirect={} mesh={} skipped={}\n", mode,
                         element_count, info.indexed, info.indirect, mesh, skip);
+    if (submission != nullptr) {
+        const u64 completed = impl.completed_seq.load(std::memory_order_acquire);
+        const u64 lag = submission->seq > completed ? submission->seq - completed : 0;
+        text += fmt::format("submission seq {} completed seq {} lag {}; submit hash check {}\n",
+                            submission->seq, completed, lag,
+                            submission->submit_hashes ? "on" : "off (enable submit_hashes)");
+    }
+    const auto describe_target = [&](const char* name, const TargetBinding& target) {
+        if (target.game_ref.texture.serial == 0 && target.ref.texture.serial == 0) {
+            return;
+        }
+        text += fmt::format("{}: game texture {:#x} level {} layer {} -> bound {:#x} level {} "
+                            "layer {}{}",
+                            name, target.game_ref.texture.serial, target.game_ref.texture.level,
+                            target.game_ref.texture.layer, target.ref.texture.serial,
+                            target.ref.texture.level, target.ref.texture.layer,
+                            target.alias ? " (alias)" : "");
+        if (target.texture) {
+            const VC::TextureDesc& desc = target.texture->desc;
+            text += fmt::format(" target {} {}x{}x{} format {:#x} pool {:#x} + {:#x} view_of {:#x}",
+                                desc.target, desc.width, desc.height, desc.depth, desc.format,
+                                desc.pool_serial, desc.pool_offset, desc.view_of);
+        }
+        text += "\n";
+    };
+    for (u32 i = 0; i < color_target_count && i < MAX_COLOR_TARGETS; ++i) {
+        describe_target(fmt::format("color target {}", i).c_str(), color_targets[i]);
+    }
+    describe_target("depth target", depth_target);
+    if (viewports_set != 0) {
+        text += fmt::format("viewport 0: {} {} {}x{}\n", viewports[0].x, viewports[0].y,
+                            viewports[0].width, viewports[0].height);
+        text += fmt::format("depth range 0: {}..{}\n", depth_ranges[0].near_plane,
+                            depth_ranges[0].far_plane);
+    }
+    {
+        const u64 ds = fixed.depth_stencil;
+        using DS = VC::DepthStencilState;
+        text += fmt::format("depth state: test={} write={} func={} relax_equal_lequal={} clamp={} "
+                            "offset_enables={}\n",
+                            DS::DepthTestEnable(ds), DS::DepthWriteEnable(ds), DS::DepthFunc(ds),
+                            Debug::Get().equal_lequal, fixed.depth_clamp,
+                            VC::PolygonState::OffsetEnables(fixed.polygon));
+    }
     text += "Bytes are the CPU view of guest memory when the draw was recorded (the GPU may read a "
             "staged copy or a VRAM mirror instead, see staged= and each binding's placement; it "
             "runs later).\n";
@@ -483,6 +551,7 @@ bool DrawContext::ProbeDraw(const PipelineBase& pipe, u32 mode, u32 element_coun
                             "stride {}: first {} bytes\n",
                             stream.slot, stream.address, stream.size, stream.pool_address,
                             stream.pool_offset, stream.staged, stride, bytes);
+        AppendSubmitHash(text, stream.address, stream.size);
         const u8* data = impl.GuestPointer(stream.address, bytes);
         if (data == nullptr) {
             text += "  (not CPU-readable)\n";
@@ -513,8 +582,9 @@ bool DrawContext::ProbeDraw(const PipelineBase& pipe, u32 mode, u32 element_coun
     }
     if (index) {
         const u32 size = index->type == 0 ? 1 : (index->type == 1 ? 2 : 4);
-        text += fmt::format("index guest {:#x} bytes {:#x} type {} staged={}", index->address,
+        text += fmt::format("index guest {:#x} bytes {:#x} type {} staged={}\n", index->address,
                             index->bytes, index->type, info.index_staged);
+        AppendSubmitHash(text, index->address, index->bytes);
         const u8* data = impl.GuestPointer(index->address, index->bytes);
         if (data != nullptr && index->bytes >= size) {
             const bool restart = fixed.primitive_restart != 0;
@@ -534,19 +604,21 @@ bool DrawContext::ProbeDraw(const PipelineBase& pipe, u32 mode, u32 element_coun
             }
             if (any) {
                 text += fmt::format(
-                    " min {} max {} (bytes needed per stream at max stride {}: {})\n", lo, hi,
+                    "  min {} max {} (bytes needed per stream at max stride {}: {})\n", lo, hi,
                     max_stride, (u64{hi} + 1) * max_stride);
             } else {
-                text += " (no vertex indices)\n";
+                text += "  (no vertex indices)\n";
             }
         } else {
-            text += " (not CPU-readable)\n";
+            text += "  (not CPU-readable)\n";
         }
     }
     AppendBindingDump(text, pipe);
     text += '\n';
     Probe::WriteDump(*ticket, text);
-    ProbeNoteImages(fmt::format("{}-{}", ticket->path, ticket->index + 1), u64{2048} * 2048);
+    if (ticket->index < 8) {
+        ProbeNoteImages(fmt::format("{}-{}", ticket->path, ticket->index + 1), u64{2048} * 2048);
+    }
     LOG_INFO(Render_Vulkan, "[diag-draw] dump {} of {} of a draw with {:016x}: {}",
              ticket->index + 1, ticket->count, info.hashes[mesh ? 7 : 0], ticket->path);
     return skip;

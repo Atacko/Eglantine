@@ -39,12 +39,15 @@ public:
     enum class Step { None, Start, Finish };
 
     void Configure(std::string_view at, std::filesystem::path trigger_file, bool sampled);
-    bool Arm(bool sampled, bool buffers, u64 id);
+    bool Arm(bool sampled, bool buffers, u64 ticket);
     Step Tick(double elapsed_seconds);
     void Abort();
 
     [[nodiscard]] bool Capturing() const noexcept {
         return capturing;
+    }
+    [[nodiscard]] bool Armed() const noexcept {
+        return enabled && !done;
     }
     [[nodiscard]] bool Sampled() const noexcept {
         return sampled;
@@ -77,6 +80,18 @@ private:
 [[nodiscard]] bool RecordingSampledTextures() noexcept;
 
 [[nodiscard]] bool RecordingWrittenImages() noexcept;
+
+struct FrameDumpPreview {
+    std::string stats;
+    std::vector<u8> png;
+};
+
+[[nodiscard]] FrameDumpPreview MakeFrameDumpPreview(VideoCore::Surface::PixelFormat format,
+                                                    u32 width, u32 height,
+                                                    std::span<const u8> data);
+
+[[nodiscard]] FrameDumpPreview MakeFrameDumpDepthPreview(u32 depth_encoding, u32 width, u32 height,
+                                                         std::span<const u8> data);
 
 class FrameDump {
 public:
@@ -175,7 +190,7 @@ public:
     void CapturePresent(ImageView& view);
     void DrainIfFull();
     void TickFrame();
-    void Arm(std::filesystem::path directory, bool sampled, bool buffers, u64 id,
+    void Arm(std::filesystem::path directory, bool sampled, bool buffers, u64 ticket,
              size_t sampled_max_bytes = 0, std::vector<u32> sampled_tics = {});
 
 private:
@@ -216,6 +231,7 @@ private:
         bool raw{};
         bool summary{};
         bool truncated{};
+        u64 ticket{};
     };
 
     std::optional<Target> MakeTarget(ImageView& view, u32 slot, bool stencil = false) const;
@@ -234,6 +250,8 @@ private:
     void WriteBuffer(const Job& job);
     void WriteFile(const std::string& name, std::span<const u8> data);
     void StopWriter();
+    void EnqueueSummary(u64 ticket, bool aborted);
+    void AbortCanceledCapture();
 
     const Device& device;
     MemoryAllocator& memory_allocator;

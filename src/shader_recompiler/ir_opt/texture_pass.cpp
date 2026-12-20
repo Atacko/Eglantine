@@ -1270,9 +1270,23 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
         if (!shift.IsImmediate()) {
             return std::nullopt;
         }
-        std::optional lhs{TrackCached(inst->Arg(0), env, host_info, block)};
+        const IR::Value shifted{inst->Arg(0)};
+        const bool undoes_right_shift = [&] {
+            IR::Value source{shifted};
+            while (!source.IsImmediate() && (source.InstRecursive()->GetOpcode() == IR::Opcode::Identity ||
+                                             source.InstRecursive()->GetOpcode() == IR::Opcode::ShuffleIndex)) {
+                source = source.InstRecursive()->Arg(0);
+            }
+            if (source.IsImmediate()) {
+                return false;
+            }
+            const IR::Inst* const right{source.InstRecursive()};
+            return right->GetOpcode() == IR::Opcode::ShiftRightLogical32 && right->Arg(1).IsImmediate() &&
+                   right->Arg(1).U32() == shift.U32();
+        }();
+        std::optional lhs{TrackCached(shifted, env, host_info, block)};
         if (lhs) {
-            lhs->shift_left = shift.U32();
+            lhs->shift_left = undoes_right_shift ? 0U : shift.U32();
         }
         return lhs;
     }

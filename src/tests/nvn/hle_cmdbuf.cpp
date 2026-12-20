@@ -799,3 +799,80 @@ TEST_CASE("nvn hle cmdbuf: hints record nothing and commands outside a recording
     CHECK(f.recorder.Stats().records_recorded == recorded);
     CHECK(f.Call("nvnCommandBufferIsRecording", {Rig::I(CMD)}) == 0);
 }
+
+TEST_CASE("nvn hle cmdbuf: nvnCommandBufferClearTextureInteger records integer clear values",
+          "[nvn][hle][hle-cmdbuf]") {
+    Fx f;
+    f.InitTextures();
+    f.memory.Put(Rig::SCRATCH, std::array<s32, 6>{2, 3, 0, 10, 20, 1});
+    f.memory.Put(Rig::SCRATCH + 0x60, std::array<s32, 4>{-1, 2, -3, 4});
+    GuestTextureView view{};
+    view.set_bits = GUEST_VIEW_SET_LEVELS | GUEST_VIEW_SET_LAYERS;
+    view.base_level = 2;
+    view.nlevels = 1;
+    view.min_layer = 1;
+    view.nlayers = 2;
+    f.memory.Put(Rig::SCRATCH + 0x80, view);
+    const auto call = [&](const char* name, u64 view_va, u32 mask) {
+        f.Call(name, {Rig::I(CMD), Rig::I(TEX_A), Rig::I(view_va), Rig::I(Rig::SCRATCH),
+                      Rig::I(Rig::SCRATCH + 0x60), Rig::I(mask)});
+    };
+    const auto list = f.Run([&] {
+        call("nvnCommandBufferClearTexturei", Rig::SCRATCH + 0x80, 0xA);
+        call("nvnCommandBufferClearTextureui", 0, 0x8);
+    });
+    REQUIRE(Ops(list) == std::vector<Op>(2, Op::ClearTexture));
+    CHECK(Find(list, Op::ClearTexture, 0)->flags == 0xA);
+    CHECK(Find(list, Op::ClearTexture, 1)->flags == 0x8);
+    const auto* first = Payload<ClearTexturePayload>(list, Op::ClearTexture, 0);
+    CHECK(first->is_integer == 1);
+    CHECK(first->texture.serial == f.Serial(TEX_A));
+    CHECK(first->texture.level == 2);
+    CHECK(first->texture.layer == 1);
+    CHECK(first->layer_count == 2);
+    CHECK(first->region.x == 2);
+    CHECK(first->region.y == 3);
+    CHECK(first->region.width == 10);
+    CHECK(first->region.height == 20);
+    CHECK(static_cast<s32>(first->color[0]) == -1);
+    CHECK(static_cast<s32>(first->color[1]) == 2);
+    CHECK(static_cast<s32>(first->color[2]) == -3);
+    CHECK(static_cast<s32>(first->color[3]) == 4);
+    const auto* second = Payload<ClearTexturePayload>(list, Op::ClearTexture, 1);
+    CHECK(second->is_integer == 1);
+    CHECK(second->texture.serial == f.Serial(TEX_A));
+    CHECK(second->texture.level == 0);
+}
+
+TEST_CASE("nvn hle cmdbuf: nvnCommandBufferSetConservativeRasterDilate records nothing",
+          "[nvn][hle][hle-cmdbuf]") {
+    Fx f;
+    const auto list = f.Run([&] {
+        CHECK(f.Call("nvnCommandBufferSetConservativeRasterDilate",
+                     {Rig::I(CMD), Rig::F(0.5f)}) == CMD);
+    });
+    CHECK(Ops(list).empty());
+    CHECK(f.Call("nvnCommandBufferIsRecording", {Rig::I(CMD)}) == 0);
+}
+
+TEST_CASE("nvn hle cmdbuf: nvnCommandBufferSetConservativeRasterMode records nothing",
+          "[nvn][hle][hle-cmdbuf]") {
+    Fx f;
+    const auto list = f.Run([&] {
+        CHECK(f.Call("nvnCommandBufferSetConservativeRasterMode",
+                     {Rig::I(CMD), Rig::I(1)}) == CMD);
+    });
+    CHECK(Ops(list).empty());
+    CHECK(f.Call("nvnCommandBufferIsRecording", {Rig::I(CMD)}) == 0);
+}
+
+TEST_CASE("nvn hle cmdbuf: nvnCommandBufferSetSubpixelPrecisionBias records nothing",
+          "[nvn][hle][hle-cmdbuf]") {
+    Fx f;
+    const auto list = f.Run([&] {
+        CHECK(f.Call("nvnCommandBufferSetSubpixelPrecisionBias",
+                     {Rig::I(CMD), Rig::I(2), Rig::I(4), Rig::I(6)}) == CMD);
+    });
+    CHECK(Ops(list).empty());
+    CHECK(f.Call("nvnCommandBufferIsRecording", {Rig::I(CMD)}) == 0);
+}

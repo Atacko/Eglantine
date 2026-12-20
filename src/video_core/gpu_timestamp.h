@@ -28,8 +28,11 @@ namespace Tegra {
 }
 
 template <typename Timing>
-[[nodiscard]] u64 ReadGpuTimestamp(const Timing& timing, bool ampere, Settings::GpuClock clock,
-                                   u64 present_ns) {
+[[nodiscard]] u64 ReadGpuTimestamp(const Timing& timing, bool ampere, bool switch2,
+                                   Settings::GpuClock clock, u64 present_ns) {
+    if (!switch2) {
+        return timing.GetGPUTicks();
+    }
     if (ampere) {
         const u64 now = static_cast<u64>(timing.GetGlobalTimeNs().count());
         if (now <= present_ns) {

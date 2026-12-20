@@ -42,6 +42,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_submit_policy.h"
 #include "video_core/renderer_vulkan/nvn/nvn_untile_staging.h"
 #include "video_core/renderer_vulkan/nvn/nvn_upload.h"
+#include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_viewport.h"
 #include "video_core/renderer_vulkan/present/filters.h"
 #include "video_core/renderer_vulkan/present/fsr.h"
@@ -275,6 +276,8 @@ public:
                                      const VideoCommon::Nvn::PresentCrop& window_crop,
                                      u32 window_origin);
     VkImage RawPresentCopy(Storage& s, VkFormat raw_format, bool sampled = false);
+    void RecordDebugRawPresent(InFlight::Capture& capture, Storage& s, const Storage& guest,
+                               const PixelRect& crop);
     struct PictureReadback {
         vk::Image image;
         vk::Buffer buffer;
@@ -591,6 +594,74 @@ public:
         host_barrier_needed = true;
         entry.info = std::move(dump);
         flight.dumps.push_back(std::move(entry));
+    }
+    void HostDebugCaptureImage(Storage& storage, u32 level, u32 layer, VkImageAspectFlags aspect,
+                               std::shared_ptr<DebugCaptureFrame> frame, size_t index,
+                               size_t bytes) override {
+        if (!storage.image || !frame || bytes == 0) {
+            if (frame) {
+                frame->FailReadback(index);
+            }
+            return;
+        }
+        InFlight::DebugImage entry;
+        entry.buffer = impl.CreateHostBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                             MemoryUsage::Download);
+        PrepareImages({{&storage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL}});
+        FlushPending();
+        const bool is_3d = storage.type == VK_IMAGE_TYPE_3D;
+        const VkBufferImageCopy region{
+            .bufferOffset = 0,
+            .bufferRowLength = 0,
+            .bufferImageHeight = 0,
+            .imageSubresource = {aspect, level, is_3d ? 0u : layer, 1},
+            .imageOffset = {0, 0, is_3d ? static_cast<s32>(layer) : 0},
+            .imageExtent = {(std::max)(storage.extent.width >> level, 1u),
+                            (std::max)(storage.extent.height >> level, 1u), 1},
+        };
+        Cmd().CopyImageToBuffer(*storage.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                *entry.buffer, region);
+        MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        host_barrier_needed = true;
+        entry.frame = std::move(frame);
+        entry.index = index;
+        entry.bytes = bytes;
+        flight.debug_images.push_back(std::move(entry));
+    }
+    void HostDebugCaptureBuffers(std::span<const DebugBufferCopy> copies,
+                                 std::shared_ptr<DebugCaptureFrame> frame) override {
+        if (!frame || copies.empty()) {
+            return;
+        }
+        u64 total = 0;
+        InFlight::DebugBuffer entry;
+        std::vector<VkBufferCopy> regions;
+        std::vector<VkBuffer> sources;
+        for (const DebugBufferCopy& copy : copies) {
+            if (copy.buffer == VK_NULL_HANDLE || copy.size == 0) {
+                frame->FailReadback(copy.index);
+                continue;
+            }
+            entry.slices.emplace_back(copy.index, total, copy.size);
+            regions.push_back({.srcOffset = copy.offset, .dstOffset = total, .size = copy.size});
+            sources.push_back(copy.buffer);
+            total += (copy.size + 15) & ~u64{15};
+        }
+        if (regions.empty()) {
+            return;
+        }
+        entry.buffer =
+            impl.CreateHostBuffer(total, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Download);
+        MarkWritten(ALL_STAGES, ALL_WRITES);
+        FlushPending();
+        for (size_t i = 0; i < regions.size(); ++i) {
+            Cmd().CopyBuffer(sources[i], *entry.buffer, regions[i]);
+        }
+        MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        FlushPending();
+        host_barrier_needed = true;
+        entry.frame = std::move(frame);
+        flight.debug_buffers.push_back(std::move(entry));
     }
     void HostDumpTexture(Storage& storage, const DiagTextures::Job& job) override {
         constexpr u64 MaxFlightBytes = u64{256} << 20;
@@ -4772,7 +4843,7 @@ void Recorder::ResolveOverlaps(Storage& s) {
     const u64 end = begin + s.layout.size;
     std::vector<Storage*> sources;
     const u64 scan_from = index.ScanFrom(begin);
-    for (auto it = index.images.lower_bound(scan_from); it != index.images.end() && it->first < end;
+    for (auto it = index.spans.lower_bound(scan_from); it != index.spans.end() && it->first < end;
          ++it) {
         Storage* const other = it->second;
         if (s.sparse && (other->sparse || other->host.format != s.host.format || !other->image ||
@@ -7298,6 +7369,7 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
         piece_start = std::chrono::steady_clock::now();
     }
     current_list = list;
+    impl.ApplyLiveSwitches();
     const auto& debug = Debug::Get();
     const bool log_ops = debug.op_log && Debug::FrameSelected(impl.presents_recorded + 1);
     const u64 watch = debug.watch_address;
@@ -7530,6 +7602,56 @@ Common::Hdr::Encoding PresentEncoding(VkFormat texture_format) {
     return Common::Hdr::Encoding::Srgb;
 }
 
+}
+
+void Recorder::RecordDebugRawPresent(InFlight::Capture& capture, Storage& s, const Storage& guest,
+                                     const PixelRect& crop) {
+    using namespace VideoCore::Surface;
+    DebugCaptureRaw& raw = capture.debug_raw;
+    raw.width = crop.width;
+    raw.height = crop.height;
+    raw.crop = crop;
+    raw.rescaled = &s != &guest;
+    if (const auto it = impl.pools.find(guest.pool_serial); it != impl.pools.end() && it->second) {
+        raw.gpu_addr = it->second->address + guest.pool_offset;
+    }
+    const HostFormat& host = s.host;
+    raw.format = host.pixel_format;
+    if (host.needs_transcode || host.bc_standin || host.depth || host.stencil ||
+        DefaultBlockWidth(host.pixel_format) != 1 || DefaultBlockHeight(host.pixel_format) != 1) {
+        raw.skipped = "format";
+        return;
+    }
+    const VkFormat guest_format =
+        MaxwellToVK::SurfaceFormat(impl.device, FormatType::Optimal, true, host.pixel_format).format;
+    if (UnormOfSrgb(guest_format) != UnormOfSrgb(host.format)) {
+        raw.skipped = "host_format";
+        return;
+    }
+    const size_t bytes =
+        static_cast<size_t>(crop.width) * crop.height * BytesPerBlock(host.pixel_format);
+    if (bytes == 0) {
+        raw.skipped = "empty";
+        return;
+    }
+    if (bytes > impl.debug_writer->Limits().max_bytes) {
+        raw.skipped = "size";
+        return;
+    }
+    capture.debug_raw_buffer =
+        impl.CreateHostBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Download);
+    PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL}});
+    const VkBufferImageCopy region{
+        .bufferOffset = 0,
+        .bufferRowLength = 0,
+        .bufferImageHeight = 0,
+        .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        .imageOffset = {static_cast<s32>(crop.x), static_cast<s32>(crop.y), 0},
+        .imageExtent = {crop.width, crop.height, 1},
+    };
+    Cmd().CopyImageToBuffer(*s.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                            *capture.debug_raw_buffer, region);
+    host_barrier_needed = true;
 }
 
 VkImage Recorder::RawPresentCopy(Storage& s, VkFormat raw_format, bool sampled) {
@@ -7784,6 +7906,7 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
                              const VideoCommon::Nvn::PresentCrop& window_crop,
                              u32 window_origin) {
     VideoCommon::NvnDrawProbe::OnPresent();
+    impl.NoteDebugCapturePresent();
     if (impl.vtxcov_diag) {
         impl.VtxCovOnPresent();
     }
@@ -8193,10 +8316,16 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
         }
     };
     const bool gpu_capture_due = !gpu_capture_png.empty();
-    if (environment_due || request_due || gpu_capture_due) {
+    InFlight::Capture debug_capture{};
+    const bool debug_capture_due = impl.TakeDueDebugCapture(debug_capture);
+    if (environment_due || request_due || gpu_capture_due || debug_capture_due) try {
         const Layout::FramebufferLayout capture_layout =
             debug.capture_present ? Layout::DefaultFrameLayout(frame.width, frame.height)
-                                  : Layout::DefaultFrameLayout(1280, 720);
+            : debug_capture_due
+                ? Layout::DefaultFrameLayout((std::max)(guest_crop.width, 1u),
+                                             (std::max)(guest_crop.height, 1u),
+                                             Settings::AspectRatio::Stretch)
+                : Layout::DefaultFrameLayout(1280, 720);
         PictureReadback readback =
             CreatePictureReadback(frame, capture_layout.width, capture_layout.height);
         record_readback(readback, capture_layout);
@@ -8207,7 +8336,25 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
             .to_environment_directory = environment_due,
             .request_directory = std::move(request_directory),
             .gpu_capture_png = std::move(gpu_capture_png),
+            .debug_id = debug_capture.debug_id,
+            .debug_directory = std::move(debug_capture.debug_directory),
+            .debug_manifest = std::move(debug_capture.debug_manifest),
+            .debug_summary = std::move(debug_capture.debug_summary),
+            .debug_after_draws = debug_capture.debug_after_draws,
+            .debug_seconds = debug_capture.debug_seconds,
+            .debug_frame = std::move(debug_capture.debug_frame),
         };
+        if (debug_capture_due) {
+            RecordDebugRawPresent(*flight.capture, s, guest, crop_rect);
+        }
+    } catch (const std::exception& exception) {
+        if (debug_capture_due) {
+            VideoCore::Nx2Debug::FinishCapture(
+                debug_capture.debug_id,
+                {.error = fmt::format("recording the VTX-HLE present readback failed: {}",
+                                      exception.what())});
+        }
+        throw;
     }
 
     VideoCore::RendererSettings* const requests =
@@ -8693,6 +8840,10 @@ private:
 };
 
 VC::StreamItem::Step SubmissionItem::Advance(bool release) {
+    SCOPE_EXIT {
+        flight->replay_processed.store(true, std::memory_order_release);
+        impl.wait_cv.notify_all();
+    };
     if (impl.device_lost.load(std::memory_order_acquire)) {
         recorder.reset();
         impl.stats.dropped_after_device_loss.fetch_add(1, std::memory_order_relaxed);
@@ -9044,6 +9195,7 @@ void Context::Impl::ExecutePresent(const VC::PresentRequest& request, InFlight& 
     }
     try {
         replay_seq.store(request.seq, std::memory_order_relaxed);
+        ServiceDebugRequests();
         replay_stage.store("present: acquire frame", std::memory_order_relaxed);
         if (Debug::Timeline()) {
             Debug::TimelineEvent("pres_begin", request.seq);

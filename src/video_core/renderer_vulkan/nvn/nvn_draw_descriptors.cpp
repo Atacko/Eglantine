@@ -1031,7 +1031,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         u32 stage;
         u32 slot;
     };
-    const bool can_reuse_buffers = pass_open || !host->HostHasLinearWritebacks();
+    const bool can_reuse_buffers = (pass_open || !host->HostHasLinearWritebacks()) &&
+                                   impl.state_cache;
     const auto backing_matches = [&](const CachedBuffer& cached) {
         if (cached.pool_gen != impl.pool_generation.load(std::memory_order_acquire) ||
             cached.mapping_gen != impl.mkw_mapping_generation ||
@@ -1136,7 +1137,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 };
             }
         }
-        const size_t snapshot_range = uniform && !write && usnap.Active()
+        const size_t snapshot_range = (uniform || impl.storage_snapshot) && !write && usnap.Active()
                                           ? usnap.Find(binding.address, size)
                                           : UniformSnapshotView::npos;
         bool overlaps = false;
@@ -1242,7 +1243,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         const Debug::Config& debug = Debug::Get();
         const bool storage_candidate =
             !uniform && !unsized && (!layout.uses_raw_global_memory || impl.try_storage_vram) &&
-            ref.pool->backing == Pool::Backing::Imported;
+            ref.pool->backing == Pool::Backing::Imported && (write || impl.storage_mirror);
         const bool ubo_candidate = uniform && !write && impl.ubo_mirror && ref.pool != nullptr &&
                                    ref.pool->backing == Pool::Backing::Imported;
         const bool shadowable =
@@ -1855,7 +1856,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 if (diag_bindings && !plan.bindings.empty() &&
                     plan.bindings.back().index == scratch_images.size()) {
                     plan.diagnostics.push_back({plan.bindings.size() - 1, game_texture, stage,
-                                                texture_ref.slot, noted_sampler});
+                                                texture_ref.slot, noted_sampler,
+                                                VC::TextureIdOf(texture_word)});
                 }
                 scratch_images.push_back(info);
             }
@@ -2766,7 +2768,11 @@ bool DrawContext::BindDescriptors(PipelineBase& pipe, VkPipelineBindPoint bind_p
         plan.UseRange(use.pool, use.offset, use.size, use.write);
     }
     extra_uses.clear();
-    if (!BuildDescriptors(pipe, plan, bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS)) {
+    diag_bindings = bind_point == VK_PIPELINE_BIND_POINT_COMPUTE && impl.debug_capture &&
+                    CaptureWantsSampled();
+    const bool built = BuildDescriptors(pipe, plan, bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS);
+    diag_bindings = false;
+    if (!built) {
         return false;
     }
     if (!PrepareOutsidePass(plan)) {

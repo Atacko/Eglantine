@@ -317,6 +317,7 @@ struct RecordIndex {
     size_t end{~size_t{0}};
     std::vector<size_t> expand;
     std::vector<size_t> uniforms;
+    std::vector<size_t> storages;
     bool has_calls{};
 };
 
@@ -331,7 +332,8 @@ struct List {
 [[nodiscard]] inline u64 ListBytes(const List& list) {
     return sizeof(List) + list.words.size() * sizeof(u64) + list.refs.size() * sizeof(u64) +
            list.actions.size() * sizeof(Action) + list.callees.size() * sizeof(u64) +
-           (list.index.expand.size() + list.index.uniforms.size()) * sizeof(size_t);
+           (list.index.expand.size() + list.index.uniforms.size() +
+            list.index.storages.size()) * sizeof(size_t);
 }
 
 struct ListLookup {

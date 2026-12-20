@@ -1085,3 +1085,166 @@ TEST_CASE("nvn hle sampler: SamplerInitialize produces the expected SamplerDesc"
         CHECK((rig.Call("nvnSamplerCompare", {I(SAMPLER), I(SAMPLER)}) & 0xFF) == 0);
     }
 }
+
+TEST_CASE("nvn hle texture: nvnTextureBuilderGetRawStorageClass, nvnTextureGetRawStorageClass and "
+          "nvnTextureGetStorageClass",
+          "[nvn][hle][hle-texture]") {
+    Rig rig;
+    const auto builder_class = [&](const TexSpec& spec) {
+        Build(rig, BUILDER, spec);
+        return static_cast<u32>(rig.Call("nvnTextureBuilderGetRawStorageClass", {I(BUILDER)}));
+    };
+    CHECK(builder_class({.format = NVN_FORMAT_RGBA8, .width = 8, .height = 8}) == 2);
+    CHECK(builder_class({.format = 0, .width = 8, .height = 8}) == 0);
+    CHECK(builder_class({.format = 0x31, .width = 8, .height = 8}) == 3);
+    CHECK(builder_class({.format = 0x32, .width = 8, .height = 8}) == 3);
+    CHECK(builder_class({.format = 0x33, .width = 8, .height = 8}) == 4);
+    CHECK(builder_class({.format = 0x35, .width = 8, .height = 8}) == 4);
+    CHECK(builder_class({.format = 0x36, .width = 8, .height = 8}) == 5);
+    CHECK(builder_class({.format = 0x35, .flags = FLAG_LINEAR, .width = 8, .height = 8}) == 1);
+
+    MakePool(rig);
+    const auto make = [&](u64 texture, const TexSpec& spec) {
+        VideoCommon::Nvn::TextureDesc desc{};
+        desc.target = spec.target;
+        desc.format = spec.format;
+        desc.flags = spec.flags;
+        desc.samples = spec.samples;
+        desc.width = spec.width;
+        desc.height = spec.height;
+        desc.depth = spec.depth;
+        desc.levels = spec.levels;
+        desc.stride = spec.stride;
+        REQUIRE(rig.recorder.TextureInitialize(texture, desc, POOL, 0));
+    };
+    const auto raw_of = [&](const TexSpec& spec) {
+        make(TEXTURE, spec);
+        return static_cast<u32>(rig.Call("nvnTextureGetRawStorageClass", {I(TEXTURE)}));
+    };
+    CHECK(raw_of({.format = NVN_FORMAT_RGBA8, .width = 8, .height = 8}) == 2);
+    CHECK(raw_of({.format = 0, .width = 8, .height = 8}) == 0);
+    CHECK(raw_of({.format = 0x31, .width = 8, .height = 8}) == 3);
+    CHECK(raw_of({.format = 0x32, .width = 8, .height = 8}) == 3);
+    CHECK(raw_of({.format = 0x33, .width = 8, .height = 8}) == 4);
+    CHECK(raw_of({.format = 0x35, .width = 8, .height = 8}) == 4);
+    CHECK(raw_of({.format = 0x36, .width = 8, .height = 8}) == 5);
+    CHECK(raw_of({.format = 0x33, .flags = FLAG_LINEAR, .width = 8, .height = 8}) == 1);
+    CHECK(rig.Call("nvnTextureGetRawStorageClass", {I(Rig::Obj(99))}) == 0);
+
+    const auto class_of = [&](const TexSpec& spec) {
+        make(TEXTURE, spec);
+        return static_cast<u32>(rig.Call("nvnTextureGetStorageClass", {I(TEXTURE)}));
+    };
+    CHECK(class_of({.format = NVN_FORMAT_RGBA8, .width = 64, .height = 64}) == 0x100);
+    CHECK(class_of({.format = 0x31, .width = 64, .height = 64}) == 0x102);
+    CHECK(class_of({.format = 0x31, .flags = 0x8, .width = 64, .height = 64}) == 0x10A);
+    CHECK(class_of({.format = 0x31, .flags = FLAG_LINEAR, .width = 64, .height = 64}) == 0x100);
+    rig.runtime.device.flags = 0x10000;
+    CHECK(class_of({.format = NVN_FORMAT_RGBA8, .width = 64, .height = 64}) == 0x306);
+    CHECK(class_of({.format = 0x31, .width = 64, .height = 64}) == 0x302);
+    CHECK(class_of({.format = 0x31, .flags = FLAG_LINEAR, .width = 64, .height = 64}) == 0x100);
+    rig.runtime.device.flags = 0;
+    CHECK(rig.Call("nvnTextureGetStorageClass", {I(Rig::Obj(99))}) == 0);
+}
+
+TEST_CASE("nvn hle texture: nvnTextureGetZCullStorageSize follows the SDK depth formats",
+          "[nvn][hle][hle-texture]") {
+    Rig rig;
+    MakePool(rig);
+    const auto make = [&](const TexSpec& spec) {
+        VideoCommon::Nvn::TextureDesc desc{};
+        desc.target = spec.target;
+        desc.format = spec.format;
+        desc.flags = spec.flags;
+        desc.samples = spec.samples;
+        desc.width = spec.width;
+        desc.height = spec.height;
+        desc.depth = spec.depth;
+        desc.levels = spec.levels;
+        desc.stride = spec.stride;
+        REQUIRE(rig.recorder.TextureInitialize(TEXTURE, desc, POOL, 0));
+    };
+    const auto zcull_of = [&](const TexSpec& spec) {
+        make(spec);
+        return rig.Call("nvnTextureGetZCullStorageSize", {I(TEXTURE)});
+    };
+    CHECK(zcull_of({.format = NVN_FORMAT_RGBA8, .width = 64, .height = 64}) == 0);
+    CHECK(zcull_of({.format = 0x31, .width = 64, .height = 64}) == 0);
+    CHECK(zcull_of({.format = 0x33, .width = 1920, .height = 1080}) == 0xFFE0);
+    CHECK(rig.Call("nvnTextureGetZCullStorageSize", {I(Rig::Obj(99))}) == 0);
+}
+
+TEST_CASE("nvn hle texture: nvnTextureGetNvRmSurfaceNVX writes extent, offset and storage size",
+          "[nvn][hle][hle-texture]") {
+    Rig rig;
+    MakePool(rig);
+    const TexSpec spec{.width = 128, .height = 64, .levels = 3};
+    REQUIRE(MakeTexture(rig, TEXTURE, BUILDER, spec, 0x2000) == 1);
+    const u64 storage = rig.Call("nvnTextureGetStorageSize", {I(TEXTURE)});
+    REQUIRE(storage != 0);
+    Fill(rig, OUT, 0x60, 0xCC);
+    rig.Call("nvnTextureGetNvRmSurfaceNVX", {I(TEXTURE), I(0), I(OUT)});
+    CHECK(rig.memory.Get<u32>(OUT) == 128);
+    CHECK(rig.memory.Get<u32>(OUT + 4) == 64);
+    CHECK(rig.memory.Get<u32>(OUT + 0x1C) == 0x2000);
+    CHECK(rig.memory.Get<u64>(OUT + 0x38) == storage);
+    CHECK(rig.memory.Get<u8>(OUT + 0x10) == 0);
+    CHECK(rig.memory.Get<u8>(OUT + 0x58) == 0xCC);
+
+    rig.Call("nvnTextureViewSetDefaults", {I(VIEW)});
+    rig.Call("nvnTextureViewSetLevels", {I(VIEW), I(1), I(3)});
+    const u64 level1 = Vulkan::Nvn::TextureLevelOffset(LayoutOf(spec), 1);
+    REQUIRE(level1 != 0);
+    Fill(rig, OUT, 0x60, 0xCC);
+    rig.Call("nvnTextureGetNvRmSurfaceNVX", {I(TEXTURE), I(VIEW), I(OUT)});
+    CHECK(rig.memory.Get<u32>(OUT) == 64);
+    CHECK(rig.memory.Get<u32>(OUT + 4) == 32);
+    CHECK(rig.memory.Get<u32>(OUT + 0x1C) == 0x2000 + level1);
+    CHECK(rig.memory.Get<u64>(OUT + 0x38) == storage);
+    CHECK(rig.memory.Get<u8>(OUT + 0x10) == 0);
+
+    Fill(rig, OUT, 0x60, 0xCC);
+    rig.Call("nvnTextureGetNvRmSurfaceNVX", {I(TEXTURE), I(0), I(0)});
+    rig.Call("nvnTextureGetNvRmSurfaceNVX", {I(Rig::Obj(99)), I(0), I(OUT)});
+    CHECK(rig.memory.Get<u8>(OUT) == 0xCC);
+    CHECK(rig.memory.Get<u8>(OUT + 0x1C) == 0xCC);
+    CHECK(rig.memory.Get<u8>(OUT + 0x38) == 0xCC);
+}
+
+TEST_CASE("nvn hle texture: nvnTextureSetDebugLabel is a no-op", "[nvn][hle][hle-texture]") {
+    Rig rig;
+    MakePool(rig);
+    REQUIRE(MakeTexture(rig, TEXTURE, BUILDER, {.width = 8, .height = 8}, 0) == 1);
+    const auto before = rig.recorder.GetTexture(TEXTURE);
+    REQUIRE(before.has_value());
+    const VideoCommon::Nvn::GuestTag tag = Get<VideoCommon::Nvn::GuestTag>(rig, TEXTURE);
+    const size_t textures = rig.sink.textures.size();
+    CHECK(rig.Call("nvnTextureSetDebugLabel", {I(TEXTURE), I(Rig::SCRATCH)}) == TEXTURE);
+    const auto after = rig.recorder.GetTexture(TEXTURE);
+    REQUIRE(after.has_value());
+    CHECK(after->serial == before->serial);
+    CHECK(after->width == before->width);
+    CHECK(after->height == before->height);
+    CHECK(after->pool_offset == before->pool_offset);
+    CHECK(rig.sink.textures.size() == textures);
+    CHECK(Get<VideoCommon::Nvn::GuestTag>(rig, TEXTURE).serial == tag.serial);
+}
+
+TEST_CASE("nvn hle sampler: nvnSamplerBuilderSetLodSnap and nvnSamplerSetDebugLabel",
+          "[nvn][hle][hle-texture]") {
+    Rig rig;
+    rig.Call("nvnSamplerBuilderSetDefaults", {I(SAMPLER_BUILDER)});
+    CHECK(rig.CallF("nvnSamplerBuilderGetLodSnap", {I(SAMPLER_BUILDER)}) == 0.0f);
+    rig.Call("nvnSamplerBuilderSetLodSnap", {I(SAMPLER_BUILDER), Rig::F(0.25f)});
+    CHECK(rig.memory.Get<f32>(SAMPLER_BUILDER + 0x30) == 0.25f);
+    CHECK(rig.CallF("nvnSamplerBuilderGetLodSnap", {I(SAMPLER_BUILDER)}) == 0.25f);
+    REQUIRE((rig.Call("nvnSamplerInitialize", {I(SAMPLER), I(SAMPLER_BUILDER)}) & 0xFF) == 1);
+    REQUIRE(rig.sink.samplers.size() == 1);
+    const auto before = rig.sink.samplers[0];
+    CHECK(before.lod_snap == 0.25f);
+    CHECK(rig.Call("nvnSamplerSetDebugLabel", {I(SAMPLER), I(Rig::SCRATCH)}) == SAMPLER);
+    REQUIRE(rig.sink.samplers.size() == 1);
+    CHECK(rig.sink.samplers[0].serial == before.serial);
+    CHECK(rig.sink.samplers[0].lod_snap == before.lod_snap);
+    CHECK(rig.sink.samplers[0].min_filter == before.min_filter);
+}

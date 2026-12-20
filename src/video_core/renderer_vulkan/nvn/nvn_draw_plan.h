@@ -62,6 +62,7 @@ struct DrawPlan {
         u32 stage{};
         u32 slot{};
         u64 sampler_serial{};
+        u32 texture_id{};
     };
     struct FeedbackCopy {
         std::shared_ptr<Storage> source;

@@ -339,7 +339,8 @@ void RegisterSettingsTools(ToolRegistry& registry) {
                        "FRONT_BATCH, 1 FRAMES_AHEAD, 2 FENCE_BATCH, 3 INLINE_DEFER, 4 MACRO_COPY, "
                        "5 FLUSH_DRAWS=32, 6 FLUSH_DRAWS=512, 7 BANK_REUPLOAD off, 8 COND_MACRO off (default on), 9 BACK_WAIT (present waits for the back thread), 10 HOST_IMPORT (native 64 KiB banks read guest memory in place), 11 NAN_SAFE_MIN_MAX (on by default: saturate/clamp/FMNMX ignore NaN like the guest GPU; takes effect for pipelines built afterwards, reject_shaders and restore a program to rebuild it), 12 FRESH_BUFFERS (off by default: every bound uniform/storage/vertex/index range the GPU did not write is uploaded again from guest memory; slow, for stale-data bugs). "
                        "Bit 14 skips publishing Mario Kart World's 640x360 NV12 movie frames on "
-                       "emulated Vulkan while decoding and signalling frame completion as usual.",
+                       "emulated Vulkan while decoding and signalling frame completion as usual. "
+                       "Bit 15 STRICT_FP_CONTRACTION: adds NoContraction to floating-point operations and Invariant to the vertex Position output (rebuilds affected pipelines/SPIR-V).",
         .input_schema = {{"type", "object"},
                          {"properties",
                           {{"value", {{"type", "integer"}, {"minimum", 0}, {"maximum", 65535}}},

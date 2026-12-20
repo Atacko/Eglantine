@@ -62,6 +62,7 @@ Run the public NVN tests or a focused tag:
 ./build/bin/tests "[nvn][memory]"
 ./build/bin/tests "[nvn][sparse]"
 ./build/bin/tests "[nvn][recorder]"
+./build/bin/tests "[nvn][gpu-conversion]"
 ```
 
 For texture binding changes, run `[nvn][compute]`, `[nvn][shaders]` and
@@ -111,13 +112,16 @@ tags, prerequisites, a coverage status table and the evidence a run needs.
 Coverage rows use five states: `verified` (passed on a named local device,
 with evidence), `cpu-only`, `skipped` (every recorded run skips it), `gap` (no
 test) and `broken` (known failure with an issue). The index also lists the
-open gaps, such as the upscale and frame-generation modules, the GPU draw
-conversions and the HLE handlers no test calls.
+open gaps, such as Streamline DLSS evaluation on Linux builds and the
+diagnostic modules.
 
-`scripts/nvn-doctor.sh` prints the build options, the `[nvn]` test count and
-every Vulkan device on the machine. `scripts/run-nvn-test.sh <tags>` runs a tag
-expression and keeps the command, environment, log, exit code and skip summary
-outside the checkout.
+`scripts/nvn-verify.py` is one Python 3 helper for Linux and Windows
+(`python3` on Linux, `py -3` on Windows). `nvn-verify.py doctor` prints the
+build options, the `[nvn]` test count and every Vulkan device on the machine.
+`nvn-verify.py test <tags>` runs a tag expression and keeps the command,
+environment, log, exit code and skip summary outside the checkout, in the
+system temporary directory unless `--run-dir` or `EGLANTINE_NVN_RUN_DIR` says
+otherwise.
 
 ## Local hardware and skips
 
@@ -126,12 +130,41 @@ Vulkan device it exposes. Linux is the primary platform; Windows (`clang-cl`)
 and macOS (MoltenVK) developers run the same steps there. A pass on one device
 or driver says nothing about another.
 
-A Catch2 `SKIP` exits successfully. GPU tests skip when no Vulkan device can
-be created or a capability such as mesh shaders, host query reset,
-conditional rendering, pipeline library, sparse residency or native BCn is
-missing. The headless helpers currently use the first physical device only,
-so a second GPU, for example an AMD iGPU next to an NVIDIA card, is not
-exercised. Read the skip lines before claiming coverage, and record the OS,
+The shared headless Vulkan fixture in `src/tests/nvn/vulkan_fixture.*`
+selects the device through environment variables. `EDEN_TEST_VK_DEVICE`
+accepts a decimal index, a case-insensitive `deviceName` substring such as
+`radv` or `nvidia`, or `vendor:0x10de` / `vendor:0x1002`; unset selects index
+0, and an explicit selector that matches nothing fails the test.
+`EDEN_TEST_REQUIRE_GPU=1` turns a missing Vulkan device into a failure instead
+of a skip. When `EDEN_TEST_VK_REPORT` is set, the first device creation in the
+process writes a JSON report with the device and driver properties and enabled
+device extensions, and prints
+`nvn-test-device: <name> (<driverName> <driverInfo>)` to stderr.
+
+Every NVN GPU test file uses the shared fixture; only
+`src/tests/nvn/vulkan_fixture.cpp` enumerates physical devices. Its
+`HeadlessVulkanOptions` sets `nvn_hle`, `graphics_path` and
+`nvn_pipeline_library` for a device, saving and restoring the settings and
+`EDEN_NX2_NVN_HLE` when the device is destroyed. Tests that need raw-global,
+buffer device address or host import pass `.nvn_hle = true`, so they run in a
+plain `[nvn]` invocation without an environment variable.
+
+To run one tag expression on every local device:
+
+```sh
+python3 .claude/skills/verify-eglantine-nvn/scripts/nvn-verify.py all-devices "[nvn][pass_state]"
+```
+
+It enumerates `GPU<n>` lines from `vulkaninfo --summary`, runs the `test`
+command in a separate directory per device with
+`EDEN_TEST_VK_DEVICE=<n>` and `EDEN_TEST_VK_REPORT` pointing into that run's
+`evidence` directory, prints a status/skip summary per device, and exits
+non-zero if any device fails.
+
+A Catch2 `SKIP` exits successfully. Tests skip when no Vulkan device can be
+created or a capability such as mesh shaders, host query reset, conditional
+rendering, pipeline library, sparse residency, host memory import or native BCn
+is missing. Read the skip lines before claiming coverage, and record the OS,
 compiler, git head, device, driver, tag expression and pass/fail/skip summary
 with every run.
 
@@ -143,6 +176,19 @@ commit. When you add a capability gate or environment variable, update the
 feature file and `features/platform-capabilities.md`. Run the doctor, the focused
 test tag, `python3 -I tools/comment-lint.py --check` and `git diff --check`
 before handing off.
+
+## Amberlith runs
+
+Amberlith's graphics family (the NRO, on the emulated GPU) and its NVN family
+(the Switch 2 ExeFS, on VTX-HLE) run through
+`.claude/skills/amberlith-testing/`. `scripts/fetch-nightly.py` downloads
+upstream's nightly builds and checks their sums; nothing is built locally.
+`scripts/run-amberlith.py` runs one build in an isolated, hidden `eden-cli`
+under a memory cap, with one run at a time on the machine, and writes
+`summary.json`. Both scripts run on Linux and on Windows: on Windows the run
+uses a portable copy of `eden-cli.exe` and a job object memory limit, and on
+both a run stops when free memory runs low. Record the Amberlith commit with
+every score.
 
 For general test setup and other verification targets, see
 [Development](../Development). For Qt Widgets verification, see

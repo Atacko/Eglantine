@@ -4,7 +4,13 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include <catch2/catch_test_macros.hpp>
+
+#include <cstring>
 
 #include "common/host_memory.h"
 #include "common/literals.h"
@@ -12,6 +18,10 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(__linux__)
+#include <fcntl.h>
+#include <sys/uio.h>
+#include <unistd.h>
 #endif
 
 using Common::HostMemory;
@@ -262,5 +272,38 @@ TEST_CASE("HostMemory: backing is views of BackingViewSize back to back; ranges 
     REQUIRE(VirtualQuery(address, &region, sizeof(region)) == sizeof(region));
     REQUIRE(region.State == MEM_FREE);
     REQUIRE(region.RegionSize >= 2 * View + 1_MiB);
+}
+#endif
+
+#ifdef __linux__
+TEST_CASE("HostMemory: pinned host ranges are not punched", "[common]") {
+    constexpr size_t BackingSize = 1_MiB;
+    constexpr size_t VirtualSize = 64_MiB;
+    HostMemory mem(BackingSize, VirtualSize);
+    REQUIRE(mem.BackingBasePointer() != nullptr);
+    u8* const base = mem.BackingBasePointer();
+    int pipe_fds[2];
+    REQUIRE(pipe(pipe_fds) == 0);
+
+    constexpr u8 Pattern[8] = {'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'};
+    std::memcpy(base, Pattern, sizeof(Pattern));
+    iovec iov{.iov_base = base, .iov_len = 4096};
+    REQUIRE(vmsplice(pipe_fds[1], &iov, 1, SPLICE_F_GIFT) == 4096);
+    REQUIRE(mem.PinHostRange(base, 4096));
+
+    mem.MarkDirty(0, 64_KiB);
+    mem.ClearBackingRegion(0, 64_KiB, 0);
+
+    REQUIRE(base[0] == 0);
+    u8 observed[8]{};
+    REQUIRE(read(pipe_fds[0], observed, sizeof(observed)) ==
+            static_cast<ssize_t>(sizeof(observed)));
+    for (const u8 byte : observed) {
+        REQUIRE(byte == 0);
+    }
+
+    mem.UnpinHostRange(base, 4096);
+    close(pipe_fds[0]);
+    close(pipe_fds[1]);
 }
 #endif

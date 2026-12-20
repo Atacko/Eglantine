@@ -16,4 +16,6 @@ std::string Sample(const char* names, double seconds, const std::string& out);
 
 void NotePresent();
 
+[[nodiscard]] bool Supported();
+
 }

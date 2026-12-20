@@ -38,9 +38,11 @@
 #include "core/hle/nvn/aapcs64.h"
 #include "core/hle/nvn/bridge.h"
 #include "core/hle/nvn/config.h"
+#include "core/hle/nvn/function_table.h"
 #include "core/hle/nvn/dynsym.h"
 #include "core/hle/nvn/thunk_encoding.h"
 #include "core/loader/nso.h"
+#include "tests/nvn/hle_rig.h"
 #include "tests/temp_path.h"
 
 namespace {
@@ -1165,6 +1167,87 @@ TEST_CASE("NVN bridge: output directory and call counting switches", "[nvn][brid
     REQUIRE(config.CountCalls());
 }
 
+NvnHleTest::Rig* hle_dispatch_rig = nullptr;
+Core::NvnHle::Hle::Handler hle_dispatch_handler = nullptr;
+
+void DispatchHleBody(Core::System&, Context& ctx) {
+    hle_dispatch_rig->runtime.Run(ctx, hle_dispatch_rig->memory, hle_dispatch_rig->recorder,
+                                  hle_dispatch_handler);
+}
+
+using HleRegister = void (*)(Core::NvnHle::Hle::Registry&);
+
+void CheckHleDispatch(const char* tag, const char* name, HleRegister register_fn,
+                      NvnHleTest::Rig& rig, std::initializer_list<u64> args, u64 expected) {
+    BridgeFixture fx{Config{.hle = true}, tag};
+    fx.bridge->SetFunctionNames(Core::NvnHle::FunctionNames());
+    fx.bridge->SetBackendProbe(&BackendAvailable);
+    Core::NvnHle::Hle::Registry registry{fx.bridge.get()};
+    register_fn(registry);
+    const auto names = Core::NvnHle::FunctionNames();
+    const auto function_it = std::ranges::find(names, std::string_view{name});
+    REQUIRE(function_it != names.end());
+    const u32 function_id = static_cast<u32>(function_it - names.begin());
+    hle_dispatch_handler = registry.Handlers().at(name);
+    hle_dispatch_rig = &rig;
+    fx.bridge->RegisterHle(function_id, &DispatchHleBody);
+    fx.image = MakeSdkImage(BridgeFixture::DefaultSymbols());
+    fx.bridge->PrepareSdk({fx.image, SyntheticRegionOffset, LoadBase, "synthetic"});
+    fx.bridge->Activate(&fx.owner, RegionBase, TitleId);
+    fx.port.PutString(NamePointer, name);
+    fx.port.ctx.r[0] = NamePointer;
+    fx.port.ctx.lr = 0x5000;
+    REQUIRE(fx.Call(FindSlot(*fx.bridge, "nvnBootstrapLoader")));
+    const u64 thunk = fx.port.ctx.r[0];
+    REQUIRE(thunk >= RegionBase);
+    const u32 slot = static_cast<u32>((thunk - RegionBase) / Thunk::SlotBytes);
+    REQUIRE(fx.bridge->GetSlotKind(slot) == SlotKind::Hle);
+    size_t index = 0;
+    for (const u64 arg : args) {
+        REQUIRE(index < 8);
+        fx.port.ctx.r[index++] = arg;
+    }
+    fx.port.ctx.sp = NvnHleTest::Rig::SCRATCH + 0x8000;
+    fx.port.ctx.lr = 0x6000;
+    REQUIRE(fx.Call(slot));
+    REQUIRE(fx.port.ctx.pc == 0x6000);
+    CHECK(fx.port.ctx.r[0] == expected);
+}
+
+TEST_CASE("NVN bridge: SVC dispatch reaches HLE handlers of each group", "[nvn][hle][bridge]") {
+    SECTION("device") {
+        NvnHleTest::Rig rig;
+        rig.runtime.next_debug_domain_id = 0x40;
+        CheckHleDispatch("hle-dispatch-device", "nvnDeviceGenerateDebugDomainId",
+                         Core::NvnHle::Hle::RegisterDeviceFunctions, rig, {0}, 0x40);
+        CHECK(rig.runtime.next_debug_domain_id.load() == 0x41);
+    }
+    SECTION("queue") {
+        NvnHleTest::Rig rig;
+        constexpr u64 builder = NvnHleTest::Rig::Obj(4);
+        rig.memory.Put<u32>(builder + 0x08, 0x12);
+        CheckHleDispatch("hle-dispatch-queue", "nvnQueueBuilderGetFlags",
+                         Core::NvnHle::Hle::RegisterQueueFunctions, rig, {builder}, 0x12);
+        CHECK(rig.memory.Get<u32>(builder + 0x08) == 0x12);
+    }
+    SECTION("window") {
+        NvnHleTest::Rig rig;
+        constexpr u64 builder = NvnHleTest::Rig::Obj(4);
+        rig.memory.Put<u32>(builder + 0x24, 0x40);
+        CheckHleDispatch("hle-dispatch-window", "nvnWindowBuilderGetColorSpace",
+                         Core::NvnHle::Hle::RegisterWindowFunctions, rig, {builder}, 0x40);
+        CHECK(rig.memory.Get<u32>(builder + 0x24) == 0x40);
+    }
+    SECTION("texture") {
+        NvnHleTest::Rig rig;
+        constexpr u64 builder = NvnHleTest::Rig::Obj(4);
+        rig.memory.Put<s32>(builder + 0x0C, 0x35);
+        CheckHleDispatch("hle-dispatch-texture", "nvnTextureBuilderGetRawStorageClass",
+                         Core::NvnHle::Hle::RegisterTextureFunctions, rig, {builder}, 4);
+        CHECK(rig.memory.Get<s32>(builder + 0x0C) == 0x35);
+    }
+}
+
 }
 #if defined(ARCHITECTURE_x86_64)
 namespace {
@@ -2007,7 +2090,7 @@ TEST_CASE("Dynarmic NVN keeps census on the stock bridge", "[nvn][dynarmic-fast-
     CHECK(f.fx.bridge->SlotCalls(f.svc - Thunk::SvcBase) == 1);
 }
 
-TEST_CASE("Dynarmic scalar NVN SVC microbenchmark", "[.][nvn][dynarmic-fast-svc-bench]") {
+TEST_CASE("Dynarmic scalar NVN SVC microbenchmark", "[.dynarmic-fast-svc-bench]") {
     constexpr u32 count = 32768;
     ScalarJit stock{ScalarCommand::Scissor};
     ScalarJit fast{ScalarCommand::Scissor};

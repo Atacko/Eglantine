@@ -696,3 +696,18 @@ TEST_CASE("NVN sampler: builder defaults answer the SDK's getter values", "[nvn]
     CHECK(rig.CallF("nvnSamplerGetMaxAnisotropy", {Rig::I(sampler)}) == 1.0f);
     CHECK(rig.Call("nvnSamplerGetReductionFilter", {Rig::I(sampler)}) == 0);
 }
+
+TEST_CASE("NVN state: nvnMultisampleStateGetSampleLocations changes nothing",
+          "[nvn][hle][hle-state]") {
+    Rig rig;
+    const u64 state = Rig::Obj(1);
+    const std::array<u8, 11> bytes{0x11, 0x22, 0x33, 0x44, 0x55, 0x66,
+                                   0x77, 0x88, 0x99, 0xAA, 0xBB};
+    rig.memory.Put(state, bytes);
+    const u64 out = Rig::SCRATCH;
+    rig.memory.Put<u64>(out, 0x1122'3344'5566'7788ULL);
+    CHECK(rig.Call("nvnMultisampleStateGetSampleLocations",
+                   {Rig::I(state), Rig::I(out)}) == state);
+    CHECK(rig.memory.Get<std::array<u8, 11>>(state) == bytes);
+    CHECK(rig.memory.Get<u64>(out) == 0x1122'3344'5566'7788ULL);
+}

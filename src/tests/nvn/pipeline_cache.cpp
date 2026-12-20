@@ -52,11 +52,14 @@
 #include "video_core/vulkan_common/vulkan_instance.h"
 #include "video_core/vulkan_common/vulkan_library.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
+#include "tests/nvn/vulkan_fixture.h"
 
 namespace {
 
 namespace VC = VideoCommon::Nvn;
 namespace Disk = Vulkan::Nvn::Disk;
+using NvnTest::HeadlessVulkan;
+using NvnTest::MakeHeadlessVulkan;
 using Vulkan::Nvn::GraphicsFixedState;
 using Vulkan::Nvn::HashProgramStage;
 using Vulkan::Nvn::PipelineBase;
@@ -1547,43 +1550,6 @@ TEST_CASE("PipelineBase::QueriesMatch revalidates texture types", "[nvn]") {
 }
 
 
-namespace {
-
-struct HeadlessVulkan {
-    std::shared_ptr<Common::DynamicLibrary> library;
-    std::unique_ptr<Vulkan::vk::InstanceDispatch> dld;
-    Vulkan::vk::Instance instance;
-    std::unique_ptr<Vulkan::Device> device;
-};
-
-std::unique_ptr<HeadlessVulkan> MakeHeadlessVulkan() {
-    try {
-        auto result = std::make_unique<HeadlessVulkan>();
-        result->library = Vulkan::OpenLibrary(nullptr);
-        if (!result->library) {
-            return nullptr;
-        }
-        result->dld = std::make_unique<Vulkan::vk::InstanceDispatch>();
-        result->instance = Vulkan::CreateInstance(*result->library, *result->dld,
-                                                  VK_API_VERSION_1_1,
-                                                  Core::Frontend::WindowSystemType::Headless, false);
-        const std::vector<VkPhysicalDevice> devices = result->instance.EnumeratePhysicalDevices();
-        if (devices.empty()) {
-            return nullptr;
-        }
-        result->device = std::make_unique<Vulkan::Device>(
-            *result->instance, Vulkan::vk::PhysicalDevice(devices[0], *result->dld),
-            VK_NULL_HANDLE, *result->dld);
-        return result;
-    } catch (const Vulkan::vk::Exception&) {
-        return nullptr;
-    } catch (const std::exception&) {
-        return nullptr;
-    }
-}
-
-}
-
 TEST_CASE("PipelineCache::GetRenderPass caches by key", "[nvn]") {
     const auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
@@ -3039,21 +3005,6 @@ using Vulkan::Nvn::DynamicFixedState;
 using Vulkan::Nvn::TranslationState;
 using Vulkan::Nvn::VertexInputMode;
 
-std::unique_ptr<HeadlessVulkan> MakeHeadlessVulkanWithGpl(
-    Settings::GraphicsPath path = Settings::GraphicsPath::Hle) {
-    const bool library = Settings::values.nvn_pipeline_library.GetValue();
-    const Settings::GraphicsPath previous_path = Settings::values.graphics_path.GetValue();
-    const bool switch2 = Settings::CurrentProgramIsSwitch2();
-    Settings::values.nvn_pipeline_library.SetValue(true);
-    Settings::values.graphics_path.SetValue(path);
-    Settings::SetCurrentProgramIsSwitch2(true);
-    auto vulkan = MakeHeadlessVulkan();
-    Settings::values.nvn_pipeline_library.SetValue(library);
-    Settings::values.graphics_path.SetValue(previous_path);
-    Settings::SetCurrentProgramIsSwitch2(switch2);
-    return vulkan;
-}
-
 PipelineCacheOptions GplOptions() {
     PipelineCacheOptions options;
     options.revision = "gpl-test";
@@ -3090,7 +3041,7 @@ GraphicsFixedState TrianglesState() {
 
 TEST_CASE("Shader refresh rebuilds GPL shader parts and drains optimization workers",
           "[nvn][shader-refresh]") {
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
         SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
     }
@@ -3212,7 +3163,7 @@ TEST_CASE("TranslationState holds the state the translation reads and nothing el
 }
 
 TEST_CASE("Dynamic fixed state: the static create info and the per-draw values agree", "[nvn]") {
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -3484,7 +3435,7 @@ TEST_CASE("GPL: the vertex input part of a mesh pipeline has valid vertex input 
     CHECK(own.pVertexInputState == &vertex_input);
     CHECK(own.pInputAssemblyState == &input_assembly);
 
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
         SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
     }
@@ -3495,7 +3446,7 @@ TEST_CASE("GPL: the vertex input part of a mesh pipeline has valid vertex input 
 
 TEST_CASE("GPL: a miss is fast-linked on the calling thread and the whole compile is swapped in",
           "[nvn]") {
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -3534,7 +3485,7 @@ TEST_CASE("GPL: a miss is fast-linked on the calling thread and the whole compil
 
 TEST_CASE("GPL with asynchronous shaders: a draw that may be skipped waits for the workers",
           "[nvn]") {
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
         SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
     }
@@ -3579,7 +3530,7 @@ TEST_CASE("GPL with asynchronous shaders: a draw that may be skipped waits for t
 
 TEST_CASE("GPL with asynchronous shaders: a draw that must not be skipped builds inline",
           "[nvn]") {
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
         SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
     }
@@ -3614,7 +3565,7 @@ TEST_CASE("GPL with asynchronous shaders: a draw that must not be skipped builds
 
 TEST_CASE("GPL with asynchronous shaders: workers building one translation key translate it once",
           "[nvn]") {
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
         SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
     }
@@ -3726,7 +3677,7 @@ TEST_CASE("NVN stage reuse checks texture answers and the preceding stage interf
 
 TEST_CASE("GPL: distinct program sets share identical modules until refresh",
           "[nvn][nvn-shader-parts]") {
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
         SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
     }
@@ -3754,7 +3705,7 @@ TEST_CASE("GPL: distinct program sets share identical modules until refresh",
 }
 
 TEST_CASE("GPL: state variants reuse the translation and the shader parts", "[nvn]") {
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
         SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
     }
@@ -3825,7 +3776,7 @@ TEST_CASE("GPL: state variants reuse the translation and the shader parts", "[nv
 }
 
 TEST_CASE("GPL: loading the disk cache respects driver cache and optimization policy", "[nvn]") {
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
         SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
     }
@@ -3889,7 +3840,7 @@ TEST_CASE("GPL: loading the disk cache respects driver cache and optimization po
 }
 
 TEST_CASE("GPL: the preload warms parts only after a live fast link", "[nvn]") {
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
         SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
     }
@@ -3968,7 +3919,7 @@ TEST_CASE("GPL: the preload warms parts only after a live fast link", "[nvn]") {
 
 TEST_CASE("GPL: program preparation deduplicates stages and respects the setting",
           "[nvn][nvn-shader-parts]") {
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
         SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
     }
@@ -4049,7 +4000,7 @@ TEST_CASE("NVN program hints distinguish fragment passes and retain the matching
 
 TEST_CASE("GPL: an interface hint warms reusable stages without bypassing live validation",
           "[nvn][nvn-shader-parts][pipeline-lookahead]") {
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
         SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
     }
@@ -4131,19 +4082,21 @@ TEST_CASE("GPL: an interface hint warms reusable stages without bypassing live v
 TEST_CASE("GPL: the emulated GPU path ignores nvn_pipeline_library", "[nvn]") {
     bool hle_has_it = false;
     {
-        const auto hle = MakeHeadlessVulkanWithGpl(Settings::GraphicsPath::Hle);
+        const auto hle = MakeHeadlessVulkan(
+            {.graphics_path = Settings::GraphicsPath::Hle, .nvn_pipeline_library = true});
         hle_has_it = hle && hle->device->IsExtGraphicsPipelineLibrarySupported();
     }
     if (!hle_has_it) {
         SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
     }
-    const auto emulated = MakeHeadlessVulkanWithGpl(Settings::GraphicsPath::Emulated);
+    const auto emulated = MakeHeadlessVulkan(
+        {.graphics_path = Settings::GraphicsPath::Emulated, .nvn_pipeline_library = true});
     REQUIRE(emulated);
     REQUIRE_FALSE(emulated->device->IsExtGraphicsPipelineLibrarySupported());
 }
 
 TEST_CASE("GPL: background optimization waits for gpl_optimize_after_presents", "[nvn]") {
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
         SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
     }
@@ -4186,7 +4139,7 @@ TEST_CASE("GPL: background optimization waits for gpl_optimize_after_presents", 
 
 TEST_CASE("dedup_dynamic_state: dynamic states and unread vertex inputs share one pipeline",
           "[nvn]") {
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }

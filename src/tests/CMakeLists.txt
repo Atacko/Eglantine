@@ -174,16 +174,22 @@ add_executable(tests
     nvn/costsplit.cpp
     nvn/draw.cpp
     nvn/draw_debug.cpp
+    nvn/frame_gen.cpp
+    nvn/game_dlss.cpp
+    nvn/gpu_conversions.cpp
     nvn/gpu_profile.cpp
     nvn/gpu_writes.cpp
     nvn/hle_cmdbuf.cpp
     nvn/hle_cmdbuf_bind.cpp
     nvn/hle_core.cpp
+    nvn/hle_device.cpp
     nvn/hle_dlss.cpp
     nvn/hle_native_image.cpp
+    nvn/hle_queue.cpp
     nvn/hle_resources.cpp
     nvn/hle_state.cpp
     nvn/hle_texture.cpp
+    nvn/hle_window.cpp
     nvn/indirect.cpp
     nvn/lifecycle.cpp
     nvn/line_guard.cpp
@@ -208,11 +214,14 @@ add_executable(tests
     nvn/shaders_position.cpp
     nvn/sparse_layout.cpp
     nvn/sparse_writes.cpp
+    nvn/submit_hashes.cpp
     nvn/timestamps.cpp
     nvn/types.cpp
     nvn/uniform_snapshot.cpp
     nvn/untile_gpu.cpp
+    nvn/upscale.cpp
     nvn/vulkan.cpp
+    nvn/vulkan_fixture.cpp
     nvn/write_back.cpp
     temp_path.cpp
     temp_path.h

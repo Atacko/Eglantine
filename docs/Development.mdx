@@ -121,7 +121,7 @@ Vulkan graphics, compute, and NVN pipeline builds use the SPIR-V emitter's resul
 
 A rejected guest shader leaves its pipeline unavailable. Graphics and compute workers publish completion and wake callers even on rejection. Draws and dispatches skip the unavailable pipeline. Shader dumps are best-effort and validate the captured code range before reading it.
 
-The NVN renderer can skip draws while their shaders compile when their render targets have been used across frames. Draws with no render target or with a new target wait. Draws that write to guest memory also wait, and an eligible draw renders once its pipeline is available.
+The NVN renderer can skip draws while their shaders compile when their render targets have been used across frames. Draws with no render target or with a new target wait. Draws that write to guest memory also wait, and an eligible draw renders once its pipeline is available. The emulated graphics pipeline cache waits for pipeline builds until the first presented frame, so offscreen and hidden-window first frames keep every draw.
 
 ASTC decode displays malformed nonzero blocks as opaque magenta. Zero-filled blocks decode as transparent black. The NVN smart BC classifier keeps the color channels for malformed void-extent blocks, even when their encoded endpoints are grey.
 

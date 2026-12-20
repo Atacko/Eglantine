@@ -1611,3 +1611,46 @@ TEST_CASE("Emulated bindless table takes run-time depth-compare samples only",
     CHECK_THROWS_AS(translate(false, true), Shader::NotImplementedException);
     CHECK_THROWS_AS(translate(true, false), Shader::NotImplementedException);
 }
+
+TEST_CASE("Direct Ampere TEX.U without bit 91 takes the sampler index from the next uniform register",
+          "[ampere_direct][video_core]") {
+    const auto uldc32 = [](u32 urd, u32 bank, u32 byte_off) -> Instruction {
+        return {{0xff007ab9U | (urd << 16), (bank << 22) | (byte_off << 6), (4U << 9), Sched}};
+    };
+    const auto mov_cbuf = [](u32 rd, u32 bank, u32 byte_off) -> Instruction {
+        return {{0xff007a02U | (rd << 16), (bank << 22) | (byte_off << 6), 0x00000f00U, Sched}};
+    };
+    const auto program = [&](bool combined_handle) {
+        const u32 bit91 = combined_handle ? (1U << 27) : 0U;
+        return std::array<Instruction, 10>{{
+            {{0x00027919U, 0U, 0x25U << 8, Sched}},
+            {{0x00047802U, 0x3f900000U, 0x00000f00U, Sched}},
+            {{0x00057802U, 0x3ec00000U, 0x00000f00U, Sched}},
+            uldc32(8U, 2U, 0x170U),
+            mov_cbuf(7U, 2U, 0x174U),
+            {{0x07077819U, 0x00000014U, 0x000016ffU, Sched}},
+            {{0x070973c2U, 0U, 0U, Sched}},
+            {{0x04087f60U, 0x200008ffU, 0x008e01ffU | bit91, Sched}},
+            {{0x00007386U | (2U << 24), 8U, 0x0010a900U, Sched}},
+            EXIT,
+        }};
+    };
+    IrPools separate_pools;
+    const auto separate = program(false);
+    const auto separate_ir = TranslateDirect(separate_pools, separate);
+    REQUIRE(separate_ir.info.texture_descriptors.size() == 1U);
+    const auto& separate_texture = separate_ir.info.texture_descriptors[0];
+    CHECK(separate_texture.cbuf_index == 2U);
+    CHECK(separate_texture.cbuf_offset == 0x170U);
+    CHECK(separate_texture.has_secondary);
+    CHECK(separate_texture.secondary_cbuf_index == 2U);
+    CHECK(separate_texture.secondary_cbuf_offset == 0x174U);
+    CHECK(separate_texture.secondary_shift_left == 0U);
+
+    IrPools combined_pools;
+    const auto combined = program(true);
+    const auto combined_ir = TranslateDirect(combined_pools, combined);
+    REQUIRE(combined_ir.info.texture_descriptors.size() == 1U);
+    CHECK(combined_ir.info.texture_descriptors[0].cbuf_offset == 0x170U);
+    CHECK_FALSE(combined_ir.info.texture_descriptors[0].has_secondary);
+}

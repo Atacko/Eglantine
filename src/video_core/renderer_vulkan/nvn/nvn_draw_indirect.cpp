@@ -162,6 +162,17 @@ void DrawContext::DrawIndirect(const VC::DrawPayload& p) {
         dbg_call.first = dbg_call.args[2];
     }
     OrderIndirectArguments(args, args_size, count, counted, nullptr);
+    if (impl.debug_capture) [[unlikely]] {
+        capture_call = {.mode = p.mode,
+                        .indirect = p.indirect,
+                        .count_address = p.count_address,
+                        .max_draws = call.max_draws,
+                        .stride = call.stride,
+                        .args = args,
+                        .args_size = args_size,
+                        .count_ref = count,
+                        .quads_converted = quads != nullptr};
+    }
     if (quads != nullptr) {
         if (args.offset % sizeof(u32) != 0 || call.stride % sizeof(u32) != 0) {
             impl.stats.indirect_unsupported.fetch_add(1, std::memory_order_relaxed);
@@ -301,6 +312,19 @@ void DrawContext::DrawIndexedIndirect(const VC::DrawIndexedPayload& p) {
         }
     }
     OrderIndirectArguments(args, args_size, count, counted, &index);
+    if (impl.debug_capture) [[unlikely]] {
+        capture_call = {.mode = p.mode,
+                        .indexed = true,
+                        .index_type = p.index_type,
+                        .index_address = p.index_address,
+                        .indirect = p.indirect,
+                        .count_address = p.count_address,
+                        .max_draws = call.max_draws,
+                        .stride = call.stride,
+                        .args = args,
+                        .args_size = args_size,
+                        .count_ref = count};
+    }
     if (!host->HostBeginRenderCondition()) {
         return;
     }
@@ -386,6 +410,18 @@ void DrawContext::DrawMeshTasksIndirect(const VC::DrawMeshTasksPayload& p) {
         }
     }
     OrderIndirectArguments(args, args_size, count, counted, nullptr);
+    if (impl.debug_capture) [[unlikely]] {
+        capture_call = {.mode = MESH_DRAW_MODE,
+                        .mesh = true,
+                        .indirect = p.indirect,
+                        .count_address = p.count_address,
+                        .max_draws = call.max_draws,
+                        .stride = call.stride,
+                        .args = args,
+                        .args_size = args_size,
+                        .count_ref = count,
+                        .mesh_dims = p.dims};
+    }
     const BufferRef converted =
         AllocArena(static_cast<u64>(call.max_draws) * MESH_TASKS_3D_COMMAND_SIZE,
                    impl.device.GetStorageBufferAlignment(), nullptr);
