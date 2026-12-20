@@ -57,6 +57,10 @@ public:
 
     size_t GetSize() const;
 
+    Svc::MemoryPermission GetOwnerPermission() const {
+        return m_owner_perm;
+    }
+
     Result Map(KernelCore& kernel, KProcessAddress address, size_t size, Svc::MemoryPermission map_perm);
     Result Unmap(KernelCore& kernel, KProcessAddress address, size_t size);
 

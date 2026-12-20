@@ -40,6 +40,7 @@ public:
     void SetDestinations(SplitterDestinationData* destinations);
 
 private:
+    friend class SplitterContext;
     s32 id;
     u32 sample_rate{};
     u32 destination_count{};

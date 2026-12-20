@@ -9,6 +9,8 @@
 
 #pragma once
 
+#include <atomic>
+#include <deque>
 #include <memory>
 #include <optional>
 #include <set>
@@ -28,6 +30,7 @@
 #include "common/common_types.h"
 #include "common/settings_enums.h"
 #include "core/file_sys/nup_writer.h"
+#include "core/savestate/savestate.h"
 #include "frontend_common/content_manager.h"
 #include "input_common/drivers/tas_input.h"
 #include "qt_common/config/qt_config.h"
@@ -175,6 +178,7 @@ private:
 
 class QAction;
 class QMenu;
+class QShortcut;
 class QtMcpHost;
 namespace Mcp {
 class Server;
@@ -232,6 +236,8 @@ public slots:
     void OnLoadComplete();
     void OnExecuteProgram(std::size_t program_index);
     void OnExit();
+    void OnGuestExecuteProgram(std::size_t program_index, u64 guest_generation);
+    void OnGuestExit(u64 guest_generation);
     void OnSaveConfig();
     void AmiiboSettingsShowDialog(const Core::Frontend::CabinetParameters& parameters,
                                   std::shared_ptr<Service::NFC::NfcDevice> nfp_device);
@@ -280,10 +286,16 @@ private:
     void PreventOSSleep();
     void AllowOSSleep();
 
-    bool LoadROM(const QString& filename, Service::AM::FrontendAppletParameters params);
+    bool LoadROM(const QString& filename, Service::AM::FrontendAppletParameters params,
+                 const std::optional<std::filesystem::path>& pending_savestate = std::nullopt,
+                 bool strict_savestate = false);
+    void OnFreshSavestateLoaded(const std::shared_ptr<int>& token, Core::SaveState::Result result,
+                                bool strict);
     void BootGame(const QString& filename, Service::AM::FrontendAppletParameters params,
                   StartGameType with_config = StartGameType::Normal,
-                  bool allow_recommended_settings_prompt = true);
+                  bool allow_recommended_settings_prompt = true,
+                  std::optional<std::filesystem::path> pending_savestate = std::nullopt,
+                  bool strict_savestate = false);
     void BootGameFromList(const QString& filename, StartGameType with_config);
     void ShutdownGame();
     void AbandonEmulationThread();
@@ -327,6 +339,18 @@ private slots:
     void OnPauseGame();
     void OnPauseContinueGame();
     void OnStopGame();
+    void OnSaveState();
+    void OnLoadState();
+    void OnSaveStateAs();
+    void OnLoadStateFromFile();
+    void OnPrevSaveSlot();
+    void OnNextSaveSlot();
+    void OnDeleteSaveSlot();
+    void OnSaveStateTaskFinished();
+    void ShowSaveStateSaveFailed(const QString& text);
+    void FinishSaveStateTask();
+    void RunQueuedGuestRequest();
+    void ReplayQueuedGuestRequestSoon();
     void OnPrepareForSleep(bool prepare_sleep);
     void OnMenuReportCompatibility();
     void OnOpenModsPage();
@@ -476,6 +500,19 @@ private:
     bool CheckFirmwarePresence();
     void SetFirmwareVersion();
     void SetFPSSuffix();
+    void SetSaveStateSlot(int slot);
+    void UpdateSaveStateSlotLabel();
+    void UpdateDeleteSaveSlotAction();
+    QString SaveStatesDisabledText() const;
+    bool CanRunSaveStateTask() const;
+    bool IsSaveStateSessionCurrent(u64 expected_guest_generation, u64 expected_stop_count) const;
+    void ResumeAfterSaveState(bool was_running);
+    void ShutdownAfterFatalFreshLoad();
+    bool ConfirmBootWithSaveState(u64 program_id, const QString& game_path,
+                                  const QString& default_prompt,
+                                  std::optional<u64> expected_guest_generation = std::nullopt,
+                                  std::optional<u64> expected_stop_count = std::nullopt);
+    void StartSaveStateTask(bool is_save, const std::filesystem::path& path, bool was_running);
     bool ConfirmShutdownGame();
 
     QString GetTasStateDescription() const;
@@ -533,6 +570,7 @@ private:
     QLabel* session_timer_label = nullptr;
     QLabel* emu_frametime_label = nullptr;
     QLabel* tas_label = nullptr;
+    QLabel* savestate_slot_label = nullptr;
     QLabel* firmware_label = nullptr;
     QPushButton* gpu_accuracy_button = nullptr;
     QPushButton* graphics_path_button = nullptr;
@@ -592,6 +630,8 @@ private:
     QAction* mcp_debug_server_action = nullptr;
 #endif
     QString current_game_path;
+    std::shared_ptr<int> fresh_savestate_token;
+    bool fresh_savestate_fatal_pending = false;
     bool user_flag_cmd_line = false;
 
     bool auto_paused = false;
@@ -603,6 +643,28 @@ private:
     QTimer update_input_timer;
 
     QActionGroup* game_size_actions;
+    QActionGroup* savestate_slot_group = nullptr;
+    std::array<QAction*, 9> savestate_slot_actions{};
+    QShortcut* savestate_disabled_shortcut = nullptr;
+    QShortcut* loadstate_disabled_shortcut = nullptr;
+
+    int current_savestate_slot = 1;
+    QFutureWatcher<Core::SaveState::Result> savestate_watcher;
+    QProgressDialog* savestate_progress = nullptr;
+    std::atomic<bool> savestate_in_progress = false;
+    bool savestate_delete_confirming = false;
+    u64 emulation_stop_count = 0;
+    bool savestate_was_running = false;
+    bool savestate_is_save = false;
+    bool savestate_gui_test = false;
+    std::filesystem::path savestate_active_path;
+    enum class QueuedGuestRequestKind : u8 { Exit, ExecuteProgram };
+    struct QueuedGuestRequest {
+        QueuedGuestRequestKind kind;
+        std::size_t program_index;
+        QString game_path;
+    };
+    std::deque<QueuedGuestRequest> queued_guest_requests;
 
     ControllerDialog* controller_dialog = nullptr;
 

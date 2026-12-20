@@ -528,6 +528,18 @@ Result InfoUpdater::UpdateMemoryPools(std::span<MemoryPoolInfo> memory_pools,
         reinterpret_cast<MemoryPoolInfo::OutStatus*>(output), memory_pool_count};
 
     for (size_t i = 0; i < memory_pool_count; i++) {
+        if (adopt_attached_pools && in_params[i].state == MemoryPoolInfo::State::Attached &&
+            !memory_pools[i].IsMapped() && in_params[i].address != 0 && in_params[i].size != 0) {
+            memory_pools[i].SetCpuAddress(in_params[i].address, in_params[i].size);
+            pool_mapper.Map(memory_pools[i]);
+            if (memory_pools[i].IsMapped()) {
+                LOG_INFO(Service_Audio, "Save state: audio renderer memory pool {} at {:#x}+{:#x} "
+                                        "adopted as attached",
+                         i, in_params[i].address, in_params[i].size);
+            } else {
+                memory_pools[i].SetCpuAddress(0, 0);
+            }
+        }
         auto state{pool_mapper.Update(memory_pools[i], in_params[i], out_params[i])};
         if (state != MemoryPoolInfo::ResultState::Success &&
             state != MemoryPoolInfo::ResultState::BadParam &&

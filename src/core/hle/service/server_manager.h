@@ -9,10 +9,13 @@
 
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <list>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "common/polyfill_thread.h"
@@ -28,6 +31,7 @@ class System;
 
 namespace Kernel {
 class KEvent;
+class KProcess;
 class KServerPort;
 class KServerSession;
 }
@@ -62,6 +66,11 @@ public:
     void RequestStop();
     void StartAdditionalHostThreads(const char* name, size_t num_threads);
 
+    [[nodiscard]] std::shared_ptr<SessionRequestManager> FindSessionManager(
+        const Kernel::KServerSession* server_session) const;
+    [[nodiscard]] bool HasPort(const Kernel::KServerPort* server_port) const;
+    bool TryAcceptSessionForPort(const Kernel::KServerPort* server_port);
+
     static void RunServer(std::unique_ptr<ServerManager>&& server);
     static u64 LoopsStarted();
     static void SetThreadStartSignal(std::shared_ptr<Common::Event> signal);
@@ -91,7 +100,7 @@ private:
     Kernel::KEvent* m_deferral_event{};
     DeferralCancelHandler m_deferral_cancel_handler{};
 
-    std::mutex m_deferred_list_mutex{};
+    mutable std::mutex m_deferred_list_mutex{};
     MultiWait m_deferred_list{};
 
     MultiWait m_multi_wait{};
@@ -104,7 +113,10 @@ private:
 
     Common::Event m_stopped{};
     std::vector<std::jthread> m_threads{};
+    Kernel::KProcess* m_host_process{};
+    bool m_host_process_known{};
     std::stop_source m_stop_source{};
+    std::atomic<bool> m_loop_started{false};
     bool m_host_served{};
     size_t m_guest_workers{};
 };

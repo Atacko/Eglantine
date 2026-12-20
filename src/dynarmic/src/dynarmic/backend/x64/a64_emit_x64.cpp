@@ -561,8 +561,13 @@ void A64EmitX64::EmitA64GetCNTPCT(A64EmitContext& ctx, IR::Inst* inst) {
         code.rdtsc();
         code.shl(rdx_reg, 32);
         code.or_(rax_reg, rdx_reg);
-        code.mov(tmp, conf.inline_cntpct_tsc_base);
-        code.sub(rax_reg, tmp);
+        if (conf.inline_cntpct_tsc_base_ptr != nullptr) {
+            code.mov(tmp, reinterpret_cast<std::uint64_t>(conf.inline_cntpct_tsc_base_ptr));
+            code.sub(rax_reg, code.qword[tmp]);
+        } else {
+            code.mov(tmp, conf.inline_cntpct_tsc_base);
+            code.sub(rax_reg, tmp);
+        }
         code.mov(tmp, conf.inline_cntpct_tsc_factor);
         code.mul(tmp);
         ctx.reg_alloc.DefineValue(code, inst, rdx_reg);

@@ -140,6 +140,10 @@ public:
 
     bool WriteBlock(Common::ProcessAddress dest_addr, const void* src_buffer, std::size_t size);
 
+    void DownloadGpuWrites(Common::ProcessAddress addr, std::size_t size);
+
+    void NotifyGpuOfWrite(Common::ProcessAddress addr, std::size_t size);
+
     bool WriteBlockUnsafe(Common::ProcessAddress dest_addr, const void* src_buffer,
                           std::size_t size);
 

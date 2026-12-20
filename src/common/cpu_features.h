@@ -52,6 +52,10 @@ public:
 
     bool IsNative() const;
 
+    bool AdvanceForSaveState(std::chrono::nanoseconds by);
+
+    bool RewindForSaveState(std::chrono::nanoseconds by);
+
     u64 NsToTicks(std::chrono::nanoseconds ns) const;
 
     static inline u64 NSToCNTPCT(u64 ns) {
@@ -104,7 +108,7 @@ public:
     u64 rdtsc_ns_factor;
     std::atomic<u64> cntpct_rdtsc_factor;
     u64 gputick_rdtsc_factor;
-    u64 base_rdtsc{};
+    std::atomic<u64> base_rdtsc{};
     bool invariant;
 #elif defined(HAS_NCE)
     using FactorType = unsigned __int128;

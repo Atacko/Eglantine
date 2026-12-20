@@ -69,6 +69,8 @@ public:
                            u32 max_sessions, SessionRequestHandlerFactory handler_factory);
     Result UnregisterService(const std::string& name);
     Result GetServicePort(Kernel::KClientPort** out_client_port, const std::string& name);
+    [[nodiscard]] std::optional<std::string> FindServiceName(
+        const Kernel::KClientPort* port) const;
 
     template <std::derived_from<SessionRequestHandler> T>
     std::shared_ptr<T> GetService(const std::string& name, bool block = false) const {

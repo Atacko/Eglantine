@@ -251,6 +251,9 @@ struct Values {
     SwitchableSetting<bool> sync_core_speed{linkage, false, "sync_core_speed", Category::Core,
                                             Specialization::Default};
 
+    SwitchableSetting<bool> save_states{linkage, false, "save_states", Category::Core,
+                                        Specialization::Default, true, false};
+
     SwitchableSetting<CpuBackend, true> cpu_backend{linkage,
 #ifdef HAS_NCE
                                                     CpuBackend::Nce,

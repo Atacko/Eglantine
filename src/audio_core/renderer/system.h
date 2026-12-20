@@ -6,6 +6,8 @@
 #include <memory>
 #include <mutex>
 #include <span>
+#include <string>
+#include <vector>
 
 #include "audio_core/renderer/behavior/behavior_info.h"
 #include "audio_core/renderer/command/command_processing_time_estimator.h"
@@ -88,6 +90,28 @@ public:
 
     bool IsActive() const;
 
+    struct VoiceSaveState {
+        u64 pool_base{};
+        u32 pool_count{};
+        u32 voice_count{};
+        u32 info_size{};
+        u32 state_size{};
+        std::vector<u8> infos;
+        std::vector<u8> cpu_states;
+        std::vector<u8> dsp_states;
+    };
+    void CaptureVoicesForSaveState(VoiceSaveState& out);
+    bool ValidateVoicesForSaveState(const VoiceSaveState& in, std::string& error);
+    bool RestoreVoicesForSaveState(const VoiceSaveState& in, std::string& error);
+
+    std::vector<u8> CaptureRoutingForSaveState();
+    bool ValidateRoutingForSaveState(std::span<const u8> data, std::string& error);
+    bool RestoreRoutingForSaveState(std::span<const u8> data, std::string& error);
+
+    void SetAdoptAttachedPools(bool adopt) {
+        adopt_attached_pools = adopt;
+    }
+
     void SendCommandToDsp();
 
     u64 GenerateCommand(std::span<u8> command_buffer, u64 command_buffer_size);
@@ -152,6 +176,12 @@ private:
     u32 num_voices_dropped{};
     u64 render_start_tick{};
     f32 drop_voice_param{1.0f};
+    bool adopt_attached_pools{};
+    void ReplaySavedMixes();
+    Result SortReplayedMixes();
+    bool CheckVoicesForSaveState(const VoiceSaveState& in, std::string& error) const;
+    bool ProcessRoutingForSaveState(std::span<const u8> data, std::string& error, bool apply);
+    std::vector<MixInfo::InParameter> pending_mixes;
 };
 
 }

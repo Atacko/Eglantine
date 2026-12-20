@@ -77,6 +77,8 @@ public:
                        std::shared_ptr<RomFsController>* out_romfs_controller,
                        ProcessId process_id);
     void SetPackedUpdate(ProcessId process_id, FileSys::VirtualFile update_raw);
+    bool SaveDataExists(ProcessId process_id, FileSys::SaveDataSpaceId space,
+                        const FileSys::SaveDataAttribute& attribute);
 
     std::shared_ptr<SaveDataController> OpenSaveDataController();
 

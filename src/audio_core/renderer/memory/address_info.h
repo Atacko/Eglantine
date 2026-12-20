@@ -48,6 +48,20 @@ public:
         return HasMappedMemoryPool() || dsp_address != 0;
     }
 
+    bool RelocatePoolForSaveState(uintptr_t old_base, MemoryPoolInfo* new_base, u32 count) {
+        if (memory_pool == nullptr) {
+            return true;
+        }
+        const uintptr_t old_ptr = reinterpret_cast<uintptr_t>(memory_pool);
+        if (old_ptr < old_base || (old_ptr - old_base) % sizeof(MemoryPoolInfo) != 0 ||
+            (old_ptr - old_base) / sizeof(MemoryPoolInfo) >= count) {
+            memory_pool = nullptr;
+            return false;
+        }
+        memory_pool = new_base + (old_ptr - old_base) / sizeof(MemoryPoolInfo);
+        return true;
+    }
+
     CpuAddr GetReference(bool mark_in_use) {
         if (!HasMappedMemoryPool()) {
             return dsp_address;

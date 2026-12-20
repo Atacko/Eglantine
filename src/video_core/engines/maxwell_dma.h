@@ -76,6 +76,10 @@ struct BufferOperand {
 }
 }
 
+namespace Tegra {
+struct SaveStateAccess;
+}
+
 namespace Tegra::Engines {
 
 class AccelerateDMAInterface {
@@ -93,6 +97,7 @@ public:
 
 
 class MaxwellDMA final : public EngineInterface {
+    friend struct ::Tegra::SaveStateAccess;
 public:
     struct PackedGPUVAddr {
         u32 upper;

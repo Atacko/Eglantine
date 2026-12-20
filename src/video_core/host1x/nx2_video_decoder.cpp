@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <cstring>
@@ -12,6 +13,7 @@
 #include <set>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "common/logging.h"
 #include "common/settings.h"
@@ -52,6 +54,350 @@ std::optional<NvdecCommon::VideoCodec> CodecFromMime(std::string_view mime) {
     return std::nullopt;
 }
 
+bool IsAnnexB(std::span<const u8> data) {
+    return data.size() >= 4 && data[0] == 0 && data[1] == 0 &&
+           (data[2] == 1 || (data[2] == 0 && data[3] == 1));
+}
+
+template <typename Visit>
+void ForEachH264Nal(std::span<const u8> data, Visit&& visit) {
+    if (IsAnnexB(data)) {
+        size_t start = std::string_view::npos;
+        for (size_t i = 0; i + 3 < data.size(); ++i) {
+            if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) {
+                if (start != std::string_view::npos) {
+                    const size_t end = i > start && data[i - 1] == 0 ? i - 1 : i;
+                    visit(data.subspan(start, end - start));
+                }
+                start = i + 3;
+                i += 2;
+            }
+        }
+        if (start != std::string_view::npos && start < data.size()) {
+            visit(data.subspan(start));
+        }
+        return;
+    }
+    size_t pos = 0;
+    while (pos + 5 <= data.size()) {
+        const u32 len = (u32{data[pos]} << 24) | (u32{data[pos + 1]} << 16) |
+                        (u32{data[pos + 2]} << 8) | u32{data[pos + 3]};
+        if (len == 0 || len > data.size() - pos - 4) {
+            break;
+        }
+        visit(data.subspan(pos + 4, len));
+        pos += 4 + len;
+    }
+}
+
+bool IsH264(std::string_view mime, std::span<const u8> data) {
+    return mime.empty() ? IsH264Stream(data) : CodecFromMime(mime) == NvdecCommon::VideoCodec::H264;
+}
+
+bool IsParameterSetNal(std::span<const u8> nal) {
+    if (nal.empty()) {
+        return false;
+    }
+    const u8 type = nal[0] & 0x1F;
+    return type == 7 || type == 8;
+}
+
+std::vector<u8> UnescapeNalHead(std::span<const u8> nal) {
+    std::vector<u8> out;
+    out.reserve(64);
+    size_t zeros = 0;
+    for (size_t i = 1; i < nal.size() && out.size() < 64; ++i) {
+        if (zeros >= 2 && nal[i] == 3) {
+            zeros = 0;
+            continue;
+        }
+        zeros = nal[i] == 0 ? zeros + 1 : 0;
+        out.push_back(nal[i]);
+    }
+    return out;
+}
+
+class UeReader {
+public:
+    explicit UeReader(std::span<const u8> data) : m_data{data} {}
+
+    std::optional<u32> Next() {
+        u32 zeros = 0;
+        while (true) {
+            const auto bit = ReadBit();
+            if (!bit) {
+                return std::nullopt;
+            }
+            if (*bit) {
+                break;
+            }
+            if (++zeros > 31) {
+                return std::nullopt;
+            }
+        }
+        u32 value = 0;
+        for (u32 i = 0; i < zeros; ++i) {
+            const auto bit = ReadBit();
+            if (!bit) {
+                return std::nullopt;
+            }
+            value = (value << 1) | *bit;
+        }
+        return ((1U << zeros) - 1U) + value;
+    }
+
+private:
+    std::optional<u32> ReadBit() {
+        if (m_pos >= m_data.size() * 8) {
+            return std::nullopt;
+        }
+        const u32 bit = (m_data[m_pos / 8] >> (7 - m_pos % 8)) & 1U;
+        ++m_pos;
+        return bit;
+    }
+
+    std::span<const u8> m_data;
+    size_t m_pos = 0;
+};
+
+std::optional<u32> ReadSpsId(std::span<const u8> nal) {
+    const auto head = UnescapeNalHead(nal);
+    if (head.size() <= 3) {
+        return std::nullopt;
+    }
+    UeReader reader{std::span<const u8>{head}.subspan(3)};
+    return reader.Next();
+}
+
+std::optional<std::pair<u32, u32>> ReadPpsIds(std::span<const u8> nal) {
+    const auto head = UnescapeNalHead(nal);
+    UeReader reader{head};
+    const auto pps_id = reader.Next();
+    const auto sps_id = reader.Next();
+    if (!pps_id || !sps_id) {
+        return std::nullopt;
+    }
+    return std::pair{*pps_id, *sps_id};
+}
+
+std::optional<u32> ReadSlicePpsId(std::span<const u8> nal) {
+    const auto head = UnescapeNalHead(nal);
+    UeReader reader{head};
+    if (!reader.Next() || !reader.Next()) {
+        return std::nullopt;
+    }
+    return reader.Next();
+}
+
+}
+
+void CollectVideoParameterSets(std::string_view mime, std::span<const u8> data,
+                               std::vector<std::vector<u8>>& sets) {
+    if (!IsH264(mime, data)) {
+        return;
+    }
+    ForEachH264Nal(data, [&](std::span<const u8> nal) {
+        if (!IsParameterSetNal(nal) || nal.size() > MaxVideoParameterSetSize) {
+            return;
+        }
+        const auto same = std::find_if(sets.begin(), sets.end(), [&](const std::vector<u8>& set) {
+            return std::ranges::equal(set, nal);
+        });
+        if (same != sets.end()) {
+            sets.erase(same);
+        }
+        sets.emplace_back(nal.begin(), nal.end());
+        if (sets.size() > MaxVideoParameterSets) {
+            sets.erase(sets.begin());
+        }
+    });
+}
+
+void PrependVideoParameterSets(std::string_view mime, const std::vector<std::vector<u8>>& sets,
+                               std::vector<u8>& packet) {
+    if (sets.empty() || !IsH264(mime, packet)) {
+        return;
+    }
+    bool has_sps = false;
+    bool has_pps = false;
+    bool ids_known = true;
+    size_t last_sps_end = 0;
+    std::vector<u32> packet_sps_ids;
+    std::vector<std::pair<u32, u32>> packet_pps_ids;
+    std::optional<u32> slice_pps_id;
+    ForEachH264Nal(packet, [&](std::span<const u8> nal) {
+        if (nal.empty()) {
+            return;
+        }
+        const u8 type = nal[0] & 0x1F;
+        if (type == 7) {
+            has_sps = true;
+            last_sps_end = static_cast<size_t>(nal.data() - packet.data()) + nal.size();
+            if (const auto id = ReadSpsId(nal)) {
+                packet_sps_ids.push_back(*id);
+            } else {
+                ids_known = false;
+            }
+        } else if (type == 8) {
+            has_pps = true;
+            if (const auto ids = ReadPpsIds(nal)) {
+                packet_pps_ids.push_back(*ids);
+            } else {
+                ids_known = false;
+            }
+        } else if (type >= 1 && type <= 5 && !slice_pps_id) {
+            slice_pps_id = ReadSlicePpsId(nal);
+        }
+    });
+    const bool resolve_by_id = ids_known && slice_pps_id.has_value();
+    if (!resolve_by_id && has_sps && has_pps) {
+        return;
+    }
+    std::vector<const std::vector<u8>*> add_sps;
+    std::vector<const std::vector<u8>*> add_pps;
+    if (resolve_by_id) {
+        std::optional<u32> needed_sps_id;
+        const auto in_packet = std::find_if(
+            packet_pps_ids.begin(), packet_pps_ids.end(),
+            [&](const std::pair<u32, u32>& ids) { return ids.first == *slice_pps_id; });
+        if (in_packet != packet_pps_ids.end()) {
+            needed_sps_id = in_packet->second;
+        } else {
+            for (auto it = sets.rbegin(); it != sets.rend(); ++it) {
+                if (it->empty() || (it->front() & 0x1F) != 8) {
+                    continue;
+                }
+                const auto ids = ReadPpsIds(*it);
+                if (ids && ids->first == *slice_pps_id) {
+                    add_pps.push_back(&*it);
+                    needed_sps_id = ids->second;
+                    break;
+                }
+            }
+        }
+        if (needed_sps_id &&
+            std::ranges::find(packet_sps_ids, *needed_sps_id) == packet_sps_ids.end()) {
+            for (auto it = sets.rbegin(); it != sets.rend(); ++it) {
+                if (it->empty() || (it->front() & 0x1F) != 7) {
+                    continue;
+                }
+                const auto id = ReadSpsId(*it);
+                if (id && *id == *needed_sps_id) {
+                    add_sps.push_back(&*it);
+                    break;
+                }
+            }
+        }
+    } else {
+        for (const auto& set : sets) {
+            if (set.empty()) {
+                continue;
+            }
+            const u8 type = set[0] & 0x1F;
+            if (type == 7 && !has_sps) {
+                add_sps.push_back(&set);
+            } else if (type == 8 && !has_pps) {
+                add_pps.push_back(&set);
+            }
+        }
+    }
+    const bool annex_b = IsAnnexB(packet);
+    const auto append_set = [annex_b](std::vector<u8>& dst, const std::vector<u8>& set) {
+        const u32 size = static_cast<u32>(set.size());
+        if (annex_b) {
+            dst.insert(dst.end(), {0, 0, 0, 1});
+        } else {
+            dst.insert(dst.end(), {static_cast<u8>(size >> 24), static_cast<u8>(size >> 16),
+                                   static_cast<u8>(size >> 8), static_cast<u8>(size)});
+        }
+        dst.insert(dst.end(), set.begin(), set.end());
+    };
+    std::vector<u8> prefix;
+    std::vector<u8> after_sps;
+    for (const auto* set : add_sps) {
+        append_set(prefix, *set);
+    }
+    for (const auto* set : add_pps) {
+        append_set(has_sps ? after_sps : prefix, *set);
+    }
+    if (prefix.empty() && after_sps.empty()) {
+        return;
+    }
+    std::vector<u8> out;
+    out.reserve(prefix.size() + after_sps.size() + packet.size());
+    out.insert(out.end(), prefix.begin(), prefix.end());
+    out.insert(out.end(), packet.begin(), packet.begin() + static_cast<ptrdiff_t>(last_sps_end));
+    out.insert(out.end(), after_sps.begin(), after_sps.end());
+    out.insert(out.end(), packet.begin() + static_cast<ptrdiff_t>(last_sps_end), packet.end());
+    packet = std::move(out);
+}
+
+bool CanDetectVideoKeyframe(std::string_view mime) {
+    if (mime.empty()) {
+        return true;
+    }
+    const auto codec = CodecFromMime(mime);
+    return codec == NvdecCommon::VideoCodec::H264 ||
+           codec == NvdecCommon::VideoCodec::VP9 ||
+           codec == NvdecCommon::VideoCodec::VP8;
+}
+
+VideoRecoveryPacket ClassifyVideoRecoveryPacket(std::string_view mime, std::span<const u8> data) {
+    const std::optional<NvdecCommon::VideoCodec> codec =
+        mime.empty() ? (IsH264Stream(data) ? std::optional{NvdecCommon::VideoCodec::H264}
+                                           : std::nullopt)
+                     : CodecFromMime(mime);
+    if (codec == NvdecCommon::VideoCodec::H264) {
+        bool has_idr = false;
+        bool has_param_set = false;
+        bool has_non_idr_slice = false;
+        const auto record_nal = [&](std::span<const u8> nal) {
+            if (nal.empty()) {
+                return;
+            }
+            const u8 type = nal[0] & 0x1F;
+            if (type == 5) {
+                has_idr = true;
+            } else if (type == 7 || type == 8) {
+                has_param_set = true;
+            } else if (type >= 1 && type <= 4) {
+                has_non_idr_slice = true;
+            }
+        };
+        ForEachH264Nal(data, record_nal);
+        if (has_idr) {
+            return VideoRecoveryPacket::Keyframe;
+        }
+        if (has_param_set && !has_non_idr_slice) {
+            return VideoRecoveryPacket::ParameterSet;
+        }
+        return VideoRecoveryPacket::Drop;
+    }
+    if (codec == NvdecCommon::VideoCodec::VP9) {
+        if (data.empty()) {
+            return VideoRecoveryPacket::Drop;
+        }
+        const u8 b = data[0];
+        if ((b >> 6) != 2) {
+            return VideoRecoveryPacket::Drop;
+        }
+        const u32 profile = ((b >> 5) & 1) | (((b >> 4) & 1) << 1);
+        const u32 bit = profile == 3 ? 2 : 3;
+        const bool show_existing = ((b >> bit) & 1) != 0;
+        if (show_existing) {
+            return VideoRecoveryPacket::Drop;
+        }
+        return ((b >> (bit - 1)) & 1) == 0 ? VideoRecoveryPacket::Keyframe
+                                           : VideoRecoveryPacket::Drop;
+    }
+    if (codec == NvdecCommon::VideoCodec::VP8) {
+        if (data.size() >= 10 && (data[0] & 1) == 0 && data[3] == 0x9d && data[4] == 0x01 &&
+            data[5] == 0x2a) {
+            return VideoRecoveryPacket::Keyframe;
+        }
+        return VideoRecoveryPacket::Drop;
+    }
+    return VideoRecoveryPacket::Drop;
 }
 
 bool IsH264Stream(std::span<const u8> data) {

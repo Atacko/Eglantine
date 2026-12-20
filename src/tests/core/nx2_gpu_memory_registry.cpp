@@ -9,6 +9,7 @@
 
 #include "common/scope_exit.h"
 #include "core/hle/service/nvdrv/devices/nx2_stub_device.h"
+#include "core/savestate/enabled.h"
 
 TEST_CASE("NX2 sparse aliases cover the entire tile backing", "[nx2_memory]") {
     auto& registry = Service::Nvidia::Devices::Nx2GpuMemoryRegistry::Get();
@@ -48,11 +49,11 @@ TEST_CASE("NX2 destroyed memory gets fresh backing when its address is reused", 
     u64 bound_device = 0;
     bool owns_backing = false;
     std::vector<char> operations;
-    registry.AddListener(
+    REQUIRE(registry.AddListener(
         &operations,
         [&](u64, u64 cpu, u64 bytes) {
             if (cpu != address || bytes != size) {
-                return;
+                return true;
             }
             bound_device = registry.AcquireDeviceRange(asid, cpu, bytes, [&] {
                 next_device += 0x20000;
@@ -61,6 +62,7 @@ TEST_CASE("NX2 destroyed memory gets fresh backing when its address is reused", 
             owns_backing = true;
             registry.RecordDeviceRange(cpu, bytes, bound_device);
             operations.push_back('m');
+            return true;
         },
         [&](u64 gpu, u64 bytes) {
             if (gpu == address && bytes == size) {
@@ -73,7 +75,7 @@ TEST_CASE("NX2 destroyed memory gets fresh backing when its address is reused", 
                 owns_backing = false;
                 operations.push_back('r');
             }
-        });
+        }));
     SCOPE_EXIT {
         registry.Unregister(address, size);
         registry.RemoveListener(&operations);
@@ -89,4 +91,82 @@ TEST_CASE("NX2 destroyed memory gets fresh backing when its address is reused", 
     registry.Register(address, size);
     CHECK(bound_device != old_device);
     CHECK(registry.DeviceAddressOf(address, size) == bound_device);
+}
+
+TEST_CASE("NX2 listener replay orders sparse regions before pages and propagates failure",
+          "[nx2_memory]") {
+    using Registry = Service::Nvidia::Devices::Nx2GpuMemoryRegistry;
+    auto& registry = Registry::Get();
+    REQUIRE(registry.IsPristine());
+    SCOPE_EXIT {
+        registry.Reset();
+    };
+    const std::vector<Registry::SavedSparseRegion> regions{{0x100000, 0x40000}};
+    const std::vector<Registry::SavedSparsePage> pages{
+        {0x100000, 0x200000, 0x20000, 1, {}},
+        {0x120000, 0x220000, 0x20000, 0, {}},
+    };
+    REQUIRE(registry.RestoreMappings({}, regions, pages));
+
+    std::vector<char> order;
+    SCOPE_EXIT {
+        registry.RemoveListener(&order);
+    };
+    const bool save_states_were_enabled = Core::SaveState::Detail::g_enabled;
+    SCOPE_EXIT {
+        Core::SaveState::Detail::g_enabled = save_states_were_enabled;
+    };
+
+    Core::SaveState::Detail::g_enabled = false;
+    CHECK(registry.AddListener(
+        &order, [](u64, u64, u64) { return true; }, [](u64, u64) {}, {},
+        [&](u64, u64, bool) {
+            order.push_back('s');
+            return false;
+        },
+        [&](u64, u64, u64) {
+            order.push_back('b');
+            return true;
+        },
+        [&](u64, u64, u64) {
+            order.push_back('t');
+            return true;
+        }));
+    CHECK(order == std::vector<char>{'s', 'b', 't'});
+    registry.RemoveListener(&order);
+
+    order.clear();
+    Core::SaveState::Detail::g_enabled = true;
+    CHECK_FALSE(registry.AddListener(
+        &order, [](u64, u64, u64) { return true; }, [](u64, u64) {}, {},
+        [&](u64, u64, bool) {
+            order.push_back('s');
+            return false;
+        },
+        [&](u64, u64, u64) {
+            order.push_back('b');
+            return true;
+        },
+        [&](u64, u64, u64) {
+            order.push_back('t');
+            return true;
+        }));
+    CHECK(order == std::vector<char>{'s'});
+
+    order.clear();
+    REQUIRE(registry.AddListener(
+        &order, [](u64, u64, u64) { return true; }, [](u64, u64) {}, {},
+        [&](u64, u64, bool) {
+            order.push_back('s');
+            return true;
+        },
+        [&](u64, u64, u64) {
+            order.push_back('b');
+            return true;
+        },
+        [&](u64, u64, u64) {
+            order.push_back('t');
+            return true;
+        }));
+    CHECK(order == std::vector<char>{'s', 'b', 't'});
 }

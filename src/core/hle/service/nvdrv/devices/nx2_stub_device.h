@@ -19,6 +19,7 @@
 
 #include "common/logging.h"
 #include "core/hle/service/nvdrv/devices/nvdevice.h"
+#include "core/savestate/enabled.h"
 
 namespace Service::Nvidia::Devices {
 
@@ -35,12 +36,12 @@ inline NvResult Nx2UnknownIoctl(const char* device, Ioctl command, std::span<con
 
 class Nx2GpuMemoryRegistry {
 public:
-    using Listener = std::function<void(u64 gpu_address, u64 cpu_address, u64 size)>;
+    using Listener = std::function<bool(u64 gpu_address, u64 cpu_address, u64 size)>;
     using UnmapListener = std::function<void(u64 gpu_address, u64 size)>;
     using ReleaseListener = std::function<void(u64 cpu_address, u64 size)>;
-    using SparseListener = std::function<void(u64 gpu_address, u64 size, bool create)>;
-    using BackListener = std::function<void(u64 gpu_address, u64 cpu_address, u64 size)>;
-    using TileListener = std::function<void(u64 gpu_address, u64 cpu_address, u64 size)>;
+    using SparseListener = std::function<bool(u64 gpu_address, u64 size, bool create)>;
+    using BackListener = std::function<bool(u64 gpu_address, u64 cpu_address, u64 size)>;
+    using TileListener = std::function<bool(u64 gpu_address, u64 cpu_address, u64 size)>;
 
     static Nx2GpuMemoryRegistry& Get() {
         static Nx2GpuMemoryRegistry registry;
@@ -56,7 +57,9 @@ public:
         TrimMappings(gpu_address, size);
         mappings.push_back({gpu_address, cpu_address, size});
         for (auto& [owner, listener] : listeners) {
-            listener.map(gpu_address, cpu_address, size);
+            if (!listener.map(gpu_address, cpu_address, size)) {
+                MarkUnsaveableLocked("GPU mapping listener rejected a live update");
+            }
         }
     }
 
@@ -90,8 +93,8 @@ public:
         std::scoped_lock lk{mutex};
         sparse_regions[gpu_address] = size;
         for (auto& [owner, listener] : listeners) {
-            if (listener.sparse) {
-                listener.sparse(gpu_address, size, true);
+            if (listener.sparse && !listener.sparse(gpu_address, size, true)) {
+                MarkUnsaveableLocked("GPU sparse listener rejected a live create");
             }
         }
     }
@@ -99,6 +102,9 @@ public:
     void DestroySparse(u64 gpu_address, u64 size) {
         std::scoped_lock lk{mutex};
         sparse_regions.erase(gpu_address);
+        if (Core::SaveState::Enabled()) {
+            TrimSparsePages(gpu_address, size);
+        }
         for (auto& [owner, listener] : listeners) {
             if (listener.sparse) {
                 listener.sparse(gpu_address, size, false);
@@ -108,32 +114,63 @@ public:
 
     void BackSparse(u64 gpu_address, u64 cpu_address, u64 size) {
         std::scoped_lock lk{mutex};
+        if (Core::SaveState::Enabled()) {
+            TrimSparsePages(gpu_address, size);
+            if (cpu_address != 0 && size != 0) {
+                sparse_pages[gpu_address] = {cpu_address, size, true};
+            }
+        }
         for (auto& [owner, listener] : listeners) {
-            if (listener.back) {
-                listener.back(gpu_address, cpu_address, size);
+            if (listener.back && !listener.back(gpu_address, cpu_address, size)) {
+                MarkUnsaveableLocked("GPU sparse backing listener rejected a live update");
             }
         }
     }
 
     void MapSparseTile(u64 gpu_address, u64 cpu_address, u64 size) {
         std::scoped_lock lk{mutex};
+        if (Core::SaveState::Enabled()) {
+            TrimSparsePages(gpu_address, size);
+            if (cpu_address != 0 && size != 0) {
+                sparse_pages[gpu_address] = {cpu_address, size, false};
+            }
+        }
         for (auto& [owner, listener] : listeners) {
-            if (listener.tile) {
-                listener.tile(gpu_address, cpu_address, size);
+            if (listener.tile && !listener.tile(gpu_address, cpu_address, size)) {
+                MarkUnsaveableLocked("GPU sparse tile listener rejected a live update");
             }
         }
     }
 
-    void AddListener(const void* owner, Listener listener, UnmapListener unmap_listener,
-                     ReleaseListener release_listener = {}, SparseListener sparse_listener = {},
-                     BackListener back_listener = {}, TileListener tile_listener = {}) {
+    [[nodiscard]] bool AddListener(const void* owner, Listener listener,
+                                   UnmapListener unmap_listener,
+                                   ReleaseListener release_listener = {},
+                                   SparseListener sparse_listener = {},
+                                   BackListener back_listener = {},
+                                   TileListener tile_listener = {}) {
         std::scoped_lock lk{mutex};
+        const bool strict = Core::SaveState::Enabled();
         for (const auto& m : mappings) {
-            listener(m.gpu_address, m.cpu_address, m.size);
+            if (!listener(m.gpu_address, m.cpu_address, m.size) && strict) {
+                return false;
+            }
         }
         if (sparse_listener) {
             for (const auto& [gpu_address, size] : sparse_regions) {
-                sparse_listener(gpu_address, size, true);
+                if (!sparse_listener(gpu_address, size, true) && strict) {
+                    return false;
+                }
+            }
+        }
+        for (const auto& [gpu_address, page] : sparse_pages) {
+            if (page.back && back_listener) {
+                if (!back_listener(gpu_address, page.cpu_address, page.size) && strict) {
+                    return false;
+                }
+            } else if (!page.back && tile_listener) {
+                if (!tile_listener(gpu_address, page.cpu_address, page.size) && strict) {
+                    return false;
+                }
             }
         }
         listeners.insert_or_assign(owner, Listeners{std::move(listener), std::move(unmap_listener),
@@ -141,11 +178,86 @@ public:
                                                     std::move(sparse_listener),
                                                     std::move(back_listener),
                                                     std::move(tile_listener)});
+        return true;
     }
 
     void RemoveListener(const void* owner) {
         std::scoped_lock lk{mutex};
         listeners.erase(owner);
+    }
+
+    struct SavedMapping {
+        u64 gpu_address;
+        u64 cpu_address;
+        u64 size;
+    };
+    std::vector<SavedMapping> SnapshotMappings() {
+        std::scoped_lock lk{mutex};
+        std::vector<SavedMapping> out;
+        out.reserve(mappings.size());
+        for (const auto& m : mappings) {
+            out.push_back({m.gpu_address, m.cpu_address, m.size});
+        }
+        return out;
+    }
+    bool HasSparseRegions() {
+        std::scoped_lock lk{mutex};
+        return !sparse_regions.empty();
+    }
+    struct SavedSparseRegion {
+        u64 gpu_address;
+        u64 size;
+    };
+    struct SavedSparsePage {
+        u64 gpu_address;
+        u64 cpu_address;
+        u64 size;
+        u8 back;
+        u8 reserved[7];
+    };
+    void SnapshotSparse(std::vector<SavedSparseRegion>& regions,
+                        std::vector<SavedSparsePage>& pages) {
+        std::scoped_lock lk{mutex};
+        regions.clear();
+        pages.clear();
+        for (const auto& [gpu_address, size] : sparse_regions) {
+            regions.push_back({gpu_address, size});
+        }
+        for (const auto& [gpu_address, page] : sparse_pages) {
+            pages.push_back({gpu_address, page.cpu_address, page.size, page.back ? u8{1} : u8{0}, {}});
+        }
+    }
+    bool RestoreMappings(const std::vector<SavedMapping>& saved,
+                         const std::vector<SavedSparseRegion>& saved_regions = {},
+                         const std::vector<SavedSparsePage>& saved_pages = {}) {
+        std::scoped_lock lk{mutex};
+        if (!mappings.empty() || !sparse_regions.empty() || !sparse_pages.empty() ||
+            !listeners.empty()) {
+            return false;
+        }
+        for (const auto& m : saved) {
+            mappings.push_back({m.gpu_address, m.cpu_address, m.size});
+        }
+        for (const auto& r : saved_regions) {
+            sparse_regions[r.gpu_address] = r.size;
+        }
+        for (const auto& p : saved_pages) {
+            sparse_pages[p.gpu_address] = {p.cpu_address, p.size, p.back != 0};
+        }
+        return true;
+    }
+    [[nodiscard]] bool HasSaveStateError(std::string& reason) {
+        std::scoped_lock lk{mutex};
+        if (!unsaveable) {
+            return false;
+        }
+        reason = unsaveable_reason;
+        return true;
+    }
+    bool IsPristine() {
+        std::scoped_lock lk{mutex};
+        return mappings.empty() && sparse_regions.empty() && sparse_pages.empty() &&
+               listeners.empty() && !unsaveable;
     }
 
     void Reset() {
@@ -157,6 +269,9 @@ public:
         std::scoped_lock lk{mutex};
         mappings.clear();
         sparse_regions.clear();
+        sparse_pages.clear();
+        unsaveable = false;
+        unsaveable_reason.clear();
     }
 
     u64 AcquireDeviceRange(size_t asid, u64 cpu_address, u64 size,
@@ -180,13 +295,26 @@ public:
         if (it == shared_ranges.end() || --it->second.references != 0) {
             return false;
         }
+        const u64 freed_address = it->second.device_address;
         shared_ranges.erase(it);
+        if (const auto dev = device_ranges.find(cpu_address);
+            dev != device_ranges.end() && dev->second.second == freed_address) {
+            device_ranges.erase(dev);
+        }
         return true;
     }
 
     void ForgetDeviceRanges(size_t asid) {
         std::scoped_lock lk{device_mutex};
         std::erase_if(shared_ranges, [asid](const auto& entry) { return entry.first.asid == asid; });
+    }
+
+    void ForgetDeviceRange(u64 cpu_address, u64 device_address) {
+        std::scoped_lock lk{device_mutex};
+        if (const auto dev = device_ranges.find(cpu_address);
+            dev != device_ranges.end() && dev->second.second == device_address) {
+            device_ranges.erase(dev);
+        }
     }
 
     void RecordDeviceRange(u64 cpu_address, u64 size, u64 device_address) {
@@ -265,7 +393,54 @@ private:
     std::mutex mutex;
     std::vector<Mapping> mappings;
     std::map<u64, u64> sparse_regions;
+    struct SparsePage {
+        u64 cpu_address;
+        u64 size;
+        bool back;
+    };
+    std::map<u64, SparsePage> sparse_pages;
+
+    void TrimSparsePages(u64 gpu_address, u64 size) {
+        if (size == 0 || sparse_pages.empty()) {
+            return;
+        }
+        const u64 end = gpu_address + size;
+        auto it = sparse_pages.lower_bound(gpu_address);
+        if (it != sparse_pages.begin()) {
+            const auto prev = std::prev(it);
+            if (prev->first + prev->second.size > gpu_address) {
+                it = prev;
+            }
+        }
+        while (it != sparse_pages.end() && it->first < end) {
+            const u64 start = it->first;
+            const SparsePage page = it->second;
+            const u64 page_end = start + page.size;
+            it = sparse_pages.erase(it);
+            if (start < gpu_address) {
+                sparse_pages[start] = {page.cpu_address, gpu_address - start, page.back};
+            }
+            if (page_end > end) {
+                sparse_pages[end] = {page.cpu_address + (end - start), page_end - end, page.back};
+                break;
+            }
+        }
+    }
+    void MarkUnsaveableLocked(std::string reason) {
+        if (unsaveable) {
+            return;
+        }
+        unsaveable = true;
+        unsaveable_reason = std::move(reason);
+        LOG_WARNING(Service_NVDRV,
+                    "Save states: GPU memory registry diverged from a listener ({}); saving is "
+                    "refused until reset",
+                    unsaveable_reason);
+    }
+
     std::map<const void*, Listeners> listeners;
+    bool unsaveable{false};
+    std::string unsaveable_reason;
 };
 
 class nx2_stub_device final : public nvdevice {

@@ -120,7 +120,8 @@ namespace Kernel {
     KThread::~KThread() = default;
 
     Result KThread::Initialize(KernelCore& kernel, KThreadFunction func, uintptr_t arg, KProcessAddress user_stack_top,
-                               s32 prio, s32 virt_core, KProcess* owner, ThreadType type) {
+                               s32 prio, s32 virt_core, KProcess* owner, ThreadType type,
+                               RestoreOptions restore) {
         ASSERT((type == ThreadType::Main) || (type == ThreadType::Dummy) ||
                (Svc::HighestThreadPriority <= prio && prio <= Svc::LowestThreadPriority));
         ASSERT((owner != nullptr) || (type != ThreadType::User));
@@ -208,8 +209,15 @@ namespace Kernel {
 
         if (owner != nullptr) {
             if (type == ThreadType::User) {
-                R_TRY(owner->CreateThreadLocalRegion(kernel, std::addressof(m_tls_address)));
-                owner->GetMemory().ZeroBlock(m_tls_address, Svc::ThreadLocalRegionSize);
+                if (restore.use_restore) {
+                    if (restore.tls_address != 0) {
+                        R_TRY(owner->CreateThreadLocalRegionAt(kernel, restore.tls_address));
+                        m_tls_address = restore.tls_address;
+                    }
+                } else {
+                    R_TRY(owner->CreateThreadLocalRegion(kernel, std::addressof(m_tls_address)));
+                    owner->GetMemory().ZeroBlock(m_tls_address, Svc::ThreadLocalRegionSize);
+                }
             }
 
             m_parent = owner;
@@ -227,7 +235,12 @@ namespace Kernel {
         sp.disable_count = 1;
         this->SetInExceptionHandler();
 
-        m_thread_id = kernel.CreateNewThreadID();
+        if (restore.use_restore) {
+            m_thread_id = restore.thread_id;
+            kernel.AdvanceThreadIDPast(restore.thread_id);
+        } else {
+            m_thread_id = kernel.CreateNewThreadID();
+        }
 
         m_initialized = true;
 
@@ -244,8 +257,10 @@ namespace Kernel {
     Result KThread::InitializeThread(KernelCore& kernel, KThread* thread, KThreadFunction func, uintptr_t arg,
                                      KProcessAddress user_stack_top, s32 prio, s32 core,
                                      KProcess* owner, ThreadType type,
-                                     std::function<void()>&& init_func) {
-        R_TRY(thread->Initialize(kernel, func, arg, user_stack_top, prio, core, owner, type));
+                                     std::function<void()>&& init_func,
+                                     RestoreOptions restore) {
+        R_TRY(thread->Initialize(kernel, func, arg, user_stack_top, prio, core, owner, type,
+                                 restore));
 
         thread->m_host_context = std::make_shared<Common::Fiber>(std::move(init_func));
 
@@ -275,6 +290,32 @@ namespace Kernel {
     Result KThread::InitializeUserThread(Core::System& system, KThread* thread, KThreadFunction func, uintptr_t arg, KProcessAddress user_stack_top, s32 prio, s32 virt_core, KProcess* owner) {
         system.Kernel().GlobalSchedulerContext().AddThread(thread);
         R_RETURN(InitializeThread(system.Kernel(), thread, func, arg, user_stack_top, prio, virt_core, owner, ThreadType::User, system.GetCpuManager().GetGuestThreadFunc(system.Kernel())));
+    }
+
+    Result KThread::InitializeRestoredUserThread(Core::System& system, KThread* thread,
+                                                 uintptr_t arg, KProcessAddress user_stack_top,
+                                                 s32 prio, s32 virt_core, KProcess* owner,
+                                                 u64 thread_id, KProcessAddress tls_address,
+                                                 bool is_terminated) {
+        auto& kernel = system.Kernel();
+        const RestoreOptions restore{
+            .thread_id = thread_id,
+            .tls_address = tls_address,
+            .use_restore = true,
+        };
+        if (is_terminated) {
+            R_RETURN(thread->Initialize(kernel, {}, arg, user_stack_top, prio, virt_core, owner,
+                                        ThreadType::User, restore));
+        }
+
+        kernel.GlobalSchedulerContext().AddThread(thread);
+        const Result res = InitializeThread(
+            kernel, thread, {}, arg, user_stack_top, prio, virt_core, owner, ThreadType::User,
+            system.GetCpuManager().GetGuestThreadFunc(kernel), restore);
+        if (res.IsError()) {
+            kernel.GlobalSchedulerContext().RemoveThreadIfPresent(thread);
+        }
+        R_RETURN(res);
     }
 
     Result KThread::InitializeServiceThread(Core::System& system, KThread* thread, std::function<void()>&& func, s32 prio, s32 virt_core, KProcess* owner) {
@@ -1078,6 +1119,74 @@ namespace Kernel {
         }
 
         return this->GetState();
+    }
+
+    void KThread::TerminateForSaveState(KernelCore& kernel) {
+        ASSERT(this != GetCurrentThreadPointer(kernel));
+
+        const auto cur_state = this->GetState();
+        if (cur_state == ThreadState::Terminated) {
+            return;
+        }
+
+        kernel.GlobalSchedulerContext().RemoveThreadIfPresent(this);
+
+        if (cur_state == ThreadState::Initialized) {
+            KScopedSchedulerLock sl{kernel};
+            this->RequestTerminate(kernel);
+            return;
+        }
+
+        if (m_parent != nullptr) {
+            m_parent->GetResourceLimit()->Release(kernel, LimitableResource::ThreadCountMax, 0, 1);
+            m_resource_limit_release_hint = true;
+            m_parent->DecrementRunningThreadCount(kernel);
+        }
+
+        {
+            KScopedSchedulerLock sl{kernel};
+            this->RequestTerminate(kernel);
+            this->StartTermination(kernel);
+        }
+
+        if ((cur_state == ThreadState::Waiting || cur_state == ThreadState::Runnable) &&
+            m_svc_entry_snapshot.valid) {
+            s32 num_handles = 0;
+            const auto svc_id = static_cast<Svc::SvcId>(m_svc_entry_snapshot.svc_number);
+            if (svc_id == Svc::SvcId::WaitSynchronization ||
+                svc_id == Svc::SvcId::ReplyAndReceive) {
+                num_handles = static_cast<s32>(m_svc_entry_snapshot.args[2]);
+            } else if (svc_id == Svc::SvcId::ReplyAndReceiveWithUserBuffer) {
+                const bool is_64bit = m_parent == nullptr || m_parent->Is64Bit();
+                num_handles = static_cast<s32>(m_svc_entry_snapshot.args[is_64bit ? 4 : 0]);
+            }
+            if (num_handles > 0 && num_handles <= static_cast<s32>(Svc::ArgumentHandleCountMax)) {
+                for (s32 i = 0; i < num_handles; ++i) {
+                    if (auto* obj = std::exchange(m_sync_object_buffer.sync_objects[i], nullptr);
+                        obj != nullptr) {
+                        obj->Close(kernel);
+                    }
+                }
+            }
+        }
+
+        this->FinishTermination(kernel);
+    }
+
+    void KThread::MarkRestoredTerminated(KernelCore& kernel, s32 priority, s32 base_priority) {
+        if (m_parent != nullptr) {
+            m_parent->GetResourceLimit()->Release(kernel, LimitableResource::ThreadCountMax, 0, 1);
+            m_resource_limit_release_hint = true;
+        }
+
+        KScopedSchedulerLock sl{kernel};
+        m_termination_requested = true;
+        m_signaled = true;
+        m_priority = priority;
+        m_base_priority = base_priority;
+        m_suspend_allowed_flags = 0;
+        m_thread_state.store(ThreadState::Terminated, std::memory_order_relaxed);
+        this->RegisterDpc(DpcFlag::Terminated);
     }
 
     Result KThread::Sleep(KernelCore& kernel, s64 timeout) {

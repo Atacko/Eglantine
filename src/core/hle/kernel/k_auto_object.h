@@ -225,7 +225,7 @@ public:
 
     template <typename U>
         requires(std::derived_from<T, U> || std::derived_from<U, T>)
-    constexpr KScopedAutoObject(KScopedAutoObject<U>&& rhs) {
+    constexpr KScopedAutoObject(KScopedAutoObject<U>&& rhs) : kernel(rhs.kernel) {
         if constexpr (std::derived_from<U, T>) {
             m_obj = rhs.m_obj;
             rhs.m_obj = nullptr;

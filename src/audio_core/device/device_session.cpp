@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <limits>
 #include "audio_core/audio_core.h"
 #include "audio_core/audio_manager.h"
 #include "audio_core/device/audio_buffer.h"
@@ -140,6 +141,28 @@ void DeviceSession::SetVolume(f32 volume) const {
     }
 }
 
+u64 DeviceSession::GetStreamPlayedSampleCountForSaveState() const {
+    if (Core::Det::ModeActive()) {
+        return det_played.load();
+    }
+    return stream ? stream->GetPlayedSampleCountForSaveState() : 0;
+}
+
+void DeviceSession::SetPlayedSampleCountForSaveState(u64 count) {
+    if (stream) {
+        stream->SetPlayedSampleCountForSaveState(count);
+    }
+    if (Core::Det::g_mode_requested) {
+        det_played.store(count);
+        det_appended.store(count);
+        det_last_ns = std::numeric_limits<s64>::max();
+        det_frame_remainder = 0;
+    }
+    played_sample_count = Core::Det::ModeActive() && type == Sink::StreamType::Out
+                              ? count + 240 * 5
+                              : count;
+}
+
 u64 DeviceSession::GetPlayedSampleCount() const {
     return played_sample_count;
 }
@@ -169,6 +192,9 @@ std::optional<std::chrono::nanoseconds> DeviceSession::ThreadFunc() {
         Core::Det::DeferToCpuThread([&system = system, manager] {
             system.AudioCore().GetAudioManager().RunManagerNow(manager);
         });
+        return std::nullopt;
+    }
+    if (!stream) {
         return std::nullopt;
     }
     played_sample_count = stream->GetExpectedPlayedSampleCount();

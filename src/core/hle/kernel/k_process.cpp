@@ -586,6 +586,62 @@ Result KProcess::CreateThreadLocalRegion(KernelCore& kernel, KProcessAddress* ou
     R_SUCCEED();
 }
 
+Result KProcess::CreateThreadLocalRegionAt(KernelCore& kernel, KProcessAddress addr) {
+    R_UNLESS(Common::IsAligned(GetInteger(addr), Svc::ThreadLocalRegionSize), ResultInvalidAddress);
+
+    const KProcessAddress page_addr = Common::AlignDown(GetInteger(addr), PageSize);
+    R_UNLESS(m_page_table.CanContain(page_addr, PageSize, KMemoryState::ThreadLocal),
+             ResultInvalidMemoryRegion);
+
+    {
+        KScopedSchedulerLock sl(kernel);
+
+        if (auto it = m_partially_used_tlp_tree.find_key(page_addr);
+            it != m_partially_used_tlp_tree.end()) {
+            R_UNLESS(it->ReserveAt(addr), ResultInvalidAddress);
+
+            if (it->IsAllUsed()) {
+                KThreadLocalPage* tlp = std::addressof(*it);
+                m_partially_used_tlp_tree.erase(it);
+                m_fully_used_tlp_tree.insert(*tlp);
+            }
+
+            R_SUCCEED();
+        }
+
+        R_UNLESS(m_fully_used_tlp_tree.find_key(page_addr) == m_fully_used_tlp_tree.end(),
+                 ResultInvalidAddress);
+    }
+
+    KThreadLocalPage* tlp = KThreadLocalPage::Allocate(kernel);
+    R_UNLESS(tlp != nullptr, ResultOutOfMemory);
+    ON_RESULT_FAILURE {
+        KThreadLocalPage::Free(kernel, tlp);
+    };
+
+    R_TRY(tlp->InitializeAt(kernel, this, page_addr));
+    ASSERT(tlp->ReserveAt(addr));
+
+    bool duplicate = false;
+    {
+        KScopedSchedulerLock sl(kernel);
+        if (m_partially_used_tlp_tree.find_key(page_addr) != m_partially_used_tlp_tree.end() ||
+            m_fully_used_tlp_tree.find_key(page_addr) != m_fully_used_tlp_tree.end()) {
+            duplicate = true;
+        } else if (tlp->IsAllUsed()) {
+            m_fully_used_tlp_tree.insert(*tlp);
+        } else {
+            m_partially_used_tlp_tree.insert(*tlp);
+        }
+    }
+    if (duplicate) {
+        tlp->Finalize();
+        R_THROW(ResultInvalidAddress);
+    }
+
+    R_SUCCEED();
+}
+
 Result KProcess::DeleteThreadLocalRegion(KernelCore& kernel, KProcessAddress addr) {
     KThreadLocalPage* page_to_free = nullptr;
 
@@ -836,8 +892,11 @@ Result KProcess::Run(KernelCore& kernel, s32 priority, size_t stack_size) {
 
     KThread* main_thread = KThread::Create(kernel);
     R_UNLESS(main_thread != nullptr, ResultOutOfResource);
+    bool main_thread_closed = false;
     SCOPE_EXIT {
-        main_thread->Close(kernel);
+        if (!main_thread_closed) {
+            main_thread->Close(kernel);
+        }
     };
 
     R_TRY(KThread::InitializeUserThread(kernel.System(), main_thread, this->GetEntryPoint(), 0,
@@ -875,7 +934,21 @@ Result KProcess::Run(KernelCore& kernel, s32 priority, size_t stack_size) {
         main_thread->RequestSuspend(kernel, SuspendType::Debug);
     }
 
-    R_TRY(main_thread->Run(kernel));
+    bool fresh_state_applied = false;
+    if (this == kernel.ApplicationProcess() && kernel.System().HasFreshProcessHook()) {
+        main_thread->Close(kernel);
+        main_thread_closed = true;
+        const auto hook_result = kernel.System().RunFreshProcessHook();
+        if (hook_result == Core::System::FreshProcessHookResult::Failed) {
+            LOG_CRITICAL(Kernel, "Fresh-boot save state apply failed; application will not run");
+            R_THROW(ResultInvalidState);
+        }
+        fresh_state_applied = hook_result == Core::System::FreshProcessHookResult::Applied;
+    }
+
+    if (!fresh_state_applied) {
+        R_TRY(main_thread->Run(kernel));
+    }
 
     this->Open(kernel);
 
@@ -1066,6 +1139,7 @@ Result KProcess::LoadFromMetadata(KernelCore& kernel, const FileSys::ProgramMeta
     R_TRY(this->Initialize(kernel, params, metadata.GetKernelCapabilities(), res_limit, pool, aslr_space_start));
 
     m_ideal_core_id = metadata.GetMainThreadCore();
+    m_code_aslr_offset = aslr_space_offset;
 
     if (metadata.IsSwitch2()) {
         m_is_switch2 = true;

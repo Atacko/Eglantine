@@ -159,6 +159,7 @@ struct UserConfig {
 
     bool wall_clock_cntpct = false;
     std::uint64_t inline_cntpct_tsc_base = 0;
+    const std::uint64_t* inline_cntpct_tsc_base_ptr = nullptr;
     std::uint64_t inline_cntpct_tsc_factor = 0;
 
     bool check_halt_on_memory_access = false;

@@ -50,6 +50,7 @@ add_executable(tests
     core/nx_archive.cpp
     frontend_common/nx_archive.cpp
     common/bit_field.cpp
+    common/savestate_archive.cpp
     common/cityhash.cpp
     common/container_hash.cpp
     common/cpu_backend_settings.cpp
@@ -77,6 +78,8 @@ add_executable(tests
     core/internal_network/socket_proxy.cpp
     core/nup_writer.cpp
     core/ncz_decompressor.cpp
+    core/savestate_result.cpp
+    core/savestate_svci_command.cpp
     core/firmware_manager.cpp
     core/capture_album.cpp
     core/launch_params.cpp
@@ -116,6 +119,7 @@ add_executable(tests
     video_core/shader_precache_identity.cpp
     video_core/stage_cache_in_flight.cpp
     video_core/h264_packet.cpp
+    video_core/savestate_stream_restart.cpp
     video_core/nx2_video_gpu_fallback.cpp
     video_core/vertex_repack.cpp
     video_core/virtual_range_cache.cpp

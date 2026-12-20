@@ -40,9 +40,11 @@ public:
     }
 
     Result Initialize(KernelCore& kernel, KProcess* process);
+    Result InitializeAt(KernelCore& kernel, KProcess* process, KProcessAddress addr);
     Result Finalize();
 
     KProcessAddress Reserve();
+    bool ReserveAt(KProcessAddress addr);
     void Release(KProcessAddress addr);
 
     bool IsAllUsed() const {

@@ -29,6 +29,9 @@ public:
                             s32 session_id);
     ~IAudioRenderer() override;
 
+    bool CaptureSaveState(SaveStateBlob& out) override;
+    bool RestoreSaveState(const SaveStateBlob& blob) override;
+
 private:
     Result GetSampleRate(Out<u32> out_sample_rate);
     Result GetSampleCount(Out<u32> out_sample_count);

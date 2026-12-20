@@ -13,6 +13,7 @@
 #include "common/scratch_buffer.h"
 
 namespace Tegra {
+struct SaveStateAccess;
 class MemoryManager;
 }
 
@@ -61,6 +62,8 @@ struct Registers {
 };
 
 class State {
+    friend struct ::Tegra::SaveStateAccess;
+
 public:
     explicit State(MemoryManager& memory_manager_, Registers& regs_);
     ~State();

@@ -68,6 +68,8 @@ public:
 
     void ForgetContents();
 
+    [[nodiscard]] bool IsBackingHole(size_t physical_offset, size_t length) const;
+
     [[nodiscard]] u8* BackingBasePointer() noexcept {
         return backing_base;
     }

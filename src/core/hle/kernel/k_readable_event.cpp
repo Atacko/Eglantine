@@ -32,6 +32,7 @@ bool KReadableEvent::IsSignaled(KernelCore& kernel) const {
 }
 
 void KReadableEvent::Destroy(KernelCore& kernel) {
+    kernel.EraseObjectCreationNode(this);
     if (m_parent) {
         {
             KScopedSchedulerLock sl{kernel};

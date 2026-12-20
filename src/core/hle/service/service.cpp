@@ -30,12 +30,20 @@
 #include "core/debugger/det_log.h"
 #include "core/debugger/trace_hooks.h"
 #include "core/hle/ipc.h"
+#include "core/hle/kernel/k_client_session.h"
+#include "core/hle/kernel/k_process.h"
+#include "core/hle/kernel/k_readable_event.h"
+#include "core/hle/kernel/k_session.h"
+#include "core/hle/kernel/k_shared_memory.h"
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/k_event.h"
+#include "core/hle/kernel/k_transfer_memory.h"
 #include "core/hle/kernel/kernel.h"
+#include "core/hle/kernel/svc_common.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/service.h"
+#include "core/savestate/enabled.h"
 #include "core/hle/service/unimplemented_registry.h"
 #include "core/hle/service/nx2_stub_interface.h"
 #include "core/hle/service/sm/sm.h"
@@ -198,7 +206,8 @@ void ServiceFrameworkBase::InvokeRequest(HLERequestContext& ctx) {
     LOG_TRACE(Service, "{}", MakeFunctionString(info->name, GetServiceName(), ctx.CommandBuffer()));
     static const bool ipc_trace = std::getenv("EDEN_NX2_IPC_TRACE") != nullptr;
     if (ipc_trace) {
-        LOG_INFO(Service, "ipc {}::{} ({})", service_name, ctx.GetCommand(), info->name);
+        LOG_INFO(Service, "ipc {}::{} ({}) thread {:#x}", service_name, ctx.GetCommand(),
+                 info->name, ctx.GetThread().GetThreadId());
     }
     handler_invoker(this, info->handler_callback, ctx);
     if (ipc_trace) {
@@ -231,7 +240,154 @@ void ServiceFrameworkBase::InvokeRequestTipc(HLERequestContext& ctx) {
     handler_invoker(this, info->handler_callback, ctx);
 }
 
+bool IsSetupCommandForTracking(std::string_view service_name, u32 command, bool is_tipc) {
+    if (is_tipc) {
+        return false;
+    }
+    if (service_name == "fsp-srv") {
+        return command == 1 || command == 210;
+    }
+    if (service_name == "nx2:nvsrv" || service_name == "nvdrv") {
+        return command == 0 || command == 2 || command == 3 ||
+               command == 8;
+    }
+    if (service_name.starts_with("acc:")) {
+        return command == 100 || command == 101 ||
+               command == 140;
+    }
+    if (service_name == "hid") {
+        switch (command) {
+        case 1:
+        case 11:
+        case 21:
+        case 31:
+        case 66:
+        case 100:
+        case 102:
+        case 103:
+        case 109:
+        case 120:
+        case 122:
+        case 123:
+        case 124:
+        case 128:
+            return true;
+        default:
+            return false;
+        }
+    }
+    return false;
+}
+
+bool IsReplayableCreationCommand(std::string_view service_name, u32 command, bool is_tipc) {
+    if (service_name == "nvdrv" || service_name.starts_with("nvdrv:") || service_name == "nx2:nvsrv") {
+        return !is_tipc && command == 4;
+    }
+    if (service_name == "fsp-srv") {
+        switch (command) {
+        case 2:
+        case 7:
+        case 18:
+        case 51:
+        case 53:
+        case 61:
+        case 62:
+        case 83:
+        case 200:
+        case 202:
+        case 203:
+        case 205:
+        case 1200:
+            return !is_tipc;
+        default:
+            return false;
+        }
+    }
+    if (service_name == "IFileSystem") {
+        return !is_tipc && (command == 8 || command == 9);
+    }
+    if (service_name == "IFile" || service_name == "IDirectory" || service_name == "IStorage" ||
+        service_name == "ISaveDataInfoReader" || service_name == "IMultiCommitManager" ||
+        service_name == "ISaveDataTransferProhibiter") {
+        return false;
+    }
+    return true;
+}
+
 namespace {
+constexpr std::size_t MaxCapturedBufferBytes = 64 * 1024;
+constexpr std::size_t MaxTotalCapturedBytes = 128 * 1024;
+
+CapturedIpcRequest CaptureIncomingRequest(
+    const HLERequestContext& ctx, std::string_view service_name,
+    const std::array<u32, IPC::COMMAND_BUFFER_LENGTH>& saved_cmd_buf, u32 saved_cmd_id,
+    bool saved_is_tipc, bool saved_is_domain_req) {
+    CapturedIpcRequest req{};
+    req.is_tipc = saved_is_tipc;
+    req.is_domain_request = saved_is_domain_req;
+    req.command_id = saved_cmd_id;
+
+    std::size_t used_words = saved_cmd_buf.size();
+    while (used_words > 2 && saved_cmd_buf[used_words - 1] == 0) {
+        --used_words;
+    }
+    req.cmd_buf.assign(saved_cmd_buf.begin(), saved_cmd_buf.begin() + used_words);
+
+    if (!ctx.IncomingMoveHandles().empty()) {
+        req.has_unsupported_input = true;
+    }
+    const auto& copy_handles = ctx.IncomingCopyHandles();
+    for (std::size_t i = 0; i < copy_handles.size(); ++i) {
+        const Handle h = copy_handles[i];
+        if (h == Kernel::Svc::PseudoHandle::CurrentProcess) {
+            continue;
+        }
+        if (service_name == "nx2:vi2" && saved_is_tipc && saved_cmd_id == 32) {
+            continue;
+        }
+        if (auto tm = const_cast<HLERequestContext&>(ctx).GetObjectFromHandle<Kernel::KTransferMemory>(h);
+            tm.IsNotNull()) {
+            req.transfer_memory.push_back(CapturedTransferMemory{
+                .copy_index = static_cast<u16>(i),
+                .address = GetInteger(tm->GetSourceAddress()),
+                .size = tm->GetSize(),
+                .permission = static_cast<u32>(tm->GetOwnerPermission()),
+            });
+            continue;
+        }
+        req.has_unsupported_input = true;
+    }
+
+    std::size_t total_bytes = 0;
+    const auto& x_descs = ctx.BufferDescriptorX();
+    req.buffer_x.reserve(x_descs.size());
+    for (std::size_t i = 0; i < x_descs.size(); ++i) {
+        const std::size_t sz = x_descs[i].Size();
+        if (sz > MaxCapturedBufferBytes || total_bytes + sz > MaxTotalCapturedBytes) {
+            req.has_unsupported_input = true;
+            break;
+        }
+        total_bytes += sz;
+        const auto span = ctx.ReadBufferX(i);
+        req.buffer_x.emplace_back(span.begin(), span.end());
+    }
+
+    const auto& a_descs = ctx.BufferDescriptorA();
+    req.buffer_a.reserve(a_descs.size());
+    for (std::size_t i = 0; i < a_descs.size(); ++i) {
+        const std::size_t sz = a_descs[i].Size();
+        if (sz > MaxCapturedBufferBytes || total_bytes + sz > MaxTotalCapturedBytes) {
+            req.has_unsupported_input = true;
+            break;
+        }
+        total_bytes += sz;
+        const auto span = ctx.ReadBufferA(i);
+        req.buffer_a.emplace_back(span.begin(), span.end());
+    }
+
+    return req;
+}
+
 void CountRequest(const std::string& service, u32 command, u32 type, u32 result) {
     static const bool enabled = std::getenv("EDEN_NX2_IPC_SUMMARY") != nullptr;
     if (!enabled) {
@@ -271,6 +427,29 @@ Result ServiceFrameworkBase::HandleSyncRequest(Kernel::KServerSession& session,
     const bool det = Core::Det::Enabled();
     if (ipc_hook != nullptr || det) {
         std::memcpy(request_words.data(), ctx.CommandBuffer(), sizeof(request_words));
+    }
+
+    const auto cmd_type = ctx.GetCommandType();
+    const bool is_normal_request = cmd_type == IPC::CommandType::Request ||
+                                   cmd_type == IPC::CommandType::RequestWithContext ||
+                                   ctx.IsTipc();
+    const auto* app_proc = system.ApplicationProcess();
+    const bool track_creation = Core::SaveState::Enabled() && !ctx.IsReplay() &&
+                                is_normal_request && app_proc != nullptr &&
+                                ctx.GetThread().GetOwnerProcess() == app_proc;
+    std::array<u32, IPC::COMMAND_BUFFER_LENGTH> saved_cmd_buf;
+    u32 saved_cmd_id = 0;
+    bool saved_is_tipc = false;
+    bool saved_is_domain_req = false;
+    u32 saved_domain_obj_id = 0;
+    if (track_creation) {
+        std::memcpy(saved_cmd_buf.data(), ctx.CommandBuffer(), sizeof(saved_cmd_buf));
+        saved_cmd_id = ctx.GetCommand();
+        saved_is_tipc = ctx.IsTipc();
+        saved_is_domain_req = ctx.HasDomainMessageHeader();
+        if (saved_is_domain_req) {
+            saved_domain_obj_id = ctx.GetDomainMessageHeader().object_id;
+        }
     }
     if (det) {
         ctx.ResetDetOutputHash();
@@ -341,8 +520,117 @@ Result ServiceFrameworkBase::HandleSyncRequest(Kernel::KServerSession& session,
         break;
     }
 
+    std::vector<std::pair<std::size_t, std::shared_ptr<const CreationNode>>> pending_domain_nodes;
+    std::shared_ptr<SessionRequestManager> tracking_mgr;
+    if (track_creation && system.IsPoweredOn() && !ctx.GetIsDeferred() &&
+        result != IPC::ResultSessionClosed) {
+        const u32 data_offset = ctx.GetDataPayloadOffset();
+        const u32 reply_result =
+            data_offset < IPC::COMMAND_BUFFER_LENGTH ? ctx.CommandBuffer()[data_offset] : 0;
+        const std::string_view svc_name{service_name};
+        const bool is_setup = IsSetupCommandForTracking(svc_name, saved_cmd_id, saved_is_tipc);
+        const bool has_outputs = ctx.HasOutgoingObjects() && svc_name != "sm:";
+        if (reply_result == ResultSuccess.raw && (is_setup || has_outputs)) {
+            tracking_mgr = ctx.GetManager();
+            if (tracking_mgr) {
+                CapturedIpcRequest req = CaptureIncomingRequest(
+                    ctx, svc_name, saved_cmd_buf, saved_cmd_id, saved_is_tipc,
+                    saved_is_domain_req);
+                if (is_setup) {
+                    tracking_mgr->AddSetupCommand(saved_domain_obj_id, req);
+                }
+                if (has_outputs) {
+                    auto parent_node = tracking_mgr->CreationNodeForObject(saved_domain_obj_id);
+                    const u32 setup_count = tracking_mgr->SetupCommandCount(saved_domain_obj_id);
+
+                    const auto& dom_objs = ctx.OutgoingDomainObjects();
+                    std::size_t dom_idx = tracking_mgr->DomainHandlerCount();
+                    for (std::size_t i = 0; i < dom_objs.size(); ++i) {
+                        if (!dom_objs[i]) {
+                            continue;
+                        }
+                        const char* hname = dom_objs[i]->HandlerName();
+                        auto node = MakeCreationNode(
+                            CreationKind::IpcCommand,
+                            hname != nullptr ? std::string{hname} : std::string{}, parent_node, req,
+                            IpcResultKind::DomainObject, static_cast<u16>(i), setup_count);
+                        pending_domain_nodes.emplace_back(dom_idx++, std::move(node));
+                    }
+
+                    const auto record_handle_object = [&](Kernel::KAutoObject* obj,
+                                                          IpcResultKind session_kind,
+                                                          IpcResultKind event_kind,
+                                                          IpcResultKind shmem_kind,
+                                                          u16 index) {
+                        if (obj == nullptr) {
+                            return;
+                        }
+                        if (auto* cs = obj->DynamicCast<Kernel::KClientSession*>()) {
+                            if (const auto* parent = cs->GetParent()) {
+                                if (auto child_mgr = kernel.FindSessionRequestManager(
+                                        &parent->GetServerSession())) {
+                                    const char* hname = child_mgr->HasSessionHandler()
+                                                            ? child_mgr->SessionHandler().HandlerName()
+                                                            : "";
+                                    child_mgr->SetRootCreationNode(MakeCreationNode(
+                                        CreationKind::IpcCommand,
+                                        hname != nullptr ? std::string{hname} : std::string{},
+                                        parent_node, req, session_kind, index, setup_count));
+                                }
+                            }
+                            return;
+                        }
+                        if (obj->DynamicCast<Kernel::KReadableEvent*>() != nullptr) {
+                            kernel.SetObjectCreationNode(
+                                obj,
+                                MakeCreationNode(CreationKind::IpcCommand, std::string{svc_name},
+                                                 parent_node, req, event_kind, index, setup_count),
+                                false);
+                            return;
+                        }
+                        if (obj->DynamicCast<Kernel::KEvent*>() != nullptr) {
+                            const auto kind = session_kind == IpcResultKind::MoveSession
+                                                  ? IpcResultKind::MoveEvent
+                                                  : IpcResultKind::CopyEvent;
+                            kernel.SetObjectCreationNode(
+                                obj,
+                                MakeCreationNode(CreationKind::IpcCommand, std::string{svc_name},
+                                                 parent_node, req, kind, index, setup_count),
+                                false);
+                            return;
+                        }
+                        if (obj->DynamicCast<Kernel::KSharedMemory*>() != nullptr) {
+                            kernel.SetObjectCreationNode(
+                                obj,
+                                MakeCreationNode(CreationKind::IpcCommand, std::string{svc_name},
+                                                 parent_node, req, shmem_kind, index, setup_count),
+                                false);
+                        }
+                    };
+
+                    const auto& copy_objs = ctx.OutgoingCopyObjects();
+                    for (std::size_t i = 0; i < copy_objs.size(); ++i) {
+                        record_handle_object(copy_objs[i], IpcResultKind::CopySession,
+                                             IpcResultKind::CopyReadableEvent,
+                                             IpcResultKind::CopySharedMemory, static_cast<u16>(i));
+                    }
+                    const auto& move_objs = ctx.OutgoingMoveObjects();
+                    for (std::size_t i = 0; i < move_objs.size(); ++i) {
+                        record_handle_object(move_objs[i], IpcResultKind::MoveSession,
+                                             IpcResultKind::MoveReadableEvent,
+                                             IpcResultKind::MoveSharedMemory, static_cast<u16>(i));
+                    }
+                }
+            }
+        }
+    }
+
     if (system.IsPoweredOn()) {
-        ctx.WriteToOutgoingCommandBuffer();
+        if (ctx.WriteToOutgoingCommandBuffer().IsSuccess() && tracking_mgr) {
+            for (auto& [idx, node] : pending_domain_nodes) {
+                tracking_mgr->SetDomainCreationNode(idx, std::move(node));
+            }
+        }
     }
 
     return result;

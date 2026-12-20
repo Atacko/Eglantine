@@ -372,6 +372,25 @@ struct Memory::Impl final : PageClaimSink {
         });
     }
 
+    void DownloadGpuWritesImpl(const Common::ProcessAddress addr, const std::size_t size) {
+        WalkBlock(
+            addr, size, [](std::size_t, std::size_t, Common::ProcessAddress) {},
+            [](std::size_t, std::size_t, const u8*) {},
+            [&](const Common::ProcessAddress current_vaddr, std::size_t, const std::size_t copy_amount,
+                const u8*) { HandleRasterizerDownload(GetInteger(current_vaddr), copy_amount); });
+    }
+
+    void NotifyGpuOfWriteImpl(const Common::ProcessAddress addr, const std::size_t size) {
+        WalkBlock(
+            addr, size, [](std::size_t, std::size_t, Common::ProcessAddress) {},
+            [](std::size_t, std::size_t, u8*) {},
+            [&](const Common::ProcessAddress current_vaddr, std::size_t, const std::size_t copy_amount,
+                u8*) {
+                RasterizerPreWrite(GetInteger(current_vaddr), copy_amount);
+                NotifyHostWrite(GetInteger(current_vaddr), copy_amount);
+            });
+    }
+
     void NotifyHostWrite(u64 vaddr, size_t size) {
         if (size == 0 || page_tracker_state.Empty()) [[likely]] {
             return;
@@ -1294,6 +1313,14 @@ u8* Memory::GetSpan(const VAddr src_addr, const std::size_t size) {
 bool Memory::WriteBlock(const Common::ProcessAddress dest_addr, const void* src_buffer,
                         const std::size_t size) {
     return impl->WriteBlockImpl(dest_addr, src_buffer, size, Impl::WriteMode::Safe);
+}
+
+void Memory::DownloadGpuWrites(const Common::ProcessAddress addr, const std::size_t size) {
+    impl->DownloadGpuWritesImpl(addr, size);
+}
+
+void Memory::NotifyGpuOfWrite(const Common::ProcessAddress addr, const std::size_t size) {
+    impl->NotifyGpuOfWriteImpl(addr, size);
 }
 
 bool Memory::WriteBlockUnsafe(const Common::ProcessAddress dest_addr, const void* src_buffer,

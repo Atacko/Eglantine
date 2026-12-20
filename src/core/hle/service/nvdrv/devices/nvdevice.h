@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -43,6 +44,14 @@ public:
 
     virtual Kernel::KEvent* QueryEvent(u32 event_id) {
         return nullptr;
+    }
+
+    virtual std::optional<u32> GetChannelSyncpoint() const {
+        return std::nullopt;
+    }
+    virtual bool SetChannelSyncpoint(u32 id) {
+        (void)id;
+        return false;
     }
 
 protected:

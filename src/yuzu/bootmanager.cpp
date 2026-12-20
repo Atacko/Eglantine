@@ -135,9 +135,10 @@ GRenderWindow::GRenderWindow(MainWindow* parent,
                               QGuiApplication::platformName() == QStringLiteral("wayland-egl");
 
     connect(this, &GRenderWindow::FirstFrameDisplayed, parent, &MainWindow::OnLoadComplete);
-    connect(this, &GRenderWindow::ExecuteProgramSignal, parent, &MainWindow::OnExecuteProgram,
+    connect(this, &GRenderWindow::ExecuteProgramSignal, parent, &MainWindow::OnGuestExecuteProgram,
             Qt::QueuedConnection);
-    connect(this, &GRenderWindow::ExitSignal, parent, &MainWindow::OnExit, Qt::QueuedConnection);
+    connect(this, &GRenderWindow::ExitSignal, parent, &MainWindow::OnGuestExit,
+            Qt::QueuedConnection);
     connect(this, &GRenderWindow::TasPlaybackStateChanged, parent, &MainWindow::OnTasStateChanged);
 
     mouse_constrain_timer.setInterval(default_mouse_constrain_timeout);
@@ -149,11 +150,19 @@ GRenderWindow::GRenderWindow(MainWindow* parent,
 }
 
 void GRenderWindow::ExecuteProgram(std::size_t program_index) {
-    emit ExecuteProgramSignal(program_index);
+    emit ExecuteProgramSignal(program_index, GuestGeneration());
 }
 
 void GRenderWindow::Exit() {
-    emit ExitSignal();
+    emit ExitSignal(GuestGeneration());
+}
+
+void GRenderWindow::AdvanceGuestGeneration() {
+    guest_generation.fetch_add(1, std::memory_order_acq_rel);
+}
+
+u64 GRenderWindow::GuestGeneration() const {
+    return guest_generation.load(std::memory_order_acquire);
 }
 
 GRenderWindow::~GRenderWindow() {
