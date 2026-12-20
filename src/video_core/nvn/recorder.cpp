@@ -2560,6 +2560,26 @@ template <typename T>
     return {};
 }
 
+void RebuildStorageIndex(std::span<const u64> words, size_t index_end,
+                         std::vector<size_t>& storages) {
+    storages.clear();
+    const size_t end = (std::min)(index_end, words.size());
+    size_t offset = 0;
+    while (offset < end) {
+        const auto* header = reinterpret_cast<const RecordHeader*>(&words[offset]);
+        const size_t record_words = header->size / sizeof(u64);
+        if (record_words == 0) {
+            return;
+        }
+        const Op op = RecordOp(header);
+        const bool deferred = (header->flags & RECORD_FLAG_DEFERRED) != 0 && IsDeferrableOp(op);
+        if (op == Op::BindStorageBuffers && !deferred) {
+            storages.push_back(offset);
+        }
+        offset += record_words;
+    }
+}
+
 [[nodiscard]] std::string ValidateRecordStream(std::string_view label,
                                                std::span<const u8> words_bytes, u64 index_end,
                                                bool allow_unbounded_end,
@@ -2719,6 +2739,7 @@ void RestoreCommandBuffer(Recorder::Impl& im, CommandBufferObject& cb,
     cb.index.end = static_cast<size_t>(saved_cb.index_end);
     cb.index.expand.assign(saved_cb.index_expand.begin(), saved_cb.index_expand.end());
     cb.index.uniforms.assign(saved_cb.index_uniforms.begin(), saved_cb.index_uniforms.end());
+    RebuildStorageIndex(cb.words, cb.index.end, cb.index.storages);
     cb.index.has_calls = saved_cb.has_calls != 0;
     cb.last_record = cb.words.empty() ? 0 : static_cast<size_t>(saved_cb.last_record);
     cb.refs = saved_cb.refs;
@@ -4130,6 +4151,7 @@ bool RestoreListChunk(Recorder::Impl& im, std::span<const u8> raw, RecorderListS
         list->index.has_calls = header.has_calls != 0;
         list->index.expand.assign(expand.begin(), expand.end());
         list->index.uniforms.assign(uniforms.begin(), uniforms.end());
+        RebuildStorageIndex(list->words, list->index.end, list->index.storages);
         list->actions.reserve(actions.size());
         for (const RecorderSaveState::Action& action : actions) {
             Action restored;
