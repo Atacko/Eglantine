@@ -34,6 +34,11 @@ page range, mirror invalidation, write-back merge, block layout, image format
 mapping, ASTC/BC block edge rule, sparse tile layout or storage alias can
 produce correct-looking commands with wrong pixels or hangs.
 
+`PoolIndex::images` holds only storages with a resident native `VkImage`; a
+scaled render target with only its scaled twin is in `PoolIndex::spans` only.
+Overlap and change scans (`StorageNeedsCommands`, `ResolveOverlaps`) walk
+`spans` and filter on `other.image || NativeIsStale(other.scale_state)`.
+
 ## Tests, tags, and files
 
 - `src/tests/nvn/vulkan.cpp`: `[nvn]` texture layout and format mapping (CPU),
@@ -82,7 +87,9 @@ produce correct-looking commands with wrong pixels or hangs.
 - `src/tests/nvn/compute_vulkan.cpp` mirror/storage/raw-global/alias cases
   tagged `[nvn][compute]`, `[alias]`, `[mirror]`, `[mirror-owned]`, `[mkw]`,
   `[mkw-vram]`, `[inline]`, `[attachment-load]`, `[raw]`,
-  `[pipeline-lookahead]`, `[uniform-snapshot]`; cross-reference compute file.
+  `[pipeline-lookahead]`, `[uniform-snapshot]`, `[rescale]`, `[overlap]`
+  (`NVN rescale: an overlapping texture reads what a scaled target wrote
+  without a native image`); cross-reference compute file.
 
 ## Runnable commands
 

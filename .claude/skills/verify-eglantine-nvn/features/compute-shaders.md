@@ -44,8 +44,9 @@ with wrong arithmetic, memory or binding mapping.
   behavior.
 - `src/tests/nvn/compute_vulkan.cpp`: `[nvn][compute]` and `[nvn]`, plus
   focused tags such as `[alias]`, `[attachment-load]`, `[inline]`, `[mirror]`,
-  `[mirror-owned]`, `[mkw]`, `[mkw-vram]`, `[pipeline-lookahead]`, `[raw]`,
-  `[raw-table-rebuild]`, `[shader-refresh]`, `[uniform-snapshot]`. Covers
+  `[mirror-owned]`, `[mkw]`, `[mkw-vram]`, `[overlap]`, `[pipeline-lookahead]`,
+  `[raw]`, `[raw-table-rebuild]`, `[rescale]`, `[shader-refresh]`,
+  `[uniform-snapshot]`. Covers
   dispatch, indirect dispatch, push constants, driver-bank header, async
   pipeline wait, storage shadows, VRAM/mirror/raw aliases, render conditions,
   timestamps/occlusion, bindless cases, draw state and compute raw-global
