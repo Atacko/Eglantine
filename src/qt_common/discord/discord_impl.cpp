@@ -19,6 +19,7 @@
 
 #include "common/common_types.h"
 #include "common/httplib.h"
+#include "common/scm_rev.h"
 #include "common/string_util.h"
 #include "core/core.h"
 #include "core/file_sys/control_metadata.h"
@@ -76,6 +77,12 @@ bool RemoteImageExists(const std::string& host, const std::string& path) {
     return res && res->status == 200;
 }
 
+std::string EmulatorVersionText() {
+    return Common::g_build_version[0] == '\0'
+               ? std::string{"Eglantine"}
+               : fmt::format("Eglantine {}", Common::g_build_version);
+}
+
 }
 
 DiscordImpl::DiscordImpl(Core::System& system_) : system{system_}, ipc{APPLICATION_ID} {}
@@ -109,17 +116,19 @@ std::string DiscordImpl::GetGameString(const std::string& title) {
 
 void DiscordImpl::UpdateGameStatus(std::string_view game_url, bool has_boxart) {
     const std::string url = std::string{has_boxart ? game_url : DEFAULT_DISCORD_IMAGE};
+    const std::string emulator = EmulatorVersionText();
     const s64 start_time = std::chrono::duration_cast<std::chrono::seconds>(
                                std::chrono::system_clock::now().time_since_epoch())
                                .count();
     Ipc::Activity activity;
     activity.state = game_title;
-    activity.details =
-        game_version.empty() ? "Currently in game" : fmt::format("Version {}", game_version);
+    activity.details = game_version.empty()
+                           ? fmt::format("Currently in game | {}", emulator)
+                           : fmt::format("Version {} | {}", game_version, emulator);
     activity.large_image = url;
     activity.large_text = game_title;
     activity.small_image = DEFAULT_DISCORD_IMAGE;
-    activity.small_text = DEFAULT_DISCORD_TEXT;
+    activity.small_text = emulator;
     activity.start_timestamp = start_time;
     activity.status_display_type = Ipc::StatusDisplayType::State;
     activity.buttons.push_back({DOWNLOAD_BUTTON_TEXT, DOWNLOAD_BUTTON_URL});
@@ -159,13 +168,16 @@ void DiscordImpl::Update() {
         return;
     }
 
+    const std::string emulator = EmulatorVersionText();
     const s64 start_time = std::chrono::duration_cast<std::chrono::seconds>(
                                std::chrono::system_clock::now().time_since_epoch())
                                .count();
     Ipc::Activity activity;
-    activity.details = "Currently not in game";
+    activity.details = fmt::format("Currently not in game | {}", emulator);
     activity.large_image = DEFAULT_DISCORD_IMAGE;
     activity.large_text = DEFAULT_DISCORD_TEXT;
+    activity.small_image = DEFAULT_DISCORD_IMAGE;
+    activity.small_text = emulator;
     activity.start_timestamp = start_time;
     activity.status_display_type = Ipc::StatusDisplayType::Name;
     activity.buttons.push_back({DOWNLOAD_BUTTON_TEXT, DOWNLOAD_BUTTON_URL});
