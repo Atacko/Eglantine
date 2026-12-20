@@ -173,6 +173,7 @@ public:
 
     void Refresh(GPUVAddr gpu_addr, u32 limit) noexcept {
         ++binding_generation;
+        ++table_generation;
         current_gpu_addr = gpu_addr;
         current_limit = limit;
         const size_t num_descriptors = ((limit + 0x80000) & (~0x7ffff)) + 1;
@@ -189,10 +190,11 @@ public:
     GPUVAddr current_gpu_addr{};
     u32 current_limit{};
     u64 binding_generation{};
+    u64 table_generation{};
     bool invalidated{};
 
 private:
-    static constexpr size_t PageCacheSize = 16;
+    static constexpr size_t PageCacheSize = 256;
     struct PageCacheEntry {
         GPUVAddr page_addr{~GPUVAddr{0}};
         size_t memory_id{~size_t{0}};

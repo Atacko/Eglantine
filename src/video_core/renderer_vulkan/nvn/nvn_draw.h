@@ -75,6 +75,13 @@ struct MirrorUploadSpan {
     u64 size;
 };
 
+struct DebugBufferCopy {
+    VkBuffer buffer{};
+    u64 offset{};
+    u64 size{};
+    size_t index{};
+};
+
 class DrawHost {
 public:
     virtual ~DrawHost() = default;
@@ -189,6 +196,27 @@ public:
         static_cast<void>(layer);
         static_cast<void>(aspect);
         static_cast<void>(dump);
+    }
+    virtual void HostDebugCaptureImage(Storage& storage, u32 level, u32 layer,
+                                       VkImageAspectFlags aspect,
+                                       std::shared_ptr<DebugCaptureFrame> frame, size_t index,
+                                       size_t bytes) {
+        static_cast<void>(storage);
+        static_cast<void>(level);
+        static_cast<void>(layer);
+        static_cast<void>(aspect);
+        static_cast<void>(bytes);
+        if (frame) {
+            frame->FailReadback(index);
+        }
+    }
+    virtual void HostDebugCaptureBuffers(std::span<const DebugBufferCopy> copies,
+                                         std::shared_ptr<DebugCaptureFrame> frame) {
+        if (frame) {
+            for (const DebugBufferCopy& copy : copies) {
+                frame->FailReadback(copy.index);
+            }
+        }
     }
     virtual void HostDumpTexture(Storage& storage, const DiagTextures::Job& job) {
         static_cast<void>(storage);
@@ -404,7 +432,7 @@ private:
         bool need_outside_pass{false};
         bool any{false};
     };
-    [[nodiscard]] ShadowDecision ClassifyShadows(const DrawPlan& plan);
+    [[nodiscard]] ShadowDecision ClassifyShadows(DrawPlan& plan);
     void ApplyShadows(DrawPlan& plan, bool allow_create);
     [[nodiscard]] size_t FindShadow(const Pool& pool, u64 begin, u64 end) const;
     [[nodiscard]] bool ShadowIsAloneIn(const DrawPlan& plan,
@@ -746,6 +774,7 @@ private:
     };
     std::array<std::array<CachedBuffer, 32>, BIND_STAGES> uniform_cache{};
     std::array<std::array<CachedBuffer, 32>, BIND_STAGES> storage_cache{};
+    std::array<CachedBuffer, 128> indirect_storage_cache{};
     u32 texture_pool_base{};
     u32 sampler_pool_base{};
     std::array<std::vector<u32>, 2> pool_bases_logged;
@@ -1123,6 +1152,94 @@ private:
                            const VC::DispatchPayload& p, const BufferRef* arguments, u64 hash,
                            bool skipped);
     void AppendBindingDump(std::string& text, const PipelineBase& pipe);
+    void AppendSubmitHash(std::string& text, u64 address, u64 size) const;
+public:
+    struct CaptureTarget {
+        std::shared_ptr<Storage> storage;
+        u32 level{};
+        u32 layer{};
+        u32 slot{};
+        bool stencil{};
+    };
+
+private:
+    struct CapturePass {
+        std::shared_ptr<DebugCaptureFrame> frame;
+        u32 first_draw{};
+        std::vector<CaptureTarget> targets;
+        std::vector<u64> hashes;
+        std::vector<u64> keys;
+    };
+    struct CaptureSampled {
+        const DebugCaptureFrame* frame{};
+        std::shared_ptr<Storage> storage;
+        std::shared_ptr<Storage> game;
+        u32 level{};
+        u32 layer{};
+        std::string base;
+        std::string tags;
+    };
+    struct CaptureCall {
+        u32 mode{};
+        bool indexed{};
+        bool mesh{};
+        bool converted_indices{};
+        s64 first{};
+        u32 count{};
+        s32 base_vertex{};
+        u32 base_instance{};
+        u32 instance_count{1};
+        u32 index_type{};
+        u64 index_address{};
+        u64 indirect{};
+        u64 count_address{};
+        u32 max_draws{};
+        u32 stride{};
+        BufferRef args{};
+        u64 args_size{};
+        BufferRef count_ref{};
+        std::array<u32, 3> mesh_groups{};
+        u32 mesh_dims{};
+        bool quads_converted{};
+    };
+    struct CaptureBuffer {
+        std::shared_ptr<DebugCaptureFrame> frame;
+        DebugBufferCopy copy;
+    };
+    std::optional<CapturePass> capture_pass;
+    std::vector<CaptureSampled> capture_sampled;
+    std::vector<CaptureBuffer> capture_buffers;
+    CaptureCall capture_call;
+    size_t capture_sampled_released{};
+    u32 capture_sampled_index{};
+    bool capture_preparing{};
+    [[nodiscard]] bool CaptureWantsSampled() const;
+    [[nodiscard]] std::vector<CaptureTarget> CaptureCurrentTargets() const;
+    void CaptureOnPassBegin();
+    void CaptureOnDraw(const PipelineBase& pipe, const IndexRange* index,
+                       const BufferRef& index_ref,
+                       const std::array<BufferRef, MAX_VERTEX_STREAMS>& vertex, u32 used_streams);
+    void CaptureOnPassEnd(BreakCause cause);
+    void CaptureBeforeDispatch(const PipelineBase& pipe, u64 hash, const VC::DispatchPayload& p,
+                               const VC::NvnControl& control, const BufferRef* arguments);
+    void CaptureDescriptorBuffers(const std::shared_ptr<DebugCaptureFrame>& frame,
+                                  const PipelineBase& pipe, const std::string& owner,
+                                  bool immediate);
+    void CaptureBufferRange(const std::shared_ptr<DebugCaptureFrame>& frame, VkBuffer buffer,
+                            u64 offset, u64 bound_size, const DebugBufferKey& key,
+                            std::string tags);
+    void CaptureFlushBuffers();
+    void CaptureDropBuffers();
+    [[nodiscard]] u64 CaptureNativeKey(DebugCaptureFrame& frame, u32 stage, u64 hash);
+    [[nodiscard]] std::string CaptureBufferSource(const BufferRef& ref, VkBuffer bound,
+                                                  const char* copied) const;
+    void CaptureFlushPass();
+    void CaptureNoteSampled();
+    void CaptureFlushSampled();
+    void CaptureOnDispatch(u64 hash);
+    void CaptureImage(const std::shared_ptr<DebugCaptureFrame>& frame, Storage& storage,
+                      const Storage* game, u32 level, u32 layer, bool stencil, bool sampled,
+                      std::string base, std::string tags);
     struct DiagPending {
         std::shared_ptr<Storage> storage;
         DiagTextures::Job job;

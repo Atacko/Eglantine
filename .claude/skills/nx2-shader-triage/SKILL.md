@@ -16,7 +16,7 @@ same on every GPU.
 ## When to Use
 
 - A log shows `Native graphics/compute shader rejected`, `unsupported native opcode`, `Draw skipped
-  (no pipeline)`, or a game renders with missing effects (bloom, shadows) on an NX2 title.
+(no pipeline)`, or a game renders with missing effects (bloom, shadows) on an NX2 title.
 - Asked to "dump shaders and fix the rejected ones", or to decode or lower an Ampere SASS opcode.
 - Porting lowering fixes from another fork: compare the relevant lowering cases and tests
   directly and keep fork-specific assumptions out of the port.
@@ -24,11 +24,11 @@ same on every GPU.
 ## Rules (always-on)
 
 - **Never treat `vulkan.bin` as a source of rejected programs.** The pipeline cache stores the
-  *lowered* Maxwell code of programs that lowered successfully. Rejected ones never got a pipeline.
-- **Start from the log, finish from a dump.** `log/eden_log.txt` in the Eglantine data directory
+  _lowered_ Maxwell code of programs that lowered successfully. Rejected ones never got a pipeline.
+- **Start from the log, finish from a dump.** `log/eglantine_log.txt` in the Eglantine data directory
   (Linux default `~/.local/share/eglantine`, Windows `%APPDATA%\eglantine`, portable `user/`; see
   `docs/user/HowToAccessLogs.mdx`) has one `Native ... shader rejected` line per program with the
-  four instruction words, but only the *first* rejection per program. Once you fix those, the same
+  four instruction words, but only the _first_ rejection per program. Once you fix those, the same
   programs can fail later on. Confirm with an `EDEN_NX2_SHADER_DUMP` run before calling a game
   clean.
 - **Check which build wrote the log** (`Eglantine Version: ... | <branch>-<sha>` in the first line)
@@ -40,13 +40,13 @@ same on every GPU.
   output. For a colour cast or tint, A/B three ways before anything else: TENSOR unset,
   `=1`, `=stub` (every HMMA returns C). A tint that stays with `stub` isn't the HMMA emulation.
 - **Start from the game's shader catalogue** (`tools/nx2/catalog/<program id>.json`, `python3 -I
-  tools/nx2/catalog.py find <key or hash>`): programs others already identified (trees, grass,
+tools/nx2/catalog.py find <key or hash>`): programs others already identified (trees, grass,
   culling computes) with how they were found. Add every program you identify (`catalog.py add`, or
   the shader lab's Catalogue box), and before committing run `catalog.py status` / `merge` as
   AGENTS.md says.
 - **A running Qt build with `EDEN_NX2_DEBUG_SERVER` answers live** (`tools/nx2/debug_mcp.py --call`:
   screenshot, `reject_shaders`, `capture_frame`, `read_memory`, `input_sequence`;
-  `docs/nx2/debug-mcp.md`). Use it before asking for a relaunch, and restore every reject.
+  `docs/nx2/debug-mcp.mdx`). Use it before asking for a relaunch, and restore every reject.
 - **Visual bugs (tint, missing effect): drive the game yourself** with `lab_ctl.py` (hidden
   `eden-cli`, scripted keys, capture plus RGB stats), not by asking the user for runs. Load
   `nx2-lab-automation` for the run mechanics; the investigation procedure is in
@@ -63,7 +63,7 @@ same on every GPU.
 ### 1. Group the logged rejections
 
 ```bash
-L="${EGLANTINE_LOG:-${XDG_DATA_HOME:-$HOME/.local/share}/eglantine/log/eden_log.txt}"
+L="${EGLANTINE_LOG:-${XDG_DATA_HOME:-$HOME/.local/share}/eglantine/log/eglantine_log.txt}"
 grep -o "rejected: .*" "$L" | sed -E 's/Native shader at 0x[0-9a-f]+, instruction 0x[0-9a-f]+: //; s/\[op ([0-9a-f]+) .*/op \1/' | sort | uniq -c | sort -rn
 grep -o "rejected: .*" "$L" | grep -o "\[op [0-9a-f]* [0-9a-f ]*\]" | sed -E 's/\[op [0-9a-f]+ //; s/\]//' | sort -u > uniq.txt
 ```
@@ -134,7 +134,7 @@ constants or are dropped with a warning).
 
 - **"All programs lower" is not "all pipelines build".** After the dump is clean, grep the log
   for `CreateComputePipeline:`/`CreateGraphicsPipeline:` errors. `SPIR-V Instruction is not
-  implemented` right after `Storage buffer failed to track` means an untracked global atomic: the
+implemented` right after `Storage buffer failed to track` means an untracked global atomic: the
   routed 32-bit forms exist since 6b934346d7 (`global_atomic_funcs`); 64-bit/packed still throw.
   Validate emitted modules with `spirv-val --target-env vulkan1.1 --uniform-buffer-standard-layout`.
 - **`Draw skipped (no pipeline)` with no rejections** is usually `use_asynchronous_shaders=true`

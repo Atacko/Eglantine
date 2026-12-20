@@ -405,6 +405,10 @@ std::string Sample(const char* names, double seconds, const std::string& out) {
     return SampleThreads(SplitNames(names), seconds, out);
 }
 
+bool Supported() {
+    return true;
+}
+
 void NotePresent() {
     if (!recording_presents.load(std::memory_order_relaxed)) {
         return;
@@ -441,6 +445,9 @@ std::string Sample(const char*, double, const std::string&) {
     return "the sampler is Windows only";
 }
 void NotePresent() {}
+bool Supported() {
+    return false;
+}
 }
 
 #endif

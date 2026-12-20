@@ -109,8 +109,9 @@ VideoCore::Nx2Debug::GpuReadResult ReadGpuMemory(std::span<Tegra::MemoryManager*
     for (Tegra::MemoryManager* const space : spaces) {
         if (space->IsFullyMappedRange(address, size)) {
             result.bytes.resize(size);
-            space->ReadBlockUnsafe(address, result.bytes.data(), size);
+            space->ReadBlock(address, result.bytes.data(), size);
             result.address_space = space->GetID();
+            result.source = "flushed";
             return result;
         }
     }
@@ -594,6 +595,37 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
         this);
     submit_while_waited =
         VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::SubmitWhileWaited);
+    const bool dynamic_vertex_input =
+        device.IsExtVertexInputDynamicStateSupported() &&
+        Settings::values.vertex_input_dynamic_state.GetValue();
+    VideoCommon::Nx2FastDraw::g_dynamic_vertex_input.store(dynamic_vertex_input,
+                                                           std::memory_order_relaxed);
+    {
+        using Feature = VideoCommon::Nx2FastDraw::DynamicStateFeature;
+        const bool eds1 = device.IsExtExtendedDynamicStateSupported();
+        const bool eds2 = device.IsExtExtendedDynamicState2Supported();
+        const bool eds3_blend = device.IsExtExtendedDynamicState3BlendingSupported();
+        const bool eds3_enables = device.IsExtExtendedDynamicState3EnablesSupported();
+        const u32 features =
+            (u32{eds1} << static_cast<u32>(Feature::Extended)) |
+            (u32{eds2} << static_cast<u32>(Feature::Extended2)) |
+            (u32{device.IsExtExtendedDynamicState2ExtrasSupported()}
+             << static_cast<u32>(Feature::Extended2LogicOp)) |
+            (u32{eds3_blend} << static_cast<u32>(Feature::Extended3Blend)) |
+            (u32{eds3_enables} << static_cast<u32>(Feature::Extended3Enables)) |
+            (u32{dynamic_vertex_input} << static_cast<u32>(Feature::DynamicVertexInput)) |
+            (u32{eds3_enables && device.SupportsDynamicState3DepthClampEnable()}
+             << static_cast<u32>(Feature::DepthClampEnable)) |
+            (u32{eds3_enables && device.SupportsDynamicState3LogicOpEnable()}
+             << static_cast<u32>(Feature::LogicOpEnable)) |
+            (u32{eds3_enables && device.SupportsDynamicState3LineStippleEnable()}
+             << static_cast<u32>(Feature::LineStippleEnable)) |
+            (u32{device.IsExtColorWriteEnableSupported()}
+             << static_cast<u32>(Feature::ColorWriteEnable)) |
+            (u32{device.IsExtDepthClampControlSupported()}
+             << static_cast<u32>(Feature::DepthClampRange));
+        VideoCommon::Nx2FastDraw::SetDynamicStateFeatures(features);
+    }
     if (submit_while_waited) {
         const auto draws = [](const char* name, u32 fallback) {
             const char* value = std::getenv(name);
@@ -635,8 +667,9 @@ GraphicsPipeline* RasterizerVulkan::TakeReusableDraw(bool is_indexed, bool is_in
         return full(FullDraw::NoCandidate);
     }
     const auto& draw_state = maxwell3d->draw_manager.draw_state;
-    if (is_indirect || generated || draw.is_indexed != is_indexed || draw.maxwell3d != maxwell3d ||
-        draw.topology != draw_state.topology || !draw_state.inline_index_draw_indexes.empty() ||
+    if (is_indirect || generated || draw.is_indexed != is_indexed ||
+        draw.maxwell3d != maxwell3d || draw.topology != draw_state.topology ||
+        !draw_state.inline_index_draw_indexes.empty() ||
         frame_dump.Capturing() || RecordingSampledTextures() ||
         VideoCommon::ResourceTrace::Sampling()) {
         return full(FullDraw::Kind);
@@ -665,23 +698,42 @@ GraphicsPipeline* RasterizerVulkan::TakeReusableDraw(bool is_indexed, bool is_in
         return full(FullDraw::DeltaPipeline);
     }
     const auto& handles = draw.pipeline->HandleConstantBuffers();
-    for (size_t stage = 0; stage < handles.size() && !delta.Empty(); ++stage) {
+    for (size_t stage = 0; stage < handles.size(); ++stage) {
         if ((delta.binds[stage] & handles[stage]) != 0) {
             return full(FullDraw::HandleBind);
         }
-        if (delta.num_writes == 0) {
-            continue;
-        }
-        const auto& cbufs = maxwell3d->state.shader_stages[stage].const_buffers;
-        for (u32 mask = handles[stage]; mask != 0; mask &= mask - 1) {
-            const u32 slot = std::countr_zero(mask);
-            const auto& cbuf = cbufs[slot];
-            FastDraw::DeviceSpans& spans = handle_spans[stage][slot];
-            spans.Update(*gpu_memory, cbuf.address, cbuf.size);
-            if (delta.Reaches(cbuf.address, cbuf.size, spans)) {
-                return full(FullDraw::HandleData);
+    }
+    if (!draw.pipeline->ValidateDeltaHandles(*maxwell3d, *gpu_memory)) {
+        return full(FullDraw::HandleData);
+    }
+    if (!draw.pipeline->DeltaHandleWordsValidated()) {
+        for (size_t stage = 0; stage < handles.size() && !delta.Empty(); ++stage) {
+            if (delta.num_writes == 0) {
+                continue;
+            }
+            const auto& cbufs = maxwell3d->state.shader_stages[stage].const_buffers;
+            for (u32 mask = handles[stage]; mask != 0; mask &= mask - 1) {
+                const u32 slot = std::countr_zero(mask);
+                const auto& cbuf = cbufs[slot];
+                FastDraw::DeviceSpans& spans = handle_spans[stage][slot];
+                spans.Update(*gpu_memory, cbuf.address, cbuf.size);
+                if (delta.Reaches(cbuf.address, cbuf.size, spans)) {
+                    return full(FullDraw::HandleData);
+                }
             }
         }
+    }
+    const bool has_writes = delta.num_writes != 0;
+    const bool has_binds = (delta.binds[0] | delta.binds[1] | delta.binds[2] | delta.binds[3] |
+                            delta.binds[4]) != 0;
+    if (!has_writes && !has_binds) {
+        ++fast_draw_stats.delta_empty;
+    } else if (has_writes && has_binds) {
+        ++fast_draw_stats.delta_both;
+    } else if (has_writes) {
+        ++fast_draw_stats.delta_writes;
+    } else {
+        ++fast_draw_stats.delta_binds;
     }
     return draw.pipeline;
 }
@@ -693,7 +745,7 @@ void RasterizerVulkan::NoteResolvedDraw(GraphicsPipeline* pipeline, bool is_inde
     const auto ineligible = [&]() -> std::optional<Ineligible> {
         if (is_indirect) return Ineligible::Indirect;
         if (generated) return Ineligible::GeneratedIndices;
-        if (mesh_draw) return Ineligible::Mesh;
+        if (mesh_draw && pipeline->IsEmulatedMesh()) return Ineligible::Mesh;
         if (!pipeline->IsBuilt()) return Ineligible::NotBuilt;
         if (pipeline->WritesImages()) return Ineligible::WritesImages;
         if (maxwell3d->regs.transform_feedback_enabled != 0) return Ineligible::TransformFeedback;
@@ -734,7 +786,11 @@ void RasterizerVulkan::ReportFastDraws() {
     if (now - stats.window_start < 10'000'000'000ULL) {
         return;
     }
-    if (!VideoCommon::Nx2Profile::Enabled() && !fast_draw_verify) {
+    static const bool stats_requested = [] {
+        const char* value = std::getenv("EDEN_NX2_FAST_DRAW_STATS");
+        return value != nullptr && value[0] == '1';
+    }();
+    if (!VideoCommon::Nx2Profile::Enabled() && !fast_draw_verify && !stats_requested) {
         stats = FastDrawStats{.window_start = now};
         return;
     }
@@ -791,6 +847,12 @@ void RasterizerVulkan::ReportFastDraws() {
              ineligible, micros(DrawPath::Full), micros(DrawPath::Delta),
              all_draws == 0 ? 0.0 : static_cast<double>(all_ns) / 1e3 / static_cast<double>(all_draws),
              static_cast<double>(all_draws) / seconds);
+    LOG_INFO(Render_Vulkan,
+             "Fast draw delta per second: {:.0f} empty, {:.0f} writes, {:.0f} binds, {:.0f} both",
+             static_cast<double>(stats.delta_empty) / seconds,
+             static_cast<double>(stats.delta_writes) / seconds,
+             static_cast<double>(stats.delta_binds) / seconds,
+             static_cast<double>(stats.delta_both) / seconds);
     if (fast_draw_verify) {
         LOG_INFO(Render_Vulkan,
                  "Fast draw verify per second: {:.0f} checked, {:.0f} pipeline mismatches, {:.0f} "
@@ -3226,58 +3288,66 @@ void RasterizerVulkan::FlushCommands() {
     }
 }
 
+void RasterizerVulkan::ServiceNx2DebugRequests() {
+    if (!VideoCore::Nx2Debug::HasRequests()) {
+        return;
+    }
+    if (auto request = VideoCore::Nx2Debug::TakeAstcFusion()) {
+        const bool supported = texture_cache_runtime.SupportsAstcFusion();
+        size_t marked = 0;
+        try {
+            if (supported && request->enable &&
+                *request->enable != texture_cache_runtime.AstcFusionEnabled()) {
+                std::scoped_lock lock{texture_cache.mutex};
+                texture_cache_runtime.SetAstcFusion(*request->enable);
+                marked = texture_cache.InvalidateAstcTranscodes();
+                LOG_INFO(Render_Vulkan, "ASTC fusion {}: {} cached images marked for refresh",
+                         *request->enable ? "enabled" : "disabled", marked);
+            }
+            request->result.set_value({supported,
+                                       supported && texture_cache_runtime.AstcFusionEnabled(),
+                                       marked});
+        } catch (...) {
+            request->result.set_exception(std::current_exception());
+        }
+    }
+    if (auto capture =
+            VideoCore::Nx2Debug::TakeCapture(VideoCore::Nx2Debug::Consumer::EmulatedGpu)) {
+        frame_dump.Arm(std::move(capture->directory), capture->sampled, capture->buffers,
+                       capture->ticket, capture->sampled_max_bytes,
+                       std::move(capture->sampled_tics));
+    }
+    if (const auto change = VideoCore::Nx2Debug::TakeRejectChange()) {
+        pipeline_cache.EvictPipelinesUsing(
+            pipeline_cache.RefreshDebugRejections(change->unrejected));
+        if (change->unrejected) {
+            VideoCore::Nx2Debug::NoteUnrejectApplied();
+        }
+        VideoCore::Nx2Debug::NoteRejectApplied(change->generation);
+    }
+    while (const auto read = VideoCore::Nx2Debug::TakeGpuRead(
+               VideoCore::Nx2Debug::Consumer::EmulatedGpu)) {
+        std::vector<Tegra::MemoryManager*> spaces;
+        if (gpu_memory != nullptr) {
+            spaces.push_back(gpu_memory);
+        }
+        {
+            std::scoped_lock lock{config_mutex};
+            for (const auto& [id, space] : address_spaces) {
+                if (space.gpu_memory != gpu_memory) {
+                    spaces.push_back(space.gpu_memory);
+                }
+            }
+        }
+        VideoCore::Nx2Debug::FinishGpuRead(
+            read->ticket, ReadGpuMemory(spaces, read->gpu_address, read->size));
+    }
+}
+
 void RasterizerVulkan::TickFrame() {
     VideoCommon::ResourceTrace::TickFrame();
     draw_counter = 0;
-    if (VideoCore::Nx2Debug::HasRequests()) {
-        if (auto request = VideoCore::Nx2Debug::TakeAstcFusion()) {
-            const bool supported = texture_cache_runtime.SupportsAstcFusion();
-            size_t marked = 0;
-            try {
-                if (supported && request->enable &&
-                    *request->enable != texture_cache_runtime.AstcFusionEnabled()) {
-                    std::scoped_lock lock{texture_cache.mutex};
-                    texture_cache_runtime.SetAstcFusion(*request->enable);
-                    marked = texture_cache.InvalidateAstcTranscodes();
-                    LOG_INFO(Render_Vulkan, "ASTC fusion {}: {} cached images marked for refresh",
-                             *request->enable ? "enabled" : "disabled", marked);
-                }
-                request->result.set_value({supported,
-                                           supported && texture_cache_runtime.AstcFusionEnabled(),
-                                           marked});
-            } catch (...) {
-                request->result.set_exception(std::current_exception());
-            }
-        }
-        if (auto capture = VideoCore::Nx2Debug::TakeCapture()) {
-            frame_dump.Arm(std::move(capture->directory), capture->sampled, capture->buffers,
-                           capture->id, capture->sampled_max_bytes, std::move(capture->sampled_tics));
-        }
-        if (const auto change = VideoCore::Nx2Debug::TakeRejectChange()) {
-            pipeline_cache.EvictPipelinesUsing(
-                pipeline_cache.RefreshDebugRejections(change->unrejected));
-            if (change->unrejected) {
-                VideoCore::Nx2Debug::NoteUnrejectApplied();
-            }
-            VideoCore::Nx2Debug::NoteRejectApplied(change->generation);
-        }
-        while (const auto read = VideoCore::Nx2Debug::TakeGpuRead()) {
-            std::vector<Tegra::MemoryManager*> spaces;
-            if (gpu_memory != nullptr) {
-                spaces.push_back(gpu_memory);
-            }
-            {
-                std::scoped_lock lock{config_mutex};
-                for (const auto& [id, space] : address_spaces) {
-                    if (space.gpu_memory != gpu_memory) {
-                        spaces.push_back(space.gpu_memory);
-                    }
-                }
-            }
-            VideoCore::Nx2Debug::FinishGpuRead(
-                read->id, ReadGpuMemory(spaces, read->gpu_address, read->size));
-        }
-    }
+    ServiceNx2DebugRequests();
     if (fast_draw_on) {
         ReportFastDraws();
         VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Frame);
@@ -4356,9 +4426,19 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
     }
 
     if (pipeline && pipeline->HasDynamicVertexInput() && !emulated_mesh &&
-        device.IsExtVertexInputDynamicStateSupported() &&
-        (flags[Dirty::VertexInput] || flags[VideoCommon::Dirty::VertexBuffers])) {
-        UpdateVertexInput(regs);
+        device.IsExtVertexInputDynamicStateSupported()) {
+        bool strides_changed = false;
+        for (u32 streams = input_stride_streams; streams != 0; streams &= streams - 1) {
+            const u32 stream = std::countr_zero(streams);
+            if (regs.vertex_streams[stream].stride.Value() != input_strides[stream]) {
+                strides_changed = true;
+                break;
+            }
+        }
+        if (flags[Dirty::VertexInput] || flags[VideoCommon::Dirty::VertexBuffers] ||
+            strides_changed) {
+            UpdateVertexInput(regs);
+        }
     }
 }
 
@@ -5124,8 +5204,13 @@ void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) 
         .num_attributes = max_attributes,
         .num_bindings = max_bindings,
     };
+    u32 stride_streams = 0;
     for (u32 index = 0; index < max_attributes; ++index) {
         key.attributes[index] = regs.vertex_attrib_format[index].hex;
+        const Maxwell::VertexAttribute attribute{regs.vertex_attrib_format[index]};
+        if (!attribute.constant && attribute.buffer < max_bindings) {
+            stride_streams |= 1U << attribute.buffer;
+        }
     }
     for (u32 binding = 0; binding < max_bindings; ++binding) {
         const auto& stream{regs.vertex_streams[binding]};
@@ -5135,6 +5220,8 @@ void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) 
                          << binding;
         key.repacked |= (buffer_cache_runtime.IsVertexRepacked(binding) ? 1U : 0U) << binding;
     }
+    input_strides = key.strides;
+    input_stride_streams = stride_streams;
     const u64 hash = key.Hash();
     std::shared_ptr<const VertexInputState> state = vertex_input_cache.Find(key, hash);
     if (!state) {

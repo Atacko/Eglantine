@@ -392,6 +392,17 @@ TEST_CASE("nvn hle buffer: initialize writes tag, offset and size; address follo
     CHECK(rig.Call("nvnBufferGetAddress", {Rig::I(BUFFER)}) == 0);
 }
 
+TEST_CASE("nvn hle buffer: guest copies include the SDK memory pool field", "[nvn][sdk_pool]") {
+    Rig rig;
+    REQUIRE(InitPool(rig, POOL, STORAGE, STORAGE_SIZE, 0));
+    rig.runtime.device.buffer_pool_offset = 0x10;
+    REQUIRE(InitBuffer(rig, BUFFER, POOL, 0x1000, 0x200));
+    const u64 pool = rig.memory.Get<u64>(BUFFER + 0x10);
+    REQUIRE(pool == POOL);
+    REQUIRE(InitBuffer(rig, BUFFER_COPY, pool, 0, 0x680));
+    CHECK(rig.Call("nvnBufferMap", {Rig::I(BUFFER_COPY)}) == STORAGE);
+}
+
 TEST_CASE("nvn hle buffer: CPU-inaccessible pools map to NULL, bad pools fail", "[nvn]") {
     Rig rig;
     REQUIRE(InitPool(rig, POOL, STORAGE, STORAGE_SIZE, 0x1));
@@ -927,4 +938,92 @@ TEST_CASE("nvn hle event: initialize, signal modes and value", "[nvn]") {
     rig.Call("nvnEventBuilderSetDefaults", {Rig::I(BUILDER)});
     CHECK(rig.Call("nvnEventInitialize", {Rig::I(EVENT), Rig::I(BUILDER)}) == 0);
     CHECK(rig.sink.event_cpu.size() == 5);
+}
+
+TEST_CASE("nvn hle pool: nvnMemoryPoolBuilderSetNativeHandleNVX clears storage and blocks "
+          "initialize",
+          "[nvn][hle][hle-resources]") {
+    Rig rig;
+    rig.Call("nvnMemoryPoolBuilderSetDefaults", {Rig::I(BUILDER)});
+    rig.Call("nvnMemoryPoolBuilderSetDevice",
+             {Rig::I(BUILDER), Rig::I(0x1122'3344'5566'7788ULL)});
+    rig.Call("nvnMemoryPoolBuilderSetStorage",
+             {Rig::I(BUILDER), Rig::I(Rig::STORAGE), Rig::I(0x40000)});
+    rig.Call("nvnMemoryPoolBuilderSetFlags", {Rig::I(BUILDER), Rig::I(0x24)});
+    CHECK(rig.Call("nvnMemoryPoolBuilderGetMemory", {Rig::I(BUILDER)}) == Rig::STORAGE);
+    CHECK(rig.Call("nvnMemoryPoolBuilderGetSize", {Rig::I(BUILDER)}) == 0x40000);
+
+    rig.Call("nvnMemoryPoolBuilderSetNativeHandleNVX",
+             {Rig::I(BUILDER), Rig::I(0x1234'5678)});
+    CHECK(rig.memory.Get<u64>(BUILDER + 0x08) == 0);
+    CHECK(rig.memory.Get<u64>(BUILDER + 0x10) == 0);
+    CHECK(rig.memory.Get<s32>(BUILDER + 0x20) == 0x1234'5678);
+    CHECK(rig.memory.Get<u64>(BUILDER + 0x00) == 0x1122'3344'5566'7788ULL);
+    CHECK(rig.memory.Get<u32>(BUILDER + 0x18) == 0x24);
+    CHECK(rig.Call("nvnMemoryPoolBuilderGetMemory", {Rig::I(BUILDER)}) == 0);
+    CHECK(rig.Call("nvnMemoryPoolBuilderGetSize", {Rig::I(BUILDER)}) == 0);
+    CHECK(rig.Call("nvnMemoryPoolBuilderGetFlags", {Rig::I(BUILDER)}) == 0x24);
+    CHECK(rig.Call("nvnMemoryPoolBuilderGetDevice", {Rig::I(BUILDER)}) ==
+          0x1122'3344'5566'7788ULL);
+
+    const u64 pool = Rig::Obj(20);
+    CHECK(rig.Call("nvnMemoryPoolInitialize", {Rig::I(pool), Rig::I(BUILDER)}) == 0);
+    CHECK(rig.sink.pools.empty());
+    rig.Call("nvnMemoryPoolBuilderSetStorage",
+             {Rig::I(BUILDER), Rig::I(Rig::STORAGE), Rig::I(0x40000)});
+    CHECK(rig.memory.Get<s32>(BUILDER + 0x20) == 0);
+    CHECK(rig.Call("nvnMemoryPoolInitialize", {Rig::I(pool), Rig::I(BUILDER)}) == 1);
+    CHECK(rig.sink.pools.size() == 1);
+}
+
+TEST_CASE("nvn hle pool: nvnPoolSetDebugLabel is a no-op for every pool type",
+          "[nvn][hle][hle-resources]") {
+    Rig rig;
+    REQUIRE(InitPool(rig, POOL, STORAGE, STORAGE_SIZE, 0));
+    const size_t pools = rig.sink.pools.size();
+    const size_t textures = rig.sink.textures.size();
+    const size_t samplers = rig.sink.samplers.size();
+    const GuestTag tag = rig.memory.Get<GuestTag>(POOL);
+    CHECK(rig.Call("nvnMemoryPoolSetDebugLabel", {Rig::I(POOL), Rig::I(SCRATCH)}) == POOL);
+    CHECK(rig.Call("nvnTexturePoolSetDebugLabel",
+                   {Rig::I(TEXTURE_POOL), Rig::I(SCRATCH)}) == TEXTURE_POOL);
+    CHECK(rig.Call("nvnSamplerPoolSetDebugLabel",
+                   {Rig::I(SAMPLER_POOL), Rig::I(SCRATCH)}) == SAMPLER_POOL);
+    CHECK(rig.sink.pools.size() == pools);
+    CHECK(rig.sink.textures.size() == textures);
+    CHECK(rig.sink.samplers.size() == samplers);
+    CHECK(rig.memory.Get<GuestTag>(POOL).serial == tag.serial);
+    CHECK(rig.memory.Get<GuestTag>(POOL).magic == GUEST_TAG_MAGIC);
+}
+
+TEST_CASE("nvn hle program: nvnProgramGetScratchBytesPerWarp answers zero and keeps the program",
+          "[nvn][hle][hle-resources]") {
+    Rig rig;
+    REQUIRE(rig.Call("nvnProgramInitialize", {Rig::I(PROGRAM), Rig::I(0xDE)}) == 1);
+    const GuestTag tag = rig.memory.Get<GuestTag>(PROGRAM);
+    CHECK(tag.magic == GUEST_TAG_MAGIC);
+    CHECK(tag.kind == static_cast<u32>(ObjectKind::Program));
+    const size_t programs = rig.sink.programs.size();
+    CHECK(rig.Call("nvnProgramGetScratchBytesPerWarp", {Rig::I(PROGRAM)}) == 0);
+    CHECK(rig.Call("nvnProgramGetScratchBytesPerWarp", {Rig::I(Rig::Obj(99))}) == 0);
+    CHECK(rig.memory.Get<GuestTag>(PROGRAM).serial == tag.serial);
+    CHECK(rig.memory.Get<GuestTag>(PROGRAM).kind == static_cast<u32>(ObjectKind::Program));
+    CHECK(rig.sink.programs.size() == programs);
+    CHECK(rig.sink.submissions.empty());
+}
+
+TEST_CASE("nvn hle sync: nvnSyncInitializeFromFencedGLSync reports interop unavailable",
+          "[nvn][hle][hle-resources]") {
+    Rig rig;
+    const u64 out = SCRATCH + 0x100;
+    rig.memory.Put<s32>(out, 0x1234'5678);
+    CHECK(rig.Call("nvnSyncInitializeFromFencedGLSync",
+                   {Rig::I(SYNC), Rig::I(0x1000), Rig::I(2), Rig::I(out)}) == 0);
+    CHECK(rig.memory.Get<s32>(out) == 4);
+    CHECK_FALSE(rig.recorder.GetSyncState(SYNC).has_value());
+    rig.memory.Put<s32>(out, 0x55AA'55AA);
+    CHECK(rig.Call("nvnSyncInitializeFromFencedGLSync",
+                   {Rig::I(SYNC), Rig::I(0x1000), Rig::I(2), Rig::I(0)}) == 0);
+    CHECK(rig.memory.Get<s32>(out) == 0x55AA'55AA);
+    CHECK(rig.sink.submissions.empty());
 }

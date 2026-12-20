@@ -17,6 +17,7 @@
 
 namespace VideoCommon {
 
+
 template <typename Memory, typename CbufAddress>
 GPUVAddr StorageBufferBase(const Shader::Info& info, u32 binding, Memory& gpu_memory,
                            CbufAddress& cbuf_address, u64 storage_alignment) {

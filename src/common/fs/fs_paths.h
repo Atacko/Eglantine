@@ -9,7 +9,6 @@
 
 #pragma once
 
-
 #define EDEN_DIR "eglantine"
 #define EDEN_LEGACY_DIR "eden"
 #define PORTABLE_DIR "user"
@@ -40,6 +39,6 @@
 #define SUYU_DIR "suyu"
 #define RYUJINX_DIR "Ryujinx"
 
-#define LOG_FILE "eden_log.txt"
+#define LOG_FILE "eglantine_log.txt"
 #define LOSSLESS_DLL_FILE "Lossless.dll"
 #define LOSSLESS_CACHE_FILE "lsfg_spirv.cache"

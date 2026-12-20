@@ -51,6 +51,7 @@
 #include "video_core/vulkan_common/vulkan_library.h"
 #include "video_core/vulkan_common/vulkan_memory_budget.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
+#include "tests/nvn/vulkan_fixture.h"
 
 namespace {
 
@@ -58,6 +59,8 @@ namespace VC = VideoCommon::Nvn;
 namespace Nvn = Vulkan::Nvn;
 using namespace Common::Literals;
 using namespace std::chrono_literals;
+using NvnTest::HeadlessVulkan;
+using NvnTest::MakeHeadlessVulkan;
 using VideoCore::Surface::PixelFormat;
 
 constexpr u32 NVN_FORMAT_RGBA8 = 0x25;
@@ -468,38 +471,6 @@ VC::Submission MakeSubmission(u64 seq, std::vector<u64> list) {
     return submission;
 }
 
-struct HeadlessVulkan {
-    std::shared_ptr<Common::DynamicLibrary> library;
-    std::unique_ptr<Vulkan::vk::InstanceDispatch> dld;
-    Vulkan::vk::Instance instance;
-    std::unique_ptr<Vulkan::Device> device;
-    std::mutex submit_mutex;
-};
-
-std::unique_ptr<HeadlessVulkan> MakeHeadlessVulkan() {
-    try {
-        auto result = std::make_unique<HeadlessVulkan>();
-        result->library = Vulkan::OpenLibrary(nullptr);
-        if (!result->library) {
-            return nullptr;
-        }
-        result->dld = std::make_unique<Vulkan::vk::InstanceDispatch>();
-        result->instance = Vulkan::CreateInstance(*result->library, *result->dld,
-                                                  VK_API_VERSION_1_1,
-                                                  Core::Frontend::WindowSystemType::Headless, false);
-        const std::vector<VkPhysicalDevice> devices = result->instance.EnumeratePhysicalDevices();
-        if (devices.empty()) {
-            return nullptr;
-        }
-        result->device = std::make_unique<Vulkan::Device>(
-            *result->instance, Vulkan::vk::PhysicalDevice(devices[0], *result->dld),
-            VK_NULL_HANDLE, *result->dld);
-        return result;
-    } catch (const std::exception&) {
-        return nullptr;
-    }
-}
-
 VC::TextureDesc MakeTexture(u64 serial, u64 pool_serial, u64 pool_offset, u32 format, u32 width,
                             u32 height) {
     VC::TextureDesc desc{};
@@ -663,6 +634,23 @@ TEST_CASE("nvn memory: mip chains and layers get one piece each", "[nvn]") {
     const Nvn::UploadPlan partial =
         Nvn::PlanStorageUpload(s, Nvn::TextureLevelOffset(s.desc, 2));
     REQUIRE(partial.pieces.size() == 2);
+
+    s.layers = 6;
+    const u64 limit = 4 * s.layout.layer_size + Nvn::TextureLevelOffset(s.desc, 2);
+    const auto layered = Nvn::PlanStorageUpload(s, limit);
+    REQUIRE(layered.pieces.size() == 18);
+    u64 end = 0;
+    for (size_t i = 0; i < layered.pieces.size(); ++i) {
+        const auto& piece = layered.pieces[i];
+        const auto& mip = plan.pieces[i % 4];
+        CHECK(piece.layer == i / 4);
+        CHECK(piece.level == mip.level);
+        CHECK(piece.guest_offset == (i / 4) * s.layout.layer_size + mip.guest_offset);
+        CHECK(piece.staging_size == mip.staging_size);
+        CHECK(piece.staging_offset == (end + 63) / 64 * 64);
+        end = piece.staging_offset + piece.staging_size;
+    }
+    CHECK(layered.staging_size == end);
 }
 
 TEST_CASE("nvn memory: ASTC blocks decode to RGBA8 on upload", "[nvn]") {
@@ -933,7 +921,7 @@ public:
 }
 
 TEST_CASE("nvn memory: CPU writes to a texture's pool reach the image", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -1586,7 +1574,7 @@ TEST_CASE("nvn memory: a texture pool's storages go with the pool", "[nvn]") {
 }
 
 TEST_CASE("nvn memory: a texture reads what an overlapping texture of another size wrote", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -1651,7 +1639,7 @@ TEST_CASE("nvn memory: overlapping textures of other layouts exchange contents t
 TEST_CASE("nvn memory: a texture reads another shape's texels at the byte offsets its own layout "
           "gives them",
           "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -1717,7 +1705,7 @@ TEST_CASE("nvn memory: a texture reads another shape's texels at the byte offset
 }
 
 TEST_CASE("nvn memory: virtual pool ranges resolve through MapVirtual", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -2133,7 +2121,7 @@ TEST_CASE("NVN sparse bind rejection publishes no timeline dependency",
 }
 
 TEST_CASE("MKW BC3: large atlas residency fits a constrained device heap",
-          "[nvn][mkw][.vram-stress]") {
+          "[.vram-stress]") {
     auto vulkan = MakeHeadlessVulkan();
     REQUIRE(vulkan);
     REQUIRE_FALSE(vulkan->device->IsOptimalAstcSupported());
@@ -2346,7 +2334,7 @@ TEST_CASE("MKW BC6H lightmaps keep high layers and GPU-written unmapped coarse l
 
 TEST_CASE("nvn memory: FlushTextureToGuest writes a GPU-written texture into its storage",
           "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -2377,7 +2365,7 @@ TEST_CASE("nvn memory: FlushTextureToGuest writes a GPU-written texture into its
 }
 
 TEST_CASE("nvn memory: compressed textures upload and copy without unsupported ops", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -2408,7 +2396,7 @@ TEST_CASE("nvn memory: compressed textures upload and copy without unsupported o
     REQUIRE(stats.ops_unsupported == 0);
     REQUIRE(stats.ops_failed == 0);
     REQUIRE(stats.textures_transcode_unsupported == 0);
-    if (vulkan->device->IsOptimalAstcSupported()) {
+    if (vulkan->device->IsOptimalAstcSupported() || stats.uploads == 0) {
         REQUIRE(stats.decode_bytes == 0);
     } else {
         REQUIRE(stats.decode_bytes == SIZE * SIZE * 4);
@@ -3037,7 +3025,7 @@ TEST_CASE("NVN aligned area reduction preserves crop and transfer functions",
 }
 
 TEST_CASE("MKW window filters process a saved gameplay image at display resolutions",
-          "[nvn][present-filter][.mkw-filter-capture]") {
+          "[.mkw-filter-capture]") {
     const char* input = std::getenv("EDEN_NX2_TEST_FILTER_INPUT_RGBA");
     const char* output = std::getenv("EDEN_NX2_TEST_FILTER_OUTPUT");
     if (!input || !output) {

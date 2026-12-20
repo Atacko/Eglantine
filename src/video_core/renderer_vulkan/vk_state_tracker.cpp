@@ -255,6 +255,7 @@ void StateTracker::SetupTables(Tegra::Control::ChannelState& channel_state) {
     SetupDirtyVertexBindings(tables);
     SetupDirtySpecialOps(tables);
     SetupRasterModes(tables);
+    channel_state.payload->maxwell_3d.dirty.RebuildMethodInfo();
 }
 
 void StateTracker::ChangeChannel(Tegra::Control::ChannelState& channel_state) {

@@ -27,7 +27,7 @@ void Scheduler::BindChannel(GPU& gpu, s32 bind_id) {
                 std::scoped_lock lk{scheduling_guard};
                 gpu_ptr->BindChannel(bind_id);
             },
-            VideoCommon::GpuSplit::Effect::None);
+            VideoCommon::GpuSplit::Effect::None, VideoCommon::GpuSplit::FastDrawNeutral);
         return;
     }
     std::scoped_lock lk{scheduling_guard};
@@ -90,7 +90,8 @@ bool Scheduler::ResumePending(GPU& gpu) {
             const s32 channel = state->bind_id;
             if (auto& split = VideoCommon::GpuSplit::Get(); split.Active()) {
                 split.Defer([&gpu, channel] { gpu.ReleaseDispatchedChannel(channel); },
-                            VideoCommon::GpuSplit::Effect::None);
+                            VideoCommon::GpuSplit::Effect::None,
+                            VideoCommon::GpuSplit::FastDrawNeutral);
             } else {
                 gpu.ReleaseDispatchedChannel(channel);
             }

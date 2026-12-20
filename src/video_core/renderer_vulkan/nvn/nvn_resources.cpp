@@ -14,6 +14,7 @@
 
 #include "common/cityhash.h"
 #include "common/diag_request.h"
+#include "common/host_memory.h"
 #include "common/settings.h"
 
 #include "common/frame_stats.h"
@@ -131,6 +132,30 @@ void Context::Impl::CountHostRuns(u64 address, u64 size, u64& runs, u64& first_b
     }
 }
 
+void Context::Impl::PinImportedHost(Common::HostMemory*& memory, const void*& host, u64& size,
+                                    const void* range_host, u64 range_size) {
+    if (memory != nullptr || host != nullptr || size != 0 || range_host == nullptr ||
+        range_size == 0) {
+        return;
+    }
+    VC::GuestMemory* const guest_memory = guest.load(std::memory_order_acquire);
+    Common::HostMemory* const backing = guest_memory ? guest_memory->HostMemoryBacking() : nullptr;
+    if (backing != nullptr && backing->PinHostRange(range_host, range_size)) {
+        memory = backing;
+        host = range_host;
+        size = range_size;
+    }
+}
+
+void Context::Impl::UnpinImportedHost(Common::HostMemory*& memory, const void*& host, u64& size) {
+    if (memory != nullptr && host != nullptr && size != 0) {
+        memory->UnpinHostRange(host, size);
+    }
+    memory = nullptr;
+    host = nullptr;
+    size = 0;
+}
+
 bool Context::Impl::ImportSplitRuns(Pool& pool, std::string& error) {
     constexpr u64 MAX_RUNS = 64;
     constexpr u64 PAGE = 4096;
@@ -161,24 +186,33 @@ bool Context::Impl::ImportSplitRuns(Pool& pool, std::string& error) {
         }
         offset += length;
     }
+    const auto unpin_runs = [&]() {
+        for (Pool::SplitRun& run : runs) {
+            UnpinImportedHost(run.pin_memory, run.pin_host, run.pin_size);
+        }
+    };
     try {
         for (size_t i = 0; i < runs.size(); ++i) {
             Pool::SplitRun& run = runs[i];
             if (!importer->IsAligned(hosts[i], run.size)) {
+                unpin_runs();
                 error = fmt::format("run at +{:#x} ({:#x} bytes) is not aligned to {:#x}",
                                     run.offset, run.size, importer->Alignment());
                 return false;
             }
             std::string run_error;
+            PinImportedHost(run.pin_memory, run.pin_host, run.pin_size, hosts[i], run.size);
             const VkResult result =
                 importer->Import(hosts[i], run.size, pool_usage, run.imported, run_error);
             if (result != VK_SUCCESS) {
+                unpin_runs();
                 error = fmt::format("run at +{:#x} ({:#x} bytes): {} ({})", run.offset, run.size,
                                     run_error, static_cast<int>(result));
                 return false;
             }
         }
     } catch (const vk::Exception& exception) {
+        unpin_runs();
         error = exception.what();
         return false;
     }
@@ -416,8 +450,12 @@ VkResult Context::Impl::ImportPoolBuffer(Pool& pool, u8* host, std::string& erro
     const auto per_pool_import = [&]() {
         pool_import_fallbacks.fetch_add(1, std::memory_order_relaxed);
         const auto t = std::chrono::steady_clock::now();
+        PinImportedHost(pool.pin_memory, pool.pin_host, pool.pin_size, host, size);
         const VkResult result =
             importer->Import(host, size, pool_usage, pool.imported, error);
+        if (result != VK_SUCCESS) {
+            UnpinImportedHost(pool.pin_memory, pool.pin_host, pool.pin_size);
+        }
         chunk_imports.fetch_add(1, std::memory_order_relaxed);
         chunk_import_ns.fetch_add(
             static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -451,6 +489,8 @@ VkResult Context::Impl::ImportPoolBuffer(Pool& pool, u8* host, std::string& erro
         const auto t = std::chrono::steady_clock::now();
         auto imported = std::make_shared<ImportedChunk>();
         HostImporter::ImportTiming timing{};
+        PinImportedHost(imported->pin_memory, imported->pin_host, imported->pin_size,
+                        window->host, window->size);
         const VkResult result = importer->ImportChunk(window->host, window->size, pool_usage,
                                                       *imported, error, &timing);
         const u64 ns = static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -470,6 +510,7 @@ VkResult Context::Impl::ImportPoolBuffer(Pool& pool, u8* host, std::string& erro
                      timing.alloc_ns / 1e6, static_cast<int>(result));
         }
         if (result != VK_SUCCESS) {
+            UnpinImportedHost(imported->pin_memory, imported->pin_host, imported->pin_size);
             return per_pool_import();
         }
         chunk = std::move(imported);
@@ -1368,6 +1409,10 @@ void Context::Impl::DestroyNow(u64 serial) {
         sparse_users_dirty = true;
         after = (std::max)(after, pool->last_use_seq);
         pool->released.store(true, std::memory_order_relaxed);
+        UnpinImportedHost(pool->pin_memory, pool->pin_host, pool->pin_size);
+        for (Pool::SplitRun& run : pool->split_runs) {
+            UnpinImportedHost(run.pin_memory, run.pin_host, run.pin_size);
+        }
         if (!pool->split_runs.empty()) {
             split_alias_generation.fetch_add(1, std::memory_order_release);
         }

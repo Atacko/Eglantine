@@ -866,7 +866,12 @@ struct Memory::Impl final : PageClaimSink {
         const u64 addr = GetInteger(vaddr);
         bool cached = false;
         if (auto const ptr = GetPointerImpl(addr, [addr, data]() {
-            LOG_ERROR(HW_Memory, "Unmapped Write{} @ {:#016x} = {:#016x}", sizeof(T) * 8, addr, u64(data));
+            static std::atomic<u64> unmapped_writes{};
+            const u64 count = unmapped_writes.fetch_add(1, std::memory_order_relaxed);
+            if (count < 1000 || count % 100000 == 0) {
+                LOG_ERROR(HW_Memory, "Unmapped Write{} @ {:#016x} = {:#016x} (#{})",
+                          sizeof(T) * 8, addr, u64(data), count);
+            }
         }, [&]() {
             cached = true;
             RasterizerPreWrite(addr, sizeof(T));

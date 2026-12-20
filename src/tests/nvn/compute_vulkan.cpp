@@ -44,12 +44,15 @@
 #include "video_core/vulkan_common/vulkan_instance.h"
 #include "video_core/vulkan_common/vulkan_library.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
+#include "tests/nvn/vulkan_fixture.h"
 
 namespace {
 
 namespace VC = VideoCommon::Nvn;
 using namespace Common::Literals;
 using namespace std::chrono_literals;
+using NvnTest::HeadlessVulkan;
+using NvnTest::MakeHeadlessVulkan;
 
 class FakeMemory final : public VC::GuestMemory {
 public:
@@ -208,47 +211,6 @@ private:
     }
     std::vector<Region> regions;
 };
-
-struct HeadlessVulkan {
-    std::shared_ptr<Common::DynamicLibrary> library;
-    std::unique_ptr<Vulkan::vk::InstanceDispatch> dld;
-    Vulkan::vk::Instance instance;
-    std::unique_ptr<Vulkan::Device> device;
-    std::mutex submit_mutex;
-};
-
-std::unique_ptr<HeadlessVulkan> MakeHeadlessVulkan() {
-    struct ProgramFlag {
-        const bool previous = Settings::CurrentProgramIsSwitch2();
-        ProgramFlag() {
-            Settings::SetCurrentProgramIsSwitch2(true);
-        }
-        ~ProgramFlag() {
-            Settings::SetCurrentProgramIsSwitch2(previous);
-        }
-    } const program_flag;
-    try {
-        auto result = std::make_unique<HeadlessVulkan>();
-        result->library = Vulkan::OpenLibrary(nullptr);
-        if (!result->library) {
-            return nullptr;
-        }
-        result->dld = std::make_unique<Vulkan::vk::InstanceDispatch>();
-        result->instance = Vulkan::CreateInstance(*result->library, *result->dld,
-                                                  VK_API_VERSION_1_1,
-                                                  Core::Frontend::WindowSystemType::Headless, false);
-        const std::vector<VkPhysicalDevice> devices = result->instance.EnumeratePhysicalDevices();
-        if (devices.empty()) {
-            return nullptr;
-        }
-        result->device = std::make_unique<Vulkan::Device>(
-            *result->instance, Vulkan::vk::PhysicalDevice(devices[0], *result->dld),
-            VK_NULL_HANDLE, *result->dld);
-        return result;
-    } catch (const std::exception&) {
-        return nullptr;
-    }
-}
 
 
 template <typename T>
@@ -938,7 +900,7 @@ TEST_CASE("NVN storage shadow: a render pass writing a storage range reaches the
 }
 
 TEST_CASE("Raw GPU addresses still resolve after a table rebuild", "[nvn][raw-table-rebuild]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -1021,6 +983,60 @@ TEST_CASE("MKW first color attachment load preserves channels outside a masked c
     for (size_t i = 0; i < 16u * 16u; ++i) {
         REQUIRE(WordAt(data, i * sizeof(u32)) == expected);
     }
+}
+
+TEST_CASE("NVN rescale: an overlapping texture reads what a scaled target wrote without a "
+          "native image",
+          "[nvn][compute][rescale][overlap]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const auto saved = Settings::values.resolution_info;
+    SCOPE_EXIT {
+        Settings::values.resolution_info = saved;
+    };
+    Settings::TranslateResolutionInfo(Settings::ResolutionSetup::Res2X,
+                                      Settings::values.resolution_info);
+    FakeMemory memory;
+    u8* data = memory.Add(POOL_VA, 512_KiB);
+    std::memset(data, 0, 512_KiB);
+    memory.Add(TEXTURE_POOL_VA, 2_MiB);
+    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, {});
+    context.SetGuestMemory(&memory);
+    context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 512_KiB,
+                        .flags = POOL_CPU_CACHED});
+    context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 2_MiB,
+                        .flags = 1 });
+    constexpr u32 SIZE = 320;
+    constexpr u32 WHITE = std::bit_cast<u32>(1.0f);
+    context.CreateTexture({.target = 1, .format = 0x25, .width = SIZE, .height = SIZE,
+                           .depth = 1, .levels = 1, .serial = 10, .pool_serial = 2});
+    context.CreateTexture({.target = 1, .format = 0x38, .width = SIZE, .height = SIZE,
+                           .depth = 1, .levels = 1, .serial = 11, .pool_serial = 2});
+    std::vector<u64> list;
+    const VC::RenderTargetRef color{.texture = {.serial = 10}};
+    Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{1, 0},
+         {reinterpret_cast<const u8*>(&color), sizeof(color)});
+    Push(list, VC::Op::ClearColor,
+         VC::ClearColorPayload{.index = 0, .mask = 0xF, .color = {WHITE, WHITE, WHITE, WHITE}});
+    VC::CopyBufferTexturePayload readback{};
+    readback.buffer = POOL_VA;
+    readback.texture = {.serial = 11};
+    readback.region = {0, 0, 0, SIZE, SIZE, 1};
+    Push(list, VC::Op::CopyTextureToBuffer, readback);
+    PushEnd(list);
+    context.Submit(MakeSubmission(1, std::move(list), {10, 11, 1, 2}));
+    REQUIRE(context.Wait(1, 60s));
+    CHECK(context.Stats().ops_failed == 0);
+    CHECK(context.Stats().ops_unsupported == 0);
+    size_t wrong = 0;
+    for (size_t i = 0; i < static_cast<size_t>(SIZE) * SIZE; ++i) {
+        if (WordAt(data, i * sizeof(u32)) != 0xFFFFFFFFu) {
+            ++wrong;
+        }
+    }
+    REQUIRE(wrong == 0);
 }
 
 TEST_CASE("MKW graphics lookahead preserves live attachments across passes and lists",
@@ -1183,7 +1199,7 @@ TEST_CASE("NVN draw: vertex programs read the draw's base instance from c0[0x644
 
 
 TEST_CASE("NVN storage VRAM raw aliases preserve CPU and GPU visibility", "[nvn][compute]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -1251,7 +1267,7 @@ TEST_CASE("NVN storage VRAM raw aliases preserve CPU and GPU visibility", "[nvn]
 
 TEST_CASE("NVN pool mirror: raw-global draws keep the mirror entries live (TRY_RAW_KEEP_ENTRIES)",
           "[nvn][compute]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -1321,7 +1337,7 @@ TEST_CASE("NVN pool mirror: raw-global draws keep the mirror entries live (TRY_R
 
 TEST_CASE("NVN storage mirror: raw writes reach guest memory without whole-pool snapshots",
           "[nvn][compute][mirror]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -1370,7 +1386,7 @@ TEST_CASE("NVN storage mirror: raw writes reach guest memory without whole-pool 
 }
 
 TEST_CASE("NVN storage VRAM refuses pools above its configured size limit", "[nvn][compute]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -1396,7 +1412,7 @@ TEST_CASE("NVN storage VRAM refuses pools above its configured size limit", "[nv
 TEST_CASE("NVN storage VRAM: a written range of a refused pool goes through a copy shadow "
           "(TRY_REFUSED_SHADOW)",
           "[nvn][compute]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -3987,7 +4003,7 @@ TEST_CASE("NVN draw: pipeline reuse preserves changed vertex offsets", "[nvn][co
 
 TEST_CASE("NVN vertex mirror: a vertex range comes from a read-only mirror that sees guest writes",
           "[nvn][compute][mirror]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -4078,7 +4094,7 @@ TEST_CASE("NVN vertex mirror: a write after staging keeps the draw on imported m
 
 TEST_CASE("NVN vertex mirror: a raw global store makes the read-only mirror stale",
           "[nvn][compute][mirror]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -4119,7 +4135,7 @@ TEST_CASE("NVN vertex mirror: a raw global store makes the read-only mirror stal
 TEST_CASE("NVN vertex mirror: a written-through raw store keeps the read-only mirror current "
           "(TRY_RO_MIRROR_EXACT)",
           "[nvn][compute][mirror]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -4176,7 +4192,7 @@ TEST_CASE("NVN vertex mirror: a written-through raw store keeps the read-only mi
 TEST_CASE("NVN vertex mirror: a raw atomic is written through to the read-only mirror too "
           "(TRY_RO_MIRROR_EXACT)",
           "[nvn][compute][mirror]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -4218,7 +4234,7 @@ TEST_CASE("NVN vertex mirror: a raw atomic is written through to the read-only m
 
 TEST_CASE("NVN storage mirror: a raw atomic writes through to imported guest memory",
           "[nvn][compute][mirror]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -4260,7 +4276,7 @@ TEST_CASE("NVN storage mirror: a raw atomic writes through to imported guest mem
 TEST_CASE("NVN vertex mirror: a written storage range promotes the mirror and both writers keep "
           "their bytes",
           "[nvn][compute][mirror]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -4333,7 +4349,7 @@ u32 DrawInPass(VertexMirrorRig& rig) {
 TEST_CASE("NVN vertex coverage: a stream bound inside an open pass is counted, and served from the "
           "mirror from the next pass on with TRY_VTXCOV_INPASS",
           "[nvn][compute][mirror]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -4403,7 +4419,7 @@ TEST_CASE("NVN vertex coverage: a stream bound inside an open pass is counted, a
 TEST_CASE("NVN vertex coverage: TRY_VTXCOV_BIGPOOL mirrors a pool over the storage size limit "
           "read-only and never promotes it",
           "[nvn][compute][mirror]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -4494,7 +4510,7 @@ TEST_CASE("NVN draws advance through one snapshot and observe subsequent inline 
 
 TEST_CASE("NVN uniform mirror: the first copy is the pages the bindings use, not the pool",
           "[nvn][compute][mirror]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -4529,7 +4545,7 @@ TEST_CASE("NVN uniform mirror: the first copy is the pages the bindings use, not
 
 TEST_CASE("MKW split mirrors observe raw GPU stores before later descriptor reads",
           "[nvn][compute][mirror][mkw]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan || !vulkan->device->IsBufferDeviceAddressSupported() ||
         !vulkan->device->IsShaderInt64Supported() ||
         !vulkan->device->IsExtExternalMemoryHostSupported()) {
@@ -4989,19 +5005,7 @@ TEST_CASE("NVN compute: lazy storage upgrade and write-only GPU-only overwrite",
 
 TEST_CASE("NVN bindless: layout-only BindlessPrepare skips dead transient alias transfers",
           "[nvn][compute][alias]") {
-    struct Switch2Scope {
-        const bool previous = Settings::CurrentProgramIsSwitch2();
-        const Settings::GraphicsPath previous_path = Settings::values.graphics_path.GetValue();
-        Switch2Scope() {
-            Settings::SetCurrentProgramIsSwitch2(true);
-            Settings::values.graphics_path.SetValue(Settings::GraphicsPath::Hle);
-        }
-        ~Switch2Scope() {
-            Settings::values.graphics_path.SetValue(previous_path);
-            Settings::SetCurrentProgramIsSwitch2(previous);
-        }
-    } const switch2_scope;
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan || !vulkan->device->IsBindlessTableSupported()) {
         SKIP("no Vulkan device with bindless texture table");
     }
@@ -5153,19 +5157,7 @@ TEST_CASE("NVN bindless: layout-only BindlessPrepare skips dead transient alias 
 
 TEST_CASE("NVN bindless: dirty sync tracks storage readiness, format upgrade, and erasure",
           "[nvn][compute][alias]") {
-    struct Switch2Scope {
-        const bool previous = Settings::CurrentProgramIsSwitch2();
-        const Settings::GraphicsPath previous_path = Settings::values.graphics_path.GetValue();
-        Switch2Scope() {
-            Settings::SetCurrentProgramIsSwitch2(true);
-            Settings::values.graphics_path.SetValue(Settings::GraphicsPath::Hle);
-        }
-        ~Switch2Scope() {
-            Settings::values.graphics_path.SetValue(previous_path);
-            Settings::SetCurrentProgramIsSwitch2(previous);
-        }
-    } const switch2_scope;
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan || !vulkan->device->IsBindlessTableSupported()) {
         SKIP("no Vulkan device with bindless texture table");
     }
@@ -5346,19 +5338,7 @@ TEST_CASE("NVN bindless: dirty sync tracks storage readiness, format upgrade, an
 
 TEST_CASE("nvn compute: raw global memory demand-promotes mirror pools without host import",
           "[nvn][compute][raw]") {
-    struct Switch2Scope {
-        const bool previous = Settings::CurrentProgramIsSwitch2();
-        const Settings::GraphicsPath previous_path = Settings::values.graphics_path.GetValue();
-        Switch2Scope() {
-            Settings::SetCurrentProgramIsSwitch2(true);
-            Settings::values.graphics_path.SetValue(Settings::GraphicsPath::Hle);
-        }
-        ~Switch2Scope() {
-            Settings::values.graphics_path.SetValue(previous_path);
-            Settings::SetCurrentProgramIsSwitch2(previous);
-        }
-    } const switch2_scope;
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan || !vulkan->device->IsBufferDeviceAddressSupported() ||
         !vulkan->device->IsShaderInt64Supported() ||
         !vulkan->device->IsDescriptorAliasingSupported()) {

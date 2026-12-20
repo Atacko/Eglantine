@@ -167,11 +167,21 @@ public:
         heads[bucket] = resources.size();
     }
 
+    [[nodiscard]] bool CoversAllReads() const noexcept {
+        return unknown_recent || unknown_ordered;
+    }
+
     void NoteUnknownRead() noexcept {
         unknown_recent = true;
     }
 
     void OnBarrier() noexcept {
+        if (CoversAllReads()) {
+            unknown_ordered = true;
+            unknown_recent = false;
+            any_ordered = true;
+            return;
+        }
         for (Reads& reads : resources) {
             if (!reads.recent.Empty()) {
                 reads.ordered.Join(reads.recent.begin, reads.recent.end);
@@ -179,9 +189,6 @@ public:
                 any_ordered = true;
             }
         }
-        unknown_ordered |= unknown_recent;
-        any_ordered |= unknown_recent;
-        unknown_recent = false;
     }
 
     [[nodiscard]] bool AnyOrdered() const noexcept {

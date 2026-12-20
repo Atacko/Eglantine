@@ -32,15 +32,15 @@ oot)
 esac
 
 cache=~/.cache/eglantine/shader/$title
-log=~/.local/share/eglantine/log/eden_log.txt
+log=~/.local/share/eglantine/log/eglantine_log.txt
 backup=$(mktemp -d "${TMPDIR:-/tmp}/cold-cache-backup.XXXXXX")
 [[ -d $cache ]] && cp -a "$cache" "$backup/cache"
-[[ -f $log ]] && cp -a "$log" "$backup/eden_log.txt"
+[[ -f $log ]] && cp -a "$log" "$backup/eglantine_log.txt"
 restore() {
   if [[ -d $backup/cache ]]; then
     rm -rf "$cache" && cp -a "$backup/cache" "$cache"
   fi
-  [[ -f $backup/eden_log.txt ]] && cp -a "$backup/eden_log.txt" "$log"
+  [[ -f $backup/eglantine_log.txt ]] && cp -a "$backup/eglantine_log.txt" "$log"
   rm -rf "$backup"
 }
 trap restore EXIT INT TERM

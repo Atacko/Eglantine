@@ -234,7 +234,9 @@ struct GPU::Impl {
 
     [[nodiscard]] u64 GetTicks() const {
         const bool ampere = g_nx2_ampere.load(std::memory_order_relaxed) && !LegacyTimestamps();
-        return ReadGpuTimestamp(system.CoreTiming(), ampere, Settings::values.gpu_clock.GetValue(),
+        return ReadGpuTimestamp(system.CoreTiming(), ampere,
+                                Settings::CurrentProgramIsSwitch2(),
+                                Settings::values.gpu_clock.GetValue(),
                                 present_ns.load(std::memory_order_relaxed));
     }
 

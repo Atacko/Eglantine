@@ -192,7 +192,12 @@ void TranslatorVisitor::TEX(const Instruction& insn) {
             return TextureDescriptorHandle(insn.Bits(54, 5), insn.Bits(40, 14));
         }
         if (opcode == 0xf60U) {
-            return UR(insn.Bits(40, 6));
+            const u32 handle_register = insn.Bits(40, 6);
+            if (insn.Bits(91, 1) != 0U || handle_register == 63U) {
+                return UR(handle_register);
+            }
+            return ir.BitwiseOr(ir.BitwiseAnd(UR(handle_register), ir.Imm32(0xfffffU)),
+                                ir.ShiftLeftLogical(UR(handle_register + 1U), ir.Imm32(20U)));
         }
         return R(reg_at(coordinates));
     }();

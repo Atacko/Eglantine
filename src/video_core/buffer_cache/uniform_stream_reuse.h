@@ -29,12 +29,13 @@ concept StreamUniformReusable = requires(R& runtime, u32 size) {
     { runtime.CurrentTick() } -> std::convertible_to<u64>;
 };
 
+inline const bool g_uniform_stream_reuse_enabled = [] {
+    const char* const value = std::getenv("EDEN_NX2_UBOREUSE");
+    return value == nullptr || value[0] != '0';
+}();
+
 [[nodiscard]] inline bool UniformStreamReuseEnabled() noexcept {
-    static const bool enabled = [] {
-        const char* const value = std::getenv("EDEN_NX2_UBOREUSE");
-        return value == nullptr || value[0] != '0';
-    }();
-    return enabled;
+    return g_uniform_stream_reuse_enabled;
 }
 
 [[nodiscard]] inline bool AdaptiveUniformStreamEnabled() noexcept {

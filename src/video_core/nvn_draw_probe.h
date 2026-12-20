@@ -17,7 +17,7 @@ namespace VideoCommon::NvnDrawProbe {
 
 inline constexpr size_t StageCount = 8;
 inline constexpr size_t MaxStreams = 4;
-inline constexpr u32 MaxDumpCount = 8;
+inline constexpr u32 MaxDumpCount = 512;
 
 struct Stream {
     u32 slot{};
@@ -92,6 +92,7 @@ struct DumpTicket {
     u32 index{};
     u32 count{};
     u64 generation{};
+    u32 ordinal{};
 };
 [[nodiscard]] std::optional<DumpTicket> DumpRequested(const DrawInfo& info);
 [[nodiscard]] std::optional<DumpTicket> DumpRequested(const DispatchInfo& info);
@@ -100,9 +101,20 @@ void AppendRows(std::string& text, std::span<const u8> bytes);
 
 bool ArmCensus(u32 presents);
 [[nodiscard]] Census LastCensus();
+enum class FrameCensus { Pending, Ready, Gone };
+[[nodiscard]] u64 ArmFrameCensus();
+[[nodiscard]] FrameCensus TakeFrameCensus(u64 token, Census& out);
+[[nodiscard]] bool FrameCensusCollecting(u64 token);
+void CancelFrameCensus(u64 token);
 void Reset();
 void SetSkip(std::vector<u64> hashes, SkipMode mode);
 void GetSkip(std::vector<u64>& hashes, SkipMode& mode);
+struct SkipRange {
+    u32 first{};
+    u32 end{UINT32_MAX};
+};
+void SetSkipRange(SkipRange range);
+[[nodiscard]] SkipRange GetSkipRange();
 void ArmDump(u64 hash, std::string directory, u32 count = 1);
 struct DumpState {
     bool armed{};
@@ -115,5 +127,39 @@ struct DumpState {
     std::string error;
 };
 [[nodiscard]] DumpState GetDump();
+
+enum class Switch : u32 {
+    VtxMirror,
+    VtxCov,
+    VertexStage,
+    IndexStage,
+    MirrorHashAlways,
+    TexHashAlways,
+    ConditionPrefetch,
+    RelaxDepthEqual,
+    UboMirror,
+    UboSnapshotAll,
+    MkwLazyRaw,
+    StorageSnapshot,
+    SubmitHashes,
+    SyncReplay,
+    StorageMirror,
+    StateCache,
+    SyncGpu,
+    Count,
+};
+inline constexpr size_t SwitchCount = static_cast<size_t>(Switch::Count);
+[[nodiscard]] std::string_view SwitchName(Switch which);
+using SwitchValues = std::array<std::optional<bool>, SwitchCount>;
+void SetSwitches(const SwitchValues& values);
+[[nodiscard]] SwitchValues GetSwitches();
+[[nodiscard]] u64 SwitchGeneration();
+struct AppliedSwitches {
+    bool known{};
+    u64 generation{};
+    std::array<bool, SwitchCount> values{};
+};
+void PublishAppliedSwitches(const AppliedSwitches& applied);
+[[nodiscard]] AppliedSwitches GetAppliedSwitches();
 
 }

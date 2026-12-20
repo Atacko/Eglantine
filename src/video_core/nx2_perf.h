@@ -153,12 +153,13 @@ inline u64 ParseOffMask(bool safe, std::string_view on, std::string_view off) {
     return mask;
 }
 
+inline const bool g_perf_enabled = [] {
+    const char* value = std::getenv("EDEN_NX2_PERF_OPT");
+    return value == nullptr || value[0] != '0';
+}();
+
 inline bool Enabled() {
-    static const bool enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_PERF_OPT");
-        return value == nullptr || value[0] != '0';
-    }();
-    return enabled;
+    return g_perf_enabled;
 }
 
 namespace detail {
@@ -174,12 +175,13 @@ inline bool On(Opt opt) {
     return !IsOff(off, static_cast<size_t>(opt));
 }
 
+inline const bool g_perf_verify = [] {
+    const char* value = std::getenv("EDEN_NX2_PERF_VERIFY");
+    return value != nullptr && value[0] == '1';
+}();
+
 inline bool Verify() {
-    static const bool verify = [] {
-        const char* value = std::getenv("EDEN_NX2_PERF_VERIFY");
-        return value != nullptr && value[0] == '1';
-    }();
-    return verify;
+    return g_perf_verify;
 }
 
 }

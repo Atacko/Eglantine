@@ -615,6 +615,9 @@ public:
         return inline_gpu_write_filter;
     }
     Runtime& runtime;
+    u32 uniform_buffer_alignment{};
+    u32 storage_buffer_alignment{};
+    bool bind_memo_enabled{};
     bool any_buffer_uploaded = false;
     std::unordered_set<DAddr> native_indirect_uniforms_this_frame;
     struct NativeUniformBankState {
@@ -637,6 +640,10 @@ public:
     std::array<std::pair<DAddr, CompactNativeUniformBankShadow*>, 1024> compact_uniform_cache{};
     DAddr compact_uniform_last_bank = ~DAddr{0};
     CompactNativeUniformBankShadow* compact_uniform_last_ptr = nullptr;
+    std::array<std::array<DAddr, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES>
+        uniform_bank_seen_addr{};
+    std::array<std::array<u64, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES>
+        uniform_bank_seen_frame{};
     std::unordered_map<DAddr, NativeUniformBankShadow> native_indirect_uniform_shadow;
     std::array<std::pair<DAddr, NativeUniformBankShadow*>, 8> native_indirect_uniform_cache{};
     DAddr native_indirect_uniform_last_bank = ~DAddr{0};
@@ -656,13 +663,17 @@ public:
         const void* channel{};
         BufferId buffer_id{};
         DAddr device_addr{};
+        size_t memory_id{};
+        u64 map_serial{};
+        u64 deletions{};
         u32 size{};
         bool valid{};
         bool usage_marked{};
         u64 cpu_epoch{};
         u64 gpu_epoch{};
         u64 tick{};
-        u64 frame{};
+        u32 usage_serial{};
+        bool usage_serial_init{};
     };
     std::array<std::array<BindMemo, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES> uniform_bind_memo{};
     std::array<std::array<BindMemo, NUM_STORAGE_BUFFERS>, NUM_STAGES> storage_bind_memo{};
@@ -673,6 +684,18 @@ public:
     };
     std::array<GeometryMemo, NUM_VERTEX_BUFFERS> geometry_vertex_memo{};
     GeometryMemo geometry_index_memo{};
+    struct VertexBindFastCheck {
+        const void* engine{};
+        const void* channel{};
+        size_t memory_id{};
+        u64 map_serial{};
+        u32 enabled_mask{};
+        u64 vertex_serial{};
+        u64 deletions{};
+        u64 cpu_epoch{};
+        u64 gpu_epoch{};
+        bool valid{};
+    } vertex_bind_fast_check{};
     u64 bind_memo_mismatches = 0;
 
     static constexpr size_t ResolvedStorageAddrCacheSize = 4096;
@@ -820,13 +843,21 @@ private:
 
     bool SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 size);
 
-    [[nodiscard]] static bool BindMemoEnabled();
-    [[nodiscard]] bool BindMemoHit(const BindMemo& memo, Buffer& buffer, BufferId buffer_id,
+    [[nodiscard]] bool BindMemoEnabled() const;
+    [[nodiscard]] bool BindMemoHit(BindMemo& memo, Buffer& buffer, BufferId buffer_id,
                                    DAddr device_addr, u32 size, u32 offset, const char* kind,
                                    size_t stage, u32 index);
+    template <typename B>
+    [[nodiscard]] static u32 UsageSerial(const B& buffer) noexcept {
+        if constexpr (requires { buffer.usage_serial; }) {
+            return buffer.usage_serial;
+        } else {
+            return 0;
+        }
+    }
     void BindMemoNote(BindMemo& memo, BufferId buffer_id, DAddr device_addr, u32 size,
-                      u64 cpu_epoch_before);
-    void BindMemoNoteUsage(BindMemo& memo);
+                      u64 cpu_epoch_before, u32 usage_serial);
+    void BindMemoNoteUsage(BindMemo& memo, u32 usage_serial);
 
     void UploadMemory(Buffer& buffer, u64 total_size_bytes, u64 largest_copy,
                       std::span<BufferCopy> copies);

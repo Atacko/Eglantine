@@ -141,21 +141,55 @@ void StagingBufferPool::TickFrame() {
     ReleaseCache(MemoryUsage::Download);
 }
 
+void StagingBufferPool::RefreshActiveRegions() {
+    const u64 gpu_tick = scheduler.GetMasterSemaphore().KnownGpuTick();
+    if (gpu_tick == cached_gpu_tick) {
+        return;
+    }
+    cached_gpu_tick = gpu_tick;
+    active_regions = 0;
+    for (size_t i = 0; i < NUM_SYNCS; ++i) {
+        if (sync_ticks[i] > gpu_tick) {
+            active_regions |= 1u << i;
+        }
+    }
+}
+
+void StagingBufferPool::MarkRegions(size_t region_begin, size_t region_end, u64 tick) {
+    const u64 gpu_tick = scheduler.GetMasterSemaphore().KnownGpuTick();
+    if (gpu_tick != cached_gpu_tick) {
+        cached_gpu_tick = gpu_tick;
+        active_regions = 0;
+        for (size_t i = 0; i < NUM_SYNCS; ++i) {
+            if (sync_ticks[i] > gpu_tick) {
+                active_regions |= 1u << i;
+            }
+        }
+    }
+    for (size_t i = region_begin; i < region_end; ++i) {
+        sync_ticks[i] = tick;
+        if (tick > cached_gpu_tick) {
+            active_regions |= 1u << i;
+        } else {
+            active_regions &= ~(1u << i);
+        }
+    }
+}
+
 StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
     EnsureStreamBuffer();
+    RefreshActiveRegions();
     if (AreRegionsActive(Region(free_iterator) + 1,
                          (std::min)(Region(iterator + size) + 1, NUM_SYNCS))) {
         return GetStagingBuffer(size, MemoryUsage::Upload);
     }
     const u64 current_tick = scheduler.CurrentTick();
-    std::fill(sync_ticks.begin() + Region(used_iterator), sync_ticks.begin() + Region(iterator),
-              current_tick);
+    MarkRegions(Region(used_iterator), Region(iterator), current_tick);
     used_iterator = iterator;
     free_iterator = (std::max)(free_iterator, iterator + size);
 
     if (iterator + size >= stream_buffer_size) {
-        std::fill(sync_ticks.begin() + Region(used_iterator), sync_ticks.begin() + NUM_SYNCS,
-                  current_tick);
+        MarkRegions(Region(used_iterator), NUM_SYNCS, current_tick);
         used_iterator = 0;
         iterator = 0;
         free_iterator = size;
@@ -177,10 +211,11 @@ StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
     };
 }
 
-bool StagingBufferPool::AreRegionsActive(size_t region_begin, size_t region_end) const {
-    const u64 gpu_tick = scheduler.GetMasterSemaphore().KnownGpuTick();
-    return std::any_of(sync_ticks.begin() + region_begin, sync_ticks.begin() + region_end,
-                       [gpu_tick](u64 sync_tick) { return gpu_tick < sync_tick; });
+bool StagingBufferPool::AreRegionsActive(size_t region_begin, size_t region_end) {
+    RefreshActiveRegions();
+    const u32 before = region_begin == 0 ? 0u : ((1u << region_begin) - 1u);
+    const u32 through = region_end >= 32 ? ~0u : ((1u << region_end) - 1u);
+    return (active_regions & (through & ~before)) != 0;
 };
 
 StagingBufferRef StagingBufferPool::GetStagingBuffer(size_t size, MemoryUsage usage,

@@ -174,6 +174,9 @@ void MeshIndirectGpu::Convert(vk::CommandBuffer cmd, VkBuffer source, u64 source
                               u32 stride, u32 draws, u32 dimensions, u32 max_groups,
                               VkBuffer destination, u64 destination_offset, VkBuffer parameters,
                               u64 parameters_offset) const {
+    if (draws == 0) {
+        return;
+    }
     const u64 alignment = (std::max<u64>)(device.GetStorageBufferAlignment(), 4);
     const u64 source_base = source_offset / alignment * alignment;
     const u64 source_range =

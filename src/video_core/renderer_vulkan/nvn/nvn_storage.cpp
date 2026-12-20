@@ -89,7 +89,8 @@ bool Context::Impl::TakePoolCpuWrites(Pool& pool) {
         pool.split_raw_epoch_unaliased_seen = unaliased_epoch;
         if (raw_epoch != pool.split_raw_epoch_seen) {
             pool.split_raw_epoch_seen = raw_epoch;
-            if (!mario_kart_world && (!pool.raw_written_through || unaliased_changed)) {
+            if ((!mario_kart_world || !mkw_lazy_raw) &&
+                (!pool.raw_written_through || unaliased_changed)) {
                 pool.ClearAllMirrorTrusted();
             }
             pool.raw_write_gen = ++pool.cpu_write_gen;
@@ -628,7 +629,7 @@ bool Context::Impl::StorageNeedsCommands(Storage& s, bool will_overwrite, u64 se
     const u64 begin = s.pool_offset;
     const u64 end = begin + s.layout.size;
     const u64 scan_from = index.ScanFrom(begin);
-    for (auto it = index.images.lower_bound(scan_from); it != index.images.end() && it->first < end;
+    for (auto it = index.spans.lower_bound(scan_from); it != index.spans.end() && it->first < end;
          ++it) {
         const Storage& other = *it->second;
         if (&other != &s && (other.image || Rescale::NativeIsStale(other.scale_state)) &&

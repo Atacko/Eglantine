@@ -93,6 +93,10 @@ void nvnBufferInitialize(Call& c) {
         c.ret.SetBool(false);
         return;
     }
+    const u32 pool_offset = c.runtime.device.buffer_pool_offset.load(std::memory_order_relaxed);
+    if (pool_offset != 0) {
+        c.Store<u64>(buffer + pool_offset, pool);
+    }
     c.ret.SetBool(true);
 }
 

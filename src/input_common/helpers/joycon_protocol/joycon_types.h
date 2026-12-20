@@ -9,6 +9,7 @@
 
 #include <array>
 #include <functional>
+#include <mutex>
 #include <vector>
 
 #include <SDL3/SDL_hidapi.h>
@@ -494,6 +495,7 @@ struct VibrationValue {
 };
 
 struct JoyconHandle {
+    std::mutex report_mutex;
     SDL_hid_device* handle = nullptr;
     u8 packet_counter{};
 };

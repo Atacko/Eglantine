@@ -83,6 +83,16 @@ Image MakeImage(std::initializer_list<u32> texture_handle) {
     return image;
 }
 
+TEST_CASE("NVN SDK buffer pool getter must read a free pointer field", "[nvn][sdk_pool]") {
+    Image image;
+    CHECK(SdkBufferPoolOffset(image.bytes, image.Function({0xf9400800, Ret})) == 0x10);
+    CHECK(SdkBufferPoolOffset(image.bytes, image.Function({0xf9401400, Ret})) == 0x28);
+    CHECK(SdkBufferPoolOffset(image.bytes, image.Function({0xf9400400, Ret})) == 0);
+    CHECK(SdkBufferPoolOffset(image.bytes, image.Function({0xf9400c00, Ret})) == 0);
+    CHECK(SdkBufferPoolOffset(image.bytes, image.Function({0xf9400800, 0})) == 0);
+    CHECK(SdkBufferPoolOffset(image.bytes, IMAGE_SIZE - 4) == 0);
+}
+
 Image NullForZeroSdk() {
     return MakeImage({SxtwX8W1, SxtwX9W2, CmpW1Zero, OrrX8X8X9Lsl20, CselX0XzrX8Eq, Ret});
 }

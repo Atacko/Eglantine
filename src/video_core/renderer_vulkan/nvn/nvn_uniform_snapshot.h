@@ -82,6 +82,7 @@ private:
 
     VC::UniformSnapshot* snapshot{};
     u64 seq{};
+    size_t live_ranges{};
     std::vector<u8> dropped;
     std::vector<Upload> uploads;
     mutable std::array<size_t, 128> recent{};

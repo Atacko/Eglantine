@@ -258,11 +258,18 @@ TEST_CASE("NVN pass reads: unknown reads conflict with every write, a new pass f
           "[nvn][barrier]") {
     const int pool{};
     PassReadTracker reads;
+    reads.NoteRead(&pool, 256, 512);
+    reads.OnBarrier();
     reads.NoteUnknownRead();
+    CHECK(reads.CoversAllReads());
+    CHECK(reads.WriteConflicts(&pool, 256, 512));
     CHECK_FALSE(reads.WriteConflicts(&pool, 0, 64));
     reads.OnBarrier();
     CHECK(reads.WriteConflicts(&pool, 0, 64));
+    reads.OnBarrier();
+    CHECK(reads.CoversAllReads());
     reads.Clear();
+    CHECK_FALSE(reads.CoversAllReads());
     CHECK_FALSE(reads.AnyOrdered());
     CHECK_FALSE(reads.WriteConflicts(&pool, 0, 64));
 }

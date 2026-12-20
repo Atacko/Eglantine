@@ -675,6 +675,12 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
             }
         }
         Hle::Runtime::Instance().device.SetDlssLayout(dlss);
+        const auto pool_getter =
+            SdkImplOffset(code, procs.table, impl_tables, "nvnBufferGetMemoryPool");
+        const u32 pool_offset = pool_getter ? SdkBufferPoolOffset(code, *pool_getter) : 0;
+        Hle::Runtime::Instance().device.buffer_pool_offset.store(pool_offset,
+                                                                 std::memory_order_relaxed);
+        LOG_INFO(Core, "[nvn] SDK buffer pool field offset {:#x} (zero if unknown)", pool_offset);
         bool texture_zero_null = false;
         if (const std::optional<u64> texture_handle =
                 SdkImplOffset(code, procs.table, impl_tables, "nvnDeviceGetTextureHandle")) {

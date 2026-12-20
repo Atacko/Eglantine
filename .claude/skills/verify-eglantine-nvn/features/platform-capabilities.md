@@ -14,18 +14,34 @@
 - Build/platform documentation: `docs/Build.mdx`, `docs/Development.mdx`,
   `docs/user/MacOS.mdx`, `docs/DriverBugs.mdx`, `docs/user/GpuTroubleshooting.mdx`,
   `docs/CI.mdx`
+- Shared headless fixture: `src/tests/nvn/vulkan_fixture.h`,
+  `src/tests/nvn/vulkan_fixture.cpp`
 - Android Gradle settings: `src/android/app/build.gradle.kts`
 
 ## Behavior and risk
 
 The Catch2 `tests` target compiles all NVN tests into one executable with
-other Eglantine tests. Test cases create headless Vulkan instances when they
-need a GPU, select the first enumerated physical device, and call `SKIP` when
-the device or a capability is missing. Catch2 treats skips as successful test
-runs. Verification is therefore only as strong as the recorded environment and
-skip log. The process creates a private temporary shader cache, sets the Eden
-shader path to it, and clears `EDEN_NX2_NVN_CACHE_DIR`; an explicitly supplied
-cache directory in a test is honored.
+other Eglantine tests. Every GPU-backed NVN test uses the shared fixture in
+`src/tests/nvn/vulkan_fixture.*`, which creates headless Vulkan instances,
+selects a device through `EDEN_TEST_VK_DEVICE` (index, device-name substring or
+`vendor:0x...`), fails when an explicit selector matches nothing or when
+`EDEN_TEST_REQUIRE_GPU=1` is set without a device, and otherwise calls `SKIP`
+when the device or a capability is missing. The fixture prints one stderr
+`nvn-test-device` line and can write a JSON device report through
+`EDEN_TEST_VK_REPORT`. Only `src/tests/nvn/vulkan_fixture.cpp` enumerates
+physical devices. `HeadlessVulkanOptions` carries per-test device choices:
+`.nvn_hle` resolves NVN HLE on or off, `.graphics_path` selects the path
+explicitly and `.nvn_pipeline_library` sets the GPL switch. The fixture saves
+the affected settings and `EDEN_NX2_NVN_HLE`, applies the options before device
+creation and restores them when the `HeadlessVulkan` is destroyed. Tests that
+need raw-global, buffer device address or host import opt into `.nvn_hle = true`
+so they run in a plain `[nvn]` invocation; the GPL emulated-path test pins
+`.graphics_path = Emulated` so the environment variable cannot force HLE.
+Catch2 treats skips as successful test runs. Verification is therefore only as
+strong as the recorded environment and skip log. The process creates a private
+temporary shader cache, sets the Eden shader path to it, and clears
+`EDEN_NX2_NVN_CACHE_DIR`; an explicitly supplied cache directory in a test is
+honored.
 
 Platform risk is concentrated in build toolchains and graphics APIs: Windows
 release builds use Visual Studio LLVM's `clang-cl` against the MSVC ABI, not
@@ -35,10 +51,11 @@ loader and driver visibility.
 
 ## Tests, tags, and files
 
-- `[nvn]` tests: `nvn-doctor.sh` prints the listed count, which includes hidden
-  tests that also carry `[nvn]`. The feature files group them by ownership.
+- `[nvn]` tests: `nvn-verify.py doctor` prints the count and fails if a hidden test
+  also carries `[nvn]`. The feature files group them by ownership.
 - Hidden tests: `[.compute-census]`, `[.coverage]`, `[.coverage-worker]`,
-  `[.write-back-bench]`, `[.vram-stress]`, `[.mkw-filter-capture]`.
+  `[.write-back-bench]`, `[.vram-stress]`, `[.mkw-filter-capture]`,
+  `[.bc-encode-bench]`, `[.dynarmic-fast-svc-bench]`.
 - Test target: `tests`; CTest registers one test named `tests`.
 - Cache isolation test: `src/tests/common/test_shader_cache_isolation.cpp`
   tagged `[test-cache-isolation]`.
@@ -89,7 +106,7 @@ loader and driver visibility.
 
 ```sh
 ninja -C build -j"$(nproc)" tests
-.claude/skills/verify-eglantine-nvn/scripts/nvn-doctor.sh
+python3 .claude/skills/verify-eglantine-nvn/scripts/nvn-verify.py doctor
 ./build/bin/tests --list-tests "[nvn]"
 ./build/bin/tests --list-tags
 ./build/bin/tests "[nvn]"
@@ -147,9 +164,11 @@ List capability-gated tests before running:
 
 | Item | Status | Detail |
 | --- | --- | --- |
-| Device selection | `gap` | Every GPU helper takes `devices[0]`; a second local GPU (for example an AMD iGPU next to an NVIDIA card) is never tested |
-| Shared fixture | `gap` | Headless Vulkan helpers are repeated in `compute_vulkan.cpp`, `memory.cpp`, `pipeline_cache.cpp`, `vulkan.cpp`, `draw.cpp`, `indirect.cpp`, `astc_bc.cpp`, `gpu_profile.cpp`, `write_back.cpp`, `untile_gpu.cpp`, `astc_gpu.cpp`, `ampere_exec.h` |
-| Skip accounting | `gap` | 232 `SKIP("no Vulkan device")` sites; Catch2 exits 0 on skips; no structured skip reasons or device report |
+| Device selection | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO | the shared fixture selects device index, case-insensitive `deviceName` substring or `vendor:0x...` through `EDEN_TEST_VK_DEVICE`; every GPU test file uses it; `grep -rn "devices\[0\]\|EnumeratePhysicalDevices" src/tests/nvn` matches only `vulkan_fixture.cpp` |
+| Shared fixture | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO | all NVN GPU tests use `src/tests/nvn/vulkan_fixture.*`; `HeadlessVulkanOptions` exposes `nvn_hle`, `graphics_path` and `nvn_pipeline_library`, applied before device creation and restored when the device is destroyed. A plain `[nvn]` run on RTX 4070 SUPER skips only `names.txt`, `EDEN_TEST_BC_ENCODER_BASE_SPV` and `EDEN_NX2_TEST_FILTER_*` |
+| Skip accounting | `gap` | partially done: 232 `SKIP("no Vulkan device")` sites; all GPU files honor `EDEN_TEST_REQUIRE_GPU=1` and can write `EDEN_TEST_VK_REPORT` plus the `nvn-test-device` stderr line; Catch2 still exits 0 on skips |
+| Buffer device address in tests | `verified` on RTX 4070 SUPER; `skipped` split raw import on RADV RAPHAEL_MENDOCINO | `Vulkan::Device` enables `VK_KHR_buffer_device_address` and `VK_EXT_external_memory_host` only when `Settings::ResolveNvnHle().hle` is true. The fixture `.nvn_hle = true` option opts in tests that need raw-global, BDA or host import, so a plain `[nvn]` run executes all 16 formerly skipped cases (8 raw-global, 5 pool mirror, 2 storage VRAM pool-size, 1 split raw import) without an environment variable. All pass on the RTX 4070 SUPER; RADV RAPHAEL_MENDOCINO reports host import unavailable, so the split raw import case skips there. The chunked-pool import test is `[!shouldfail]`; see `vulkan-memory-textures.md` |
+| Host import on Linux AMD | `skipped` on RADV RAPHAEL_MENDOCINO | amdgpu host-pointer import accepts only anonymous memory; `Common::HostMemory` maps guest memory from a memfd, so RADV returns `VK_ERROR_INVALID_EXTERNAL_HANDLE`, the context disables host import, and CPU pools use device-local mirrors. Two split-import tests and the chunk-import test skip there by design. NVIDIA imports both kinds |
 | Default paths | `cpu-only` | `raw_global.cpp` finds `spirv-val` on `PATH` and warns when it is missing; `compute_census.cpp` uses `EDEN_NVN_RESULTS_DIR` (default: system temp); `types.cpp` reads only `EDEN_NVN_NAMES`. `shaders_coverage.cpp` keeps its Windows paths because its cleanup is guarded to them |
 | Platform-only tests | `skipped` off their platform | `[.coverage]` needs Windows process APIs; Dynarmic scalar SVC tests in `bridge.cpp` are x86_64-only |
 
@@ -158,8 +177,9 @@ List capability-gated tests before running:
 - There is no committed per-vendor CI test report or machine-readable skip
   database. Feature files describe gates in source; actual status requires a
   recorded run.
-- GPU tests pick the first physical device and do not let the user select a
-  vendor or device through the test binary.
+- No hosted GPU runner exists; every device needs its own recorded run. The
+  RADV RAPHAEL_MENDOCINO run currently shows three non-host-import failures in
+  `astc_bc.cpp` and `memory.cpp`, recorded in `vulkan-memory-textures.md`.
 - macOS/Android cannot be fully represented by desktop Catch2 runs; Android
   disables tests and macOS capability skips hide some paths.
 - The hidden coverage/census tests depend on external shader data and Windows
@@ -169,9 +189,11 @@ List capability-gated tests before running:
 
 ## Evidence
 
-Use `run-nvn-test.sh` to capture `command.txt`, `environment.txt`, `test.log`
+Use `nvn-verify.py test` to capture `command.txt`, `environment.txt`, `test.log`
 and `exit-code` under `/tmp/eglantine-nvn-run/evidence` or another directory
-outside the checkout. Include the doctor output, OS/architecture, compiler,
-configure options, GPU device/driver/API version, tag expression, explicit
-hidden tags, and every SKIP line. Keep live game checks bounded and separate
-from automated test evidence.
+outside the checkout. Use `nvn-verify.py all-devices` to exercise every device
+reported by `vulkaninfo --summary`, keeping one run directory and
+`evidence/device-report.json` per device. Include the doctor output,
+OS/architecture, compiler, configure options, GPU device/driver/API version,
+tag expression, explicit hidden tags, and every SKIP line. Keep live game
+checks bounded and separate from automated test evidence.

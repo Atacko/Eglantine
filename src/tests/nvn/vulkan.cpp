@@ -38,11 +38,10 @@
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
 #include "video_core/textures/decoders.h"
 #include "video_core/vulkan_common/vulkan_device.h"
-#include "video_core/vulkan_common/vulkan_instance.h"
-#include "video_core/vulkan_common/vulkan_library.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/vulkan_common/vma.h"
+#include "tests/nvn/vulkan_fixture.h"
 
 #ifdef _WIN32
 #include <psapi.h>
@@ -53,7 +52,8 @@ namespace {
 namespace VC = VideoCommon::Nvn;
 using namespace Common::Literals;
 using namespace std::chrono_literals;
-
+using NvnTest::HeadlessVulkan;
+using NvnTest::MakeHeadlessVulkan;
 
 class FakeMemory final : public VC::GuestMemory {
 public:
@@ -186,40 +186,6 @@ VC::Submission MakeSubmission(u64 seq, u32 queue, std::vector<u64> list,
     return submission;
 }
 
-
-struct HeadlessVulkan {
-    std::shared_ptr<Common::DynamicLibrary> library;
-    std::unique_ptr<Vulkan::vk::InstanceDispatch> dld;
-    Vulkan::vk::Instance instance;
-    std::unique_ptr<Vulkan::Device> device;
-    std::mutex submit_mutex;
-};
-
-std::unique_ptr<HeadlessVulkan> MakeHeadlessVulkan() {
-    try {
-        auto result = std::make_unique<HeadlessVulkan>();
-        result->library = Vulkan::OpenLibrary(nullptr);
-        if (!result->library) {
-            return nullptr;
-        }
-        result->dld = std::make_unique<Vulkan::vk::InstanceDispatch>();
-        result->instance = Vulkan::CreateInstance(*result->library, *result->dld,
-                                                  VK_API_VERSION_1_1,
-                                                  Core::Frontend::WindowSystemType::Headless, false);
-        const std::vector<VkPhysicalDevice> devices = result->instance.EnumeratePhysicalDevices();
-        if (devices.empty()) {
-            return nullptr;
-        }
-        result->device = std::make_unique<Vulkan::Device>(
-            *result->instance, Vulkan::vk::PhysicalDevice(devices[0], *result->dld),
-            VK_NULL_HANDLE, *result->dld);
-        return result;
-    } catch (const Vulkan::vk::Exception&) {
-        return nullptr;
-    } catch (const std::exception&) {
-        return nullptr;
-    }
-}
 
 constexpr u64 POOL_CPU_NO_ACCESS = 1;
 constexpr u64 POOL_CPU_CACHED = 4;
@@ -816,7 +782,7 @@ TEST_CASE("NVN Vulkan: MakeResident brings committed pages in and skips the othe
 #endif
 
 TEST_CASE("NVN Vulkan: clear a texture and copy it to a buffer", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -829,7 +795,7 @@ TEST_CASE("NVN Vulkan: clear a texture and copy it to a buffer", "[nvn]") {
 }
 
 TEST_CASE("NVN Vulkan: buffer copy, second queue waits for the first queue's fence", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -845,7 +811,7 @@ TEST_CASE("NVN Vulkan: buffer copy, second queue waits for the first queue's fen
 }
 
 TEST_CASE("NVN Vulkan: host pointer import probe on Common::HostMemory", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -907,8 +873,9 @@ TEST_CASE("NVN Vulkan: host pointer import probe on Common::HostMemory", "[nvn]"
     REQUIRE(stats.pools_imported + stats.pools_mirrored == 1);
 }
 
-TEST_CASE("NVN Vulkan: pools in one guest region share one chunk import", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+TEST_CASE("NVN Vulkan: pools in one 16 MiB window share a chunk; a pool across its end imports alone",
+          "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -951,12 +918,14 @@ TEST_CASE("NVN Vulkan: pools in one guest region share one chunk import", "[nvn]
     Describe(stats, "chunked pools");
     REQUIRE(stats.ops_failed == 0);
     REQUIRE(stats.pools_imported + stats.pools_mirrored == 3);
-    if (stats.pools_imported == 3) {
-        const std::string state = context.DescribeState();
-        WARN("[nvn] " << state);
-        REQUIRE(state.find("imports(n/ms/MB)=1/") != std::string::npos);
-        REQUIRE(state.find("pools_in_chunks=3") != std::string::npos);
+    if (stats.pools_imported != 3) {
+        SKIP("the device could not import the guest pools");
     }
+    const std::string state = context.DescribeState();
+    WARN("[nvn] " << state);
+    REQUIRE(state.find("imports(n/ms/MB)=2/") != std::string::npos);
+    REQUIRE(state.find("pools_in_chunks=2") != std::string::npos);
+    REQUIRE(state.find("import_fallbacks=1") != std::string::npos);
 }
 
 TEST_CASE("NVN Vulkan: a buffer read from a GPU-only pool sees the guest bytes", "[nvn]") {
@@ -1057,7 +1026,7 @@ TEST_CASE("NVN Vulkan: pools backed in the background see bytes the game wrote l
 }
 
 TEST_CASE("NVN Vulkan: submissions on one queue are ordered after each other", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -1070,7 +1039,7 @@ TEST_CASE("NVN Vulkan: submissions on one queue are ordered after each other", "
 }
 
 TEST_CASE("NVN Vulkan: a texture in a GPU-only pool gets its guest contents", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -1091,7 +1060,7 @@ TEST_CASE("NVN Vulkan: a fence nobody submits releases its waiter under load", "
 }
 
 TEST_CASE("NVN Vulkan: DK's two-queue event ping-pong runs in dependency order", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -1548,7 +1517,7 @@ void RunLinearTextureWriteback(HeadlessVulkan& vulkan, bool allow_import) {
 
 TEST_CASE("NVN Vulkan: GPU writes to linear textures in CPU-readable pools write back to guest memory",
           "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }

@@ -57,6 +57,9 @@ public:
 
     void ClearBackingRegion(size_t physical_offset, size_t length, u32 fill_value);
 
+    bool PinHostRange(const void* host, size_t length);
+    void UnpinHostRange(const void* host, size_t length);
+
     ColdHintAction HintCold(size_t physical_offset, size_t length,
                             std::optional<size_t> virtual_offset) const;
     void MarkUsed(size_t physical_offset, size_t length);
@@ -111,6 +114,13 @@ private:
     std::unique_ptr<std::atomic<u8>[]> granules;
     size_t num_granules{};
     bool fallback_buffer{false};
+
+    class PinState;
+    void PinBackingRange(size_t physical_offset, size_t length);
+    void UnpinBackingRange(size_t physical_offset, size_t length);
+    [[nodiscard]] bool IsBackingPinned(size_t begin, size_t end);
+
+    std::unique_ptr<PinState> pin_state;
 };
 
 }

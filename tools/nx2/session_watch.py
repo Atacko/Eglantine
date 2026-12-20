@@ -14,6 +14,7 @@ output can be followed by a person or an agent.
 Read-only except for two opt-outs: pausing on guest corruption (--no-pause) and IPC tracing
 (--ipc-prefix, off by default). Nothing is written to the emulator otherwise.
 """
+
 import argparse
 import collections
 import json
@@ -59,13 +60,17 @@ class Watcher:
         self.run = None
         self.timeline = open(self.out / "timeline.jsonl", "a", buffering=1)
         self.status_log = open(self.out / "status.jsonl", "a", buffering=1)
-        self.symbols = Path(args.symbols) if args.symbols else self.out.parent / "symbols"
+        self.symbols = (
+            Path(args.symbols) if args.symbols else self.out.parent / "symbols"
+        )
 
     def say(self, text):
         print(time.strftime("%H:%M:%S ") + text, flush=True)
 
     def request(self, path, timeout, body=None, sid=None):
-        req = urllib.request.Request(self.url + path, data=body, method="POST" if body else "GET")
+        req = urllib.request.Request(
+            self.url + path, data=body, method="POST" if body else "GET"
+        )
         if TOKEN:
             req.add_header("Authorization", "Bearer " + TOKEN)
         if body is not None:
@@ -82,13 +87,30 @@ class Watcher:
     def tool(self, name, args=None):
         for attempt in range(2):
             if not self.sid:
-                self.sid, _ = self.rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-                                        "params": {"protocolVersion": "2025-06-18",
-                                                   "clientInfo": {"name": "session_watch"}}})
-                self.rpc({"jsonrpc": "2.0", "method": "notifications/initialized"}, self.sid)
+                self.sid, _ = self.rpc(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {
+                            "protocolVersion": "2025-06-18",
+                            "clientInfo": {"name": "session_watch"},
+                        },
+                    }
+                )
+                self.rpc(
+                    {"jsonrpc": "2.0", "method": "notifications/initialized"}, self.sid
+                )
             try:
-                _, text = self.rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                                    "params": {"name": name, "arguments": args or {}}}, self.sid)
+                _, text = self.rpc(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "tools/call",
+                        "params": {"name": name, "arguments": args or {}},
+                    },
+                    self.sid,
+                )
                 return json.loads(text)
             except urllib.error.HTTPError as e:
                 if e.code not in (400, 404) or attempt:
@@ -98,8 +120,17 @@ class Watcher:
     def flush_run(self):
         run = self.run
         if run and run[2] != run[4]:
-            self.timeline.write(json.dumps({"run_of": run[1]["seq"], "seq_last": run[3],
-                                            "n": run[2], "t": round(run[5], 3)}) + "\n")
+            self.timeline.write(
+                json.dumps(
+                    {
+                        "run_of": run[1]["seq"],
+                        "seq_last": run[3],
+                        "n": run[2],
+                        "t": round(run[5], 3),
+                    }
+                )
+                + "\n"
+            )
             run[4] = run[2]
 
     def record(self, e):
@@ -137,8 +168,12 @@ class Watcher:
 
     def flush_ipc(self):
         if self.ipc_counts:
-            self.timeline.write(json.dumps({"t": round(time.time(), 3),
-                                            "ipc_per_2s": dict(self.ipc_counts)}) + "\n")
+            self.timeline.write(
+                json.dumps(
+                    {"t": round(time.time(), 3), "ipc_per_2s": dict(self.ipc_counts)}
+                )
+                + "\n"
+            )
             self.ipc_counts.clear()
 
     def ticker(self):
@@ -159,7 +194,10 @@ class Watcher:
             while q and now - q[0] > 1.0:
                 q.popleft()
             if len(q) >= UNMAPPED_BURST:
-                self.fire("guest-corruption", f"{len(q)} unmapped accesses in 1 s, latest: {msg}")
+                self.fire(
+                    "guest-corruption",
+                    f"{len(q)} unmapped accesses in 1 s, latest: {msg}",
+                )
         elif "Unhandled SIGSEGV" in msg or "Unhandled SIGBUS" in msg:
             self.fire("host-fault", msg)
         elif DEVICE_LOSS.search(msg):
@@ -202,7 +240,9 @@ class Watcher:
             self.tool("acquire_control", {"label": "session_watch", "ttl_s": 60})
             self.tool("pause")
             self.tool("release_control")
-            self.say("emulator paused for inspection (resume with the MCP 'resume' tool)")
+            self.say(
+                "emulator paused for inspection (resume with the MCP 'resume' tool)"
+            )
         except (OSError, ValueError) as e:
             self.say(f"could not pause: {e}")
 
@@ -220,7 +260,9 @@ class Watcher:
                     self.on_up()
                 if time.time() - last_sample >= 5:
                     last_sample = time.time()
-                    self.status_log.write(json.dumps({"t": round(last_sample, 3), **status}) + "\n")
+                    self.status_log.write(
+                        json.dumps({"t": round(last_sample, 3), **status}) + "\n"
+                    )
             except (OSError, ValueError):
                 misses += 1
                 if self.up and misses >= 3:
@@ -229,9 +271,12 @@ class Watcher:
             self.stop.wait(2)
 
     def on_up(self):
-        for call in (("mark", {"label": "session_watch attached"}),
-                     ("ipc_trace", {"enable": True, "service_prefix": self.a.ipc_prefix})
-                     if self.a.ipc_prefix else None):
+        for call in (
+            ("mark", {"label": "session_watch attached"}),
+            ("ipc_trace", {"enable": True, "service_prefix": self.a.ipc_prefix})
+            if self.a.ipc_prefix
+            else None,
+        ):
             if call:
                 try:
                     self.tool(*call)
@@ -239,16 +284,25 @@ class Watcher:
                     self.say(f"{call[0]} failed: {e}")
 
     def new_dumps(self):
-        return sorted(p for p in Path(self.a.crash_dir).glob("*.dmp")
-                      if p.stat().st_mtime >= self.started)
+        return sorted(
+            p
+            for p in Path(self.a.crash_dir).glob("*.dmp")
+            if p.stat().st_mtime >= self.started
+        )
 
     def stackwalk(self, dump):
         exe = shutil.which("minidump_stackwalk")
         if not exe:
             return "minidump_stackwalk not installed"
-        r = subprocess.run([exe, str(dump), str(self.symbols)], capture_output=True, text=True,
-                           timeout=180)
-        (self.out / "stackwalk.txt").write_text(r.stdout + "\n--- stderr (tail) ---\n" + r.stderr[-2000:])
+        r = subprocess.run(
+            [exe, str(dump), str(self.symbols)],
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        (self.out / "stackwalk.txt").write_text(
+            r.stdout + "\n--- stderr (tail) ---\n" + r.stderr[-2000:]
+        )
         lines, frames, crashed = r.stdout.splitlines(), [], False
         head = [x for x in lines if x.startswith(("Crash reason", "Crash address"))]
         for x in lines:
@@ -258,7 +312,9 @@ class Watcher:
                 frames.append(x.rstrip())
             elif crashed and not x.strip():
                 break
-        return "\n".join(head + frames[:25]) or "no crashed thread found in the stackwalk"
+        return (
+            "\n".join(head + frames[:25]) or "no crashed thread found in the stackwalk"
+        )
 
     def symbolize(self, trace):
         """Resolve `#NN module+0xoffset symbol [addr]` frames from crashtrace.so with addr2line."""
@@ -273,9 +329,20 @@ class Watcher:
         for module, items in by_module.items():
             if not (addr2line and Path(module).is_file()):
                 continue
-            r = subprocess.run([addr2line, "-f", "-C", "-p", "-e", module,
-                                *(hex(off - 1) for _, off in items)],
-                               capture_output=True, text=True, timeout=180)
+            r = subprocess.run(
+                [
+                    addr2line,
+                    "-f",
+                    "-C",
+                    "-p",
+                    "-e",
+                    module,
+                    *(hex(off - 1) for _, off in items),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
             for (i, _), resolved in zip(items, r.stdout.splitlines()):
                 if not resolved.startswith("??"):
                     lines[i] = f"{lines[i].strip()}  =>  {resolved}"
@@ -296,38 +363,79 @@ class Watcher:
             if dumps:
                 break
             time.sleep(1)
-        report = [f"# Post-mortem {time.strftime('%Y-%m-%d %H:%M:%S')}", "",
-                  f"Last status: `{json.dumps(self.last_status)[:400]}`", "", "## Triggers"]
+        report = [
+            f"# Post-mortem {time.strftime('%Y-%m-%d %H:%M:%S')}",
+            "",
+            f"Last status: `{json.dumps(self.last_status)[:400]}`",
+            "",
+            "## Triggers",
+        ]
         report += [f"- {t} {r}: {d[:200]}" for t, r, d in self.fired] or ["- none"]
         report += ["", "## Minidump"]
         if dumps:
             dump = dumps[-1]
             shutil.copy2(dump, self.out / dump.name)
-            report += [f"`{dump}` ({dump.stat().st_size // 1024} KiB)", "```", self.stackwalk(dump), "```"]
+            report += [
+                f"`{dump}` ({dump.stat().st_size // 1024} KiB)",
+                "```",
+                self.stackwalk(dump),
+                "```",
+            ]
         else:
-            report.append("none written (crash handler off, or the process exited normally)")
+            report.append(
+                "none written (crash handler off, or the process exited normally)"
+            )
         trace = self.out / "crashtrace.txt"
         if trace.is_file():
-            report += ["", "## Crash trace (faulting thread)", "```",
-                       self.symbolize(trace.read_text(errors="replace")), "```"]
+            report += [
+                "",
+                "## Crash trace (faulting thread)",
+                "```",
+                self.symbolize(trace.read_text(errors="replace")),
+                "```",
+            ]
         err = self.out / "stderr.txt"
         if err.is_file():
-            report += ["", "## stderr (tail)", "```",
-                       *err.read_text(errors="replace").splitlines()[-25:], "```"]
+            report += [
+                "",
+                "## stderr (tail)",
+                "```",
+                *err.read_text(errors="replace").splitlines()[-25:],
+                "```",
+            ]
         try:
-            shutil.copy2(self.a.log, self.out / "eden_log.txt")
+            shutil.copy2(self.a.log, self.out / "eglantine_log.txt")
         except OSError:
             pass
-        j = subprocess.run(["journalctl", "--since", f"@{int(self.started)}", "--no-pager"],
-                           capture_output=True, text=True).stdout
-        hits = [x for x in j.splitlines()
-                if re.search(r"eglantine.*(segfault|trap)|\(eglantine\).*terminated abnormally", x)]
-        report += ["", "## Kernel / systemd", "```",
-                   *(hits[-5:] or ["no crash line in the journal"]), "```",
-                   "", "## Last log events", "```"]
-        report += [f"{e['seq']} [{e['kind']}] {e['source']}: {e['msg'][:160]}" for e in recent]
+        j = subprocess.run(
+            ["journalctl", "--since", f"@{int(self.started)}", "--no-pager"],
+            capture_output=True,
+            text=True,
+        ).stdout
+        hits = [
+            x
+            for x in j.splitlines()
+            if re.search(
+                r"eglantine.*(segfault|trap)|\(eglantine\).*terminated abnormally", x
+            )
+        ]
+        report += [
+            "",
+            "## Kernel / systemd",
+            "```",
+            *(hits[-5:] or ["no crash line in the journal"]),
+            "```",
+            "",
+            "## Last log events",
+            "```",
+        ]
+        report += [
+            f"{e['seq']} [{e['kind']}] {e['source']}: {e['msg'][:160]}" for e in recent
+        ]
         report += ["```", "", "## Last IPC calls (full list in ipc-tail.jsonl)", "```"]
-        report += [f"{e['seq']} {e['msg'].split(' req [')[0][:150]}" for e in ipc_tail[-15:]]
+        report += [
+            f"{e['seq']} {e['msg'].split(' req [')[0][:150]}" for e in ipc_tail[-15:]
+        ]
         report.append("```")
         path = self.out / "POSTMORTEM.md"
         path.write_text("\n".join(report) + "\n")
@@ -364,13 +472,20 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", required=True, help="session directory for all evidence")
     ap.add_argument("--url", default="http://127.0.0.1:6544")
-    ap.add_argument("--binary", help="emulator binary, to generate symbols for minidumps")
+    ap.add_argument(
+        "--binary", help="emulator binary, to generate symbols for minidumps"
+    )
     ap.add_argument("--symbols", help="symbol store (default: next to --out)")
     ap.add_argument("--crash-dir", default=str(DATA / "crash_dumps"))
-    ap.add_argument("--log", default=str(DATA / "log" / "eden_log.txt"))
-    ap.add_argument("--no-pause", action="store_true",
-                    help="do not pause the emulator when guest memory corruption is detected")
-    ap.add_argument("--ipc-prefix", help="enable IPC tracing for services with this prefix")
+    ap.add_argument("--log", default=str(DATA / "log" / "eglantine_log.txt"))
+    ap.add_argument(
+        "--no-pause",
+        action="store_true",
+        help="do not pause the emulator when guest memory corruption is detected",
+    )
+    ap.add_argument(
+        "--ipc-prefix", help="enable IPC tracing for services with this prefix"
+    )
     Watcher(ap.parse_args()).run_forever()
 
 

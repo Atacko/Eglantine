@@ -89,7 +89,9 @@ private:
 
     StagingBufferRef GetStreamBuffer(size_t size);
 
-    bool AreRegionsActive(size_t region_begin, size_t region_end) const;
+    bool AreRegionsActive(size_t region_begin, size_t region_end);
+    void RefreshActiveRegions();
+    void MarkRegions(size_t region_begin, size_t region_end, u64 tick);
 
     StagingBufferRef GetStagingBuffer(size_t size, MemoryUsage usage, bool deferred = false);
 
@@ -121,6 +123,8 @@ private:
     size_t used_iterator = 0;
     size_t free_iterator = 0;
     std::array<u64, NUM_SYNCS> sync_ticks{};
+    u64 cached_gpu_tick{~u64{0}};
+    u32 active_regions{};
 
     StagingBuffersCache device_local_cache;
     StagingBuffersCache upload_cache;

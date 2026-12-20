@@ -59,12 +59,39 @@ The configured test build in this checkout sets `BUILD_TESTING=ON` and
 `YUZU_TESTS=OFF`, so the desktop `tests` target is not part of an Android
 package.
 
+## Run with NVN HLE device features
+
+`Vulkan::Device` enables buffer device address and host memory import only
+when NVN HLE resolves on. The shared fixture's `HeadlessVulkanOptions` lets a
+test choose `nvn_hle`, `graphics_path` and `nvn_pipeline_library` without the
+environment variable; the fixture saves and restores those settings and
+`EDEN_NX2_NVN_HLE` around the device lifetime. Tests that need raw-global,
+buffer device address or host import pass `.nvn_hle = true`, so a plain run
+covers them; the GPL emulated-path test pins `.graphics_path = Emulated`.
+
+Run both modes and report each:
+
+```sh
+./build/bin/tests "[nvn]"
+EDEN_NX2_NVN_HLE=1 ./build/bin/tests "[nvn]"
+```
+
+## Linux and Windows
+
+The helper `.claude/skills/verify-eglantine-nvn/scripts/nvn-verify.py` is plain Python 3 and runs the same on
+both. Call it with `python3` on Linux and `py -3` on Windows. Commands below use
+Linux paths. On Windows the test binary is `build\bin\tests.exe`, `vulkaninfo`
+comes with the Vulkan SDK or the GPU driver, and the default evidence folder is
+`%TEMP%` instead of `/tmp`. `EDEN_TEST_VK_DEVICE` and the tag expressions are the
+same. In PowerShell, set variables with `$env:EDEN_TEST_VK_DEVICE = "1"` and quote
+tag expressions: `.\build\bin\tests.exe "[nvn][bridge]"`.
+
 ## Doctor
 
 Run the read-only doctor before a verification run:
 
 ```sh
-.claude/skills/verify-eglantine-nvn/scripts/nvn-doctor.sh
+python3 .claude/skills/verify-eglantine-nvn/scripts/nvn-verify.py doctor
 ```
 
 It reports the repository head, configure options, test binary presence,
@@ -112,7 +139,22 @@ is named explicitly:
 ./build/bin/tests "[.coverage]"
 ./build/bin/tests "[.coverage-worker]"
 ./build/bin/tests "[.write-back-bench]"
+./build/bin/tests "[.bc-encode-bench]"
 ```
+
+Run a tag expression on every Vulkan device reported by `vulkaninfo --summary`:
+
+```sh
+python3 .claude/skills/verify-eglantine-nvn/scripts/nvn-verify.py all-devices "[nvn][pass_state]"
+```
+
+`all-devices` creates a separate run directory per `GPU<n>`, runs the `test`
+command with `EDEN_TEST_VK_DEVICE=<n>` and `EDEN_TEST_VK_REPORT` set
+to that run's `evidence/device-report.json`, writes a fallback report from
+`vulkaninfo` when the fixture was not invoked, prints a per-device
+status/skip summary, and exits non-zero if any device fails. Pass
+`--run-dir DIR` to choose the parent directory; otherwise it uses a
+new folder in the system temporary directory.
 
 `ctest` registers the single `tests` executable, not per-tag tests:
 
@@ -121,14 +163,14 @@ ctest --test-dir build --output-on-failure
 ctest --test-dir build -R '^tests$' --output-on-failure
 ```
 
-Use the wrapper for a logged run under `/tmp`:
+Use the `test` command for a logged run in the system temporary directory:
 
 ```sh
-.claude/skills/verify-eglantine-nvn/scripts/run-nvn-test.sh "[nvn][bridge]"
+python3 .claude/skills/verify-eglantine-nvn/scripts/nvn-verify.py test "[nvn][bridge]"
 ```
 
-The wrapper writes `command.txt`, `environment.txt`, `test.log`, and
-`exit-code` under `$EGLANTINE_NVN_RUN_DIR/evidence` and returns the test exit
+It writes `command.txt`, `environment.txt`, `test.log`, `exit-code` and
+`skips.txt` under `$EGLANTINE_NVN_RUN_DIR/evidence` and returns the test exit
 status. The test executable creates and removes its own private shader-cache
 directory, ignores an inherited `EDEN_NX2_NVN_CACHE_DIR` while
 `src/tests/main.cpp` owns the process, and uses existing tests' explicit cache
@@ -142,18 +184,18 @@ GPU device and driver, Vulkan API version, relevant enabled or missing
 features, exit status, Catch2 pass/fail/skip summary, and the log. Record SKIP
 results separately. A skipped GPU test is not verified coverage.
 
-The tests that call `SKIP("no Vulkan device")` choose the first physical device
-returned by their headless Vulkan instance. A machine can therefore have a
-Vulkan device and still skip a test when a capability is absent, for example
-mesh shaders, host query reset, push descriptors, conditional rendering,
-graphics pipeline library, vertex input dynamic state, external memory host,
-buffer device address, 64-bit shader integers, sparse residency, native BC
-formats, ASTC/BC GPU encoders, or a bindless texture table. `tests` returns
-success for skipped tests. Read the summary line and per-test SKIP text before
-claiming a feature passed.
+All GPU-backed NVN tests use the shared fixture, honor `EDEN_TEST_VK_DEVICE`,
+and fail on an explicit selector that matches no device. A machine can
+therefore have a Vulkan device and still skip a test when a capability is
+absent, for example mesh shaders, host query reset, push descriptors,
+conditional rendering, graphics pipeline library, vertex input dynamic state,
+external memory host, buffer device address, 64-bit shader integers, sparse
+residency, native BC formats, ASTC/BC GPU encoders, or a bindless texture
+table. `tests` returns success for skipped tests. Read the summary line and
+per-test SKIP text before claiming a feature passed.
 
-Evidence belongs outside the repository, by default under
-`/tmp/eglantine-nvn-run/evidence`. Do not write logs, dumps or shader caches
+Evidence belongs outside the repository, by default under the system temporary
+directory (`/tmp` on Linux, `%TEMP%` on Windows). Do not write logs, dumps or shader caches
 into the checkout. Do not start or stop an emulator the user launched. If a
 live game check is required, use the bounded `nx2-lab-automation` workflow
 with `tools/nx2/lab_ctl.py` and stop only the instance started for the run.
@@ -167,9 +209,26 @@ says nothing about the other. Linux is the primary platform; a developer on
 Windows (Visual Studio LLVM `clang-cl`) or macOS (MoltenVK) runs the same
 skill there and records the result the same way.
 
-Until the tests can select a device, the headless helpers take
-`devices[0]` (on a typical NVIDIA + RADV laptop, the NVIDIA card). Record that
-limit with the run, and list every device the doctor prints.
+The shared headless Vulkan fixture in `src/tests/nvn/vulkan_fixture.*`
+selects the device through environment variables:
+
+- `EDEN_TEST_VK_DEVICE`: unset selects index 0. A decimal index (for example
+  `1`), a case-insensitive `deviceName` substring (`radv`, `nvidia`), or
+  `vendor:0x10de` / `vendor:0x1002` selects a matching device. An explicit
+  selector that matches no device fails the test instead of skipping it.
+- `EDEN_TEST_REQUIRE_GPU=1`: turns a missing Vulkan device into a test failure
+  instead of `SKIP`.
+- `EDEN_TEST_VK_REPORT`: path of a JSON report written once per process when
+  the fixture first creates a device. It contains `deviceName`, `vendorID`,
+  `deviceID`, `driverName`, `driverInfo`, `apiVersion`, `driverVersion` and
+  `enabledDeviceExtensions`. Nothing is written when the variable is unset.
+  The fixture also prints one stderr line:
+  `nvn-test-device: <name> (<driverName> <driverInfo>)`.
+
+Every NVN GPU test file uses the shared fixture; only
+`src/tests/nvn/vulkan_fixture.cpp` enumerates physical devices or indexes
+`devices[0]`. `HeadlessVulkanOptions` carries the per-test device options
+(`nvn_hle`, `graphics_path`, `nvn_pipeline_library`).
 
 | Platform | Notes |
 | --- | --- |
@@ -195,6 +254,8 @@ GPU and vendor notes:
 Settings and environment variables that change what is exercised:
 
 - `EDEN_NX2_NVN_HLE`: overrides `graphics_path`; any value except `0` enables HLE.
+  The shared fixture saves, clears and restores it for tests that pass an
+  explicit `nvn_hle` or `graphics_path` option.
 - `graphics_path`: default `Emulated`; `Hle` selects VTX-HLE for Switch 2 programs.
 - `EDEN_NX2_NVN_UBO_SNAPSHOT`, `EDEN_NX2_TRY_BARRIER_MERGE`,
   `EDEN_NX2_TRY_DISPATCH_ORDER`, `EDEN_NX2_NVN_GPU_PROFILE`,
@@ -210,6 +271,9 @@ Settings and environment variables that change what is exercised:
   one on `PATH`, `none` disables validation. A missing tool prints a warning.
 - `EDEN_NVN_RESULTS_DIR`: input and output root for `[.compute-census]`;
   defaults to `eglantine-nvn-results` under the system temp directory.
+- `EDEN_TEST_VK_DEVICE`, `EDEN_TEST_REQUIRE_GPU`, `EDEN_TEST_VK_REPORT`:
+  device selection, required-GPU failure and device report for the shared
+  headless Vulkan fixture; see "Local hardware is the reference".
 - `EDEN_NVN_NAMES`: `NVN function table matches names.txt` skips when the
   names file is absent.
 
@@ -229,7 +293,7 @@ When you add, rename or delete a test under `src/tests/nvn/`:
 3. If the test introduces a capability skip or environment variable, update the
    prerequisites and GPU notes in the feature file, `platform-capabilities.md`
    and the platform table above when it affects a platform or vendor.
-4. Re-run `.claude/skills/verify-eglantine-nvn/scripts/nvn-doctor.sh` and the
+4. Re-run `python3 .claude/skills/verify-eglantine-nvn/scripts/nvn-verify.py doctor` and the
    focused tag command, then update the developer page
    `docs/developer/nvn-verification.mdx` if commands, paths or status changed.
 5. Run `python3 -I tools/comment-lint.py --check` and `git diff --check`.
@@ -241,15 +305,22 @@ have actually checked.
 
 ## Helpers
 
-Executable helpers under `.claude/skills/verify-eglantine-nvn/scripts/`:
+One helper for Linux and Windows, `.claude/skills/verify-eglantine-nvn/scripts/nvn-verify.py`:
 
 ```sh
-.claude/skills/verify-eglantine-nvn/scripts/nvn-doctor.sh [--run-dir DIR]
-.claude/skills/verify-eglantine-nvn/scripts/run-nvn-test.sh [--run-dir DIR] <tag-expression> [Catch2 args...]
+python3 .claude/skills/verify-eglantine-nvn/scripts/nvn-verify.py doctor [--run-dir DIR]
+python3 .claude/skills/verify-eglantine-nvn/scripts/nvn-verify.py test [--run-dir DIR] <tag-expression> [Catch2 args...]
+python3 .claude/skills/verify-eglantine-nvn/scripts/nvn-verify.py all-devices [--run-dir DIR] <tag-expression> [Catch2 args...]
 ```
 
-`nvn-doctor.sh` is read-only. `run-nvn-test.sh` creates
-`$EGLANTINE_NVN_RUN_DIR` (default `/tmp/eglantine-nvn-run`), captures the
-environment and command, tees output to `evidence/test.log`, writes
-`evidence/exit-code`, and preserves evidence for review. It never starts or
-stops an emulator process.
+`doctor` is read-only. `test` uses `--run-dir`, else `$EGLANTINE_NVN_RUN_DIR`,
+else a new temporary folder. It records the environment and command, copies
+output to `evidence/test.log`, writes `evidence/exit-code` and
+`evidence/skips.txt`, and keeps the evidence for review. `all-devices` runs `test`
+once per `GPU<n>` from `vulkaninfo --summary` with `EDEN_TEST_VK_DEVICE=<n>` and a
+per-device `evidence/device-report.json`, then prints each device's status and
+skip count. The helper never starts or stops an emulator process.
+
+Amberlith runs (graphics on the emulated GPU, NVN on VTX-HLE) use the
+`amberlith-testing` skill and its `run-amberlith.py`, which holds the
+memory rules for every emulator run.

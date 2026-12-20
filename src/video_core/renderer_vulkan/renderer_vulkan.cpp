@@ -261,12 +261,13 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
     };
 
     RenderAppletCaptureLayer(framebuffers);
+    RenderScreenshot(framebuffers);
 
     if (!render_window.IsShown()) {
+        rasterizer.ServiceNx2DebugRequests();
         return;
     }
 
-    RenderScreenshot(framebuffers);
     Frame* frame = present_manager.GetRenderFrame();
     frame->is_generated = false;
     frame->generation_index = 0;
@@ -359,7 +360,7 @@ vk::Buffer RendererVulkan::RenderToBuffer(std::span<const Tegra::FramebufferConf
 }
 
 void RendererVulkan::RenderScreenshot(std::span<const Tegra::FramebufferConfig> framebuffers) {
-    if (!renderer_settings.ClaimScreenshot()) {
+    if (framebuffers.empty() || !renderer_settings.ClaimScreenshot()) {
         return;
     }
 
@@ -367,11 +368,18 @@ void RendererVulkan::RenderScreenshot(std::span<const Tegra::FramebufferConfig> 
         framebuffers, renderer_settings.screenshot_layer_stack, screenshot_layer_scratch);
 
     const auto& layout{renderer_settings.screenshot_framebuffer_layout};
-    const auto dst_buffer = RenderToBuffer(screenshot_layers, layout, VK_FORMAT_B8G8R8A8_UNORM,
-                                           layout.width * layout.height * 4);
-
-    std::memcpy(renderer_settings.screenshot_bits, dst_buffer.Mapped().data(),
-                dst_buffer.Mapped().size());
+    try {
+        const auto dst_buffer = RenderToBuffer(screenshot_layers, layout,
+                                               VK_FORMAT_B8G8R8A8_UNORM,
+                                               layout.width * layout.height * 4);
+        std::memcpy(renderer_settings.screenshot_bits, dst_buffer.Mapped().data(),
+                    dst_buffer.Mapped().size());
+    } catch (const std::exception& exception) {
+        LOG_ERROR(Render_Vulkan, "Screenshot failed: {}", exception.what());
+        renderer_settings.FailScreenshot(fmt::format("rendering the screenshot failed: {}",
+                                                     exception.what()));
+        return;
+    }
     renderer_settings.screenshot_complete_callback(false);
     renderer_settings.FinishScreenshot();
 }

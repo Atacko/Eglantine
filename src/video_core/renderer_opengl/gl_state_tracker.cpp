@@ -231,6 +231,7 @@ void StateTracker::SetupTables(Tegra::Control::ChannelState& channel_state) {
     SetupDirtyClipControl(tables);
     SetupDirtyDepthClampEnabled(tables);
     SetupDirtyMisc(tables);
+    channel_state.payload->maxwell_3d.dirty.RebuildMethodInfo();
 }
 
 void StateTracker::ChangeChannel(Tegra::Control::ChannelState& channel_state) {

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <span>
 
@@ -18,6 +19,26 @@ struct HandleProgramBuffer {
     u64 address{};
     u64 size{};
 };
+
+[[nodiscard]] constexpr std::array<u32, 4> StorageTableEntry(u64 address, u64 size) {
+    return {static_cast<u32>(address), static_cast<u32>(address >> 32),
+            static_cast<u32>((std::min<u64>)(size, 0xFFFFFFFFull)), 0};
+}
+
+template <typename Bindings>
+[[nodiscard]] u32 ReadStorageTableWord(ShaderStage stage, const Bindings& storage, u32 offset) {
+    const u32 base = StorageBufferBase(stage);
+    if (offset < base || offset % sizeof(u32) != 0) {
+        return 0;
+    }
+    const u32 slot = (offset - base) / StorageBufferStride;
+    if (slot >= StorageBufferSlots || slot >= storage.size()) {
+        return 0;
+    }
+    const auto& binding = storage[slot];
+    const auto entry = StorageTableEntry(binding.address, binding.size);
+    return entry[((offset - base) % StorageBufferStride) / sizeof(u32)];
+}
 
 template <typename ReadUniform, typename Storage, typename ReadMemory>
 [[nodiscard]] std::optional<u32> EvaluateHandleProgram(std::span<const u32> code,

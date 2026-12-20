@@ -12,6 +12,10 @@
 
 #include "common/common_types.h"
 
+namespace Common {
+class HostMemory;
+}
+
 namespace VideoCommon::Nvn {
 
 class GuestMemory {
@@ -21,6 +25,10 @@ public:
     virtual bool Read(u64 va, void* dst, size_t size) = 0;
     virtual bool Write(u64 va, const void* src, size_t size) = 0;
     virtual u8* Pointer(u64 va) = 0;
+
+    [[nodiscard]] virtual Common::HostMemory* HostMemoryBacking() {
+        return nullptr;
+    }
 
     virtual u64 Track(u64 va, u64 size) {
         static_cast<void>(va);

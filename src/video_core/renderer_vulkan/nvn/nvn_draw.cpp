@@ -152,6 +152,9 @@ void DrawContext::BeginSubmission(DrawHost& host_, const VC::Submission& submiss
 }
 
 void DrawContext::EndSubmission() {
+    if (!capture_buffers.empty()) [[unlikely]] {
+        CaptureDropBuffers();
+    }
     host = nullptr;
     submission = nullptr;
     impl.uniform_snapshots.Deactivate(usnap);
@@ -1388,6 +1391,9 @@ bool DrawContext::BeginPass(bool read_only_depth) {
     if (Debug::Tracing()) {
         DebugOnPassBegin();
     }
+    if (impl.debug_capture) [[unlikely]] {
+        CaptureOnPassBegin();
+    }
     dynamic_dirty |= DIRTY_VIEWPORT | DIRTY_SCISSOR;
     bound_pipeline = VK_NULL_HANDLE;
     bound_state.Reset();
@@ -1453,6 +1459,10 @@ void DrawContext::EndPass(BreakCause cause) {
     }
     if (!diag_textures.empty()) {
         DiagFlushTextures();
+    }
+    if (impl.debug_capture || capture_pass || !capture_sampled.empty() ||
+        !capture_buffers.empty()) [[unlikely]] {
+        CaptureOnPassEnd(cause);
     }
     FlushInlineUpdates();
 }
@@ -1677,7 +1687,8 @@ void DrawContext::StageVertexRanges() {
         if (!pool->vram_mirror && impl.vtx_mirror) {
             impl.VramMirror(*pool, true, false);
         }
-        if (PoolMirror* const mirror = pool->vram_mirror.get()) {
+        PoolMirror* const mirror = pool->vram_mirror.get();
+        if (mirror != nullptr && (impl.vtx_mirror || mirror->storage)) {
             if (impl.vtx_mirror && mirror_copy_bytes >= mirror_copy_bound) {
                 impl.stats.vram_vertex_budget_skips.fetch_add(1, std::memory_order_relaxed);
                 outcome(range, VtxCov::CopyBound);
@@ -2993,15 +3004,21 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
 
     DrawPlan& plan = draw_plan;
     plan.Clear();
-    plan.ranges.insert(plan.ranges.end(), extra_uses.begin(), extra_uses.end());
+    for (const auto& use : extra_uses) {
+        plan.UseRange(use.pool, use.offset, use.size, use.write);
+    }
     extra_uses.clear();
     dbg_notes.clear();
-    diag_bindings = Common::DiagRequest::TextureBudget().Active();
+    const bool capture_sampled_now = impl.debug_capture && CaptureWantsSampled();
+    diag_bindings = Common::DiagRequest::TextureBudget().Active() || capture_sampled_now;
     const bool descriptors_built = BuildDescriptors(*active, plan, true);
     if (diag_bindings) {
         diag_bindings = false;
         if (descriptors_built) {
             DiagNoteTextures();
+            if (capture_sampled_now) {
+                CaptureNoteSampled();
+            }
         }
     }
     if (!descriptors_built) {
@@ -3435,6 +3452,9 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             return false;
         }
     }
+    if (impl.debug_capture) [[unlikely]] {
+        CaptureOnDraw(*active, index, index_ref, vertex, used_streams);
+    }
     cost_split.recorded = true;
     return true;
 }
@@ -3547,6 +3567,13 @@ void DrawContext::Draw(const VC::DrawPayload& p) {
     PreparedDraw prepared;
     HostIndex host_index;
     dbg_call = {p.count, p.instance_count != 0 ? p.instance_count : 1, p.first, false};
+    if (impl.debug_capture) [[unlikely]] {
+        capture_call = {.mode = p.mode,
+                        .first = p.first,
+                        .count = p.count,
+                        .base_instance = p.base_instance,
+                        .instance_count = p.instance_count != 0 ? p.instance_count : 1};
+    }
     if (impl.gpu_profiler) {
         prof_units = u64{p.count} * (p.instance_count != 0 ? p.instance_count : 1);
     }
@@ -3586,6 +3613,17 @@ void DrawContext::DrawIndexed(const VC::DrawIndexedPayload& p) {
     HostIndex host_index;
     dbg_call = {p.count, p.instance_count != 0 ? p.instance_count : 1, p.base_vertex, true,
                 p.index_address};
+    if (impl.debug_capture) [[unlikely]] {
+        capture_call = {.mode = p.mode,
+                        .indexed = true,
+                        .converted_indices = convert,
+                        .count = p.count,
+                        .base_vertex = p.base_vertex,
+                        .base_instance = p.base_instance,
+                        .instance_count = p.instance_count != 0 ? p.instance_count : 1,
+                        .index_type = p.index_type,
+                        .index_address = p.index_address};
+    }
     if (impl.gpu_profiler) {
         prof_units = u64{p.count} * (p.instance_count != 0 ? p.instance_count : 1);
     }

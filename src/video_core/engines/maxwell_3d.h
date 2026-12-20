@@ -3179,6 +3179,8 @@ public:
     } root_tables;
 
     void CallMethod(Core::System& system, u32 method, u32 method_argument, bool is_last_call) override;
+    void CallMethodBackExecutable(Core::System& system, u32 method, u32 method_argument,
+                                  bool is_last_call);
 
     void CallStateMethod(Core::System& system, u32 method, u32 argument) override;
 
@@ -3225,10 +3227,20 @@ public:
         using Table = std::array<u8, Regs::NUM_REGS>;
         using Tables = std::array<std::array<u8, Regs::NUM_REGS>, 2>;
 
+        void RebuildMethodInfo() {
+            for (size_t method = 0; method < method_info.size(); ++method) {
+                method_info[method] = static_cast<u16>(tables[0][method]) |
+                                      (static_cast<u16>(tables[1][method]) << 8);
+            }
+            method_info_valid = true;
+        }
+
         Flags flags;
         Tables tables{};
+        std::array<u16, Regs::NUM_REGS> method_info{};
         std::bitset<Regs::NUM_REGS> pipeline_state_registers{};
         bool pipeline_state_dirty{true};
+        bool method_info_valid{};
     } dirty;
 
     DrawManager draw_manager;
@@ -3264,6 +3276,7 @@ public:
     void ProcessCBBind(size_t stage_index);
 
     static bool IsFastDrawParameter(u32 method);
+    bool IsFastDrawCompatibleChange(u32 method, u32 previous, u32 argument);
     static bool IsFastDrawDeltaMethod(u32 method);
     static bool IsFastDrawVertexBuffer(u32 method);
     void NoteFastDrawConstantData(GPUVAddr begin, GPUVAddr end);

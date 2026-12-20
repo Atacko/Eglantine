@@ -80,7 +80,7 @@ u32 ReadSemaphoreWord(MemoryManager& memory, VideoCore::RasterizerInterface& ras
             [&rasterizer, device = *device] {
                 rasterizer.FlushRegion(device, sizeof(u32), VideoCommon::CacheType::BufferCache);
             },
-            VideoCommon::DrainSite::SemaphoreFlush);
+            VideoCommon::DrainSite::SemaphoreFlush, VideoCommon::GpuSplit::FastDrawNeutral);
     }
     return memory.Read<u32>(address);
 }
@@ -91,9 +91,10 @@ u32 ReadSemaphoreWord(DmaPusher& dma_pusher, GPUVAddr address) {
 
 template <typename Func>
 void OnBack(const Func& func,
-            VideoCommon::GpuSplit::Effect effect = VideoCommon::GpuSplit::Effect::Unknown) {
+            VideoCommon::GpuSplit::Effect effect = VideoCommon::GpuSplit::Effect::Unknown,
+            u64 flags = 0) {
     if (auto& split = VideoCommon::GpuSplit::Get(); split.Active()) {
-        split.Defer(func, effect);
+        split.Defer(func, effect, flags);
     } else {
         func();
     }
@@ -107,7 +108,8 @@ void OnBackRelease(DmaPusher& dma_pusher, GPUVAddr address, u32 payload, bool is
         func();
         return;
     }
-    split.Defer(func, VideoCommon::GpuSplit::Effect::None);
+    split.Defer(func, VideoCommon::GpuSplit::Effect::None,
+                VideoCommon::GpuSplit::FastDrawNeutral);
     if (VideoCommon::GpuSplit::AcquireKnownReleaseEnabled()) {
         split.NoteRelease(dma_pusher.memory_manager, address, is_fence ? 4 : 16, payload,
                           VideoCommon::GpuSplit::PayloadReleaseSynchronous(is_fence));
@@ -211,7 +213,7 @@ void DrainBack(VideoCommon::DrainSite site = VideoCommon::DrainSite::Acquire) {
 void ReleaseFences(DmaPusher& dma_pusher) {
     VideoCommon::GpuSplit::Get().Run(
         [rasterizer = dma_pusher.rasterizer] { rasterizer->ReleaseFences(); },
-        VideoCommon::DrainSite::FenceRelease);
+        VideoCommon::DrainSite::FenceRelease, VideoCommon::GpuSplit::FastDrawNeutral);
 }
 
 }
@@ -395,7 +397,7 @@ void Puller::ProcessFenceActionMethod(DmaPusher& dma_pusher) {
     switch (regs.fence_action.op) {
     case Puller::FenceOperation::Acquire:
         OnBack([rasterizer = dma_pusher.rasterizer] { rasterizer->ReleaseFences(); },
-               VideoCommon::GpuSplit::Effect::None);
+               VideoCommon::GpuSplit::Effect::None, VideoCommon::GpuSplit::FastDrawNeutral);
         VideoCommon::GpuSplit::Get().NoteSync();
         break;
     case Puller::FenceOperation::Increment:
@@ -404,7 +406,7 @@ void Puller::ProcessFenceActionMethod(DmaPusher& dma_pusher) {
              id = static_cast<u32>(regs.fence_action.syncpoint_id.Value())] {
                 rasterizer->SignalSyncPoint(id);
             },
-            VideoCommon::GpuSplit::Effect::None);
+            VideoCommon::GpuSplit::Effect::None, VideoCommon::GpuSplit::FastDrawNeutral);
         break;
     default:
         UNIMPLEMENTED_MSG("Unimplemented operation {}", regs.fence_action.op.Value());
@@ -505,7 +507,7 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                         }
                         rasterizer->ReleaseFences();
                     },
-                    VideoCommon::GpuSplit::Effect::None);
+                    VideoCommon::GpuSplit::Effect::None, VideoCommon::GpuSplit::FastDrawNeutral);
                 pending_acquire->registration_position = split.WritePosition();
                 split.Publish();
                 return;
@@ -649,14 +651,14 @@ void Puller::CallPullerMethod(DmaPusher& dma_pusher, const MethodCall& method_ca
         break;
     case BufferMethods::RefCnt:
         OnBack([rasterizer = dma_pusher.rasterizer] { rasterizer->SignalReference(); },
-               VideoCommon::GpuSplit::Effect::None);
+               VideoCommon::GpuSplit::Effect::None, VideoCommon::GpuSplit::FastDrawNeutral);
         break;
     case BufferMethods::SyncpointOperation:
         ProcessFenceActionMethod(dma_pusher);
         break;
     case BufferMethods::WaitForIdle:
         OnBack([rasterizer = dma_pusher.rasterizer] { rasterizer->WaitForIdle(); },
-               VideoCommon::GpuSplit::Effect::None);
+               VideoCommon::GpuSplit::Effect::None, VideoCommon::GpuSplit::FastDrawNeutral);
         VideoCommon::GpuSplit::Get().NoteSync();
         break;
     case BufferMethods::SemaphoreOperation: {

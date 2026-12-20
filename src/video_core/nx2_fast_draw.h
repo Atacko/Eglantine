@@ -44,24 +44,76 @@ inline constexpr std::array<const char*, static_cast<size_t>(Reason::Count)> rea
 
 inline std::atomic<bool> g_enabled{true};
 
+inline const bool g_env_enabled = [] {
+    const char* const value = std::getenv("EDEN_NX2_FAST_DRAW");
+    return value == nullptr || value[0] != '0';
+}();
+
 [[nodiscard]] inline bool Enabled() {
-    static const bool env_enabled = [] {
-        const char* const value = std::getenv("EDEN_NX2_FAST_DRAW");
-        return value == nullptr || value[0] != '0';
-    }();
-    return env_enabled && g_enabled.load(std::memory_order_relaxed);
+    return g_env_enabled && g_enabled.load(std::memory_order_relaxed);
 }
 
 inline void SetEnabledForTest(bool on) {
     g_enabled.store(on, std::memory_order_relaxed);
 }
 
+inline std::atomic<bool> g_dynamic_vertex_input{false};
+
+[[nodiscard]] inline bool DynamicVertexInput() {
+    return g_dynamic_vertex_input.load(std::memory_order_relaxed);
+}
+
+enum class DynamicStateFeature : u32 {
+    Extended,
+    Extended2,
+    Extended2LogicOp,
+    Extended3Blend,
+    Extended3Enables,
+    DynamicVertexInput,
+    DepthClampEnable,
+    LogicOpEnable,
+    LineStippleEnable,
+    ColorWriteEnable,
+    DepthClampRange,
+};
+
+inline std::atomic<u32> g_dynamic_state_features{0};
+
+inline void SetDynamicStateFeatures(u32 features) {
+    g_dynamic_state_features.store(features, std::memory_order_relaxed);
+}
+
+inline void SetDynamicStateFeaturesForTest(u32 features) {
+    g_dynamic_state_features.store(features, std::memory_order_relaxed);
+}
+
+inline void SetDynamicVertexInputForTest(bool on) {
+    g_dynamic_vertex_input.store(on, std::memory_order_relaxed);
+    constexpr u32 bit = u32{1} << static_cast<u32>(DynamicStateFeature::DynamicVertexInput);
+    if (on) {
+        g_dynamic_state_features.fetch_or(bit, std::memory_order_relaxed);
+    } else {
+        g_dynamic_state_features.fetch_and(~bit, std::memory_order_relaxed);
+    }
+}
+
+[[nodiscard]] inline bool DynamicStateEnabled(DynamicStateFeature feature) {
+    return (g_dynamic_state_features.load(std::memory_order_relaxed) &
+            (u32{1} << static_cast<u32>(feature))) != 0;
+}
+
+[[nodiscard]] inline bool DynamicBlendState() {
+    return DynamicStateEnabled(DynamicStateFeature::Extended3Blend) &&
+           DynamicStateEnabled(DynamicStateFeature::DynamicVertexInput);
+}
+
+inline const bool g_verify_enabled = [] {
+    const char* const value = std::getenv("EDEN_NX2_FAST_DRAW_VERIFY");
+    return value != nullptr && value[0] == '1';
+}();
+
 [[nodiscard]] inline bool VerifyEnabled() {
-    static const bool verify = [] {
-        const char* const value = std::getenv("EDEN_NX2_FAST_DRAW_VERIFY");
-        return value != nullptr && value[0] == '1';
-    }();
-    return verify;
+    return g_verify_enabled;
 }
 
 inline std::atomic<u64> g_serial{1};

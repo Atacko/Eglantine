@@ -80,6 +80,8 @@ struct FastDrawFixture {
     }
     ~FastDrawFixture() {
         FastDraw::SetEnabledForTest(previous);
+        FastDraw::SetDynamicVertexInputForTest(false);
+        FastDraw::SetDynamicStateFeaturesForTest(0);
         FastDraw::g_delta = {};
     }
 
@@ -147,11 +149,112 @@ TEST_CASE("Fast draw breaks reuse on anything that changes what a draw binds", "
         return !f.Reusable();
     };
     constexpr u32 blend = MAXWELL3D_REG_INDEX(blend.enable[0]);
+    constexpr u32 swizzle = ViewportScaleX + 6;
     CHECK(breaks([&] { f.Write(blend, f.Reg(blend) ^ 1); }));
-    CHECK(breaks([&] { f.Write(ViewportScaleX, f.Reg(ViewportScaleX) + 1); }));
+    CHECK(breaks([&] { f.Write(swizzle, f.Reg(swizzle) ^ 1); }));
     CHECK(breaks([&] { f.Write(MAXWELL3D_REG_INDEX(clear_surface), 0x3c); }));
     CHECK(breaks([&] { f.Write(MAXWELL3D_REG_INDEX(tiled_cache_barrier), 0); }));
     CHECK(breaks([&] { FastDraw::Break(FastDraw::Reason::Fence); }));
+}
+
+TEST_CASE("Fast draw keeps the serial across dynamic state and compatible attribute writes",
+          "[fast_draw]") {
+    FastDrawFixture f;
+    constexpr u32 attribute = MAXWELL3D_REG_INDEX(vertex_attrib_format);
+    constexpr u32 offset_bit = 7;
+    const u64 serial = FastDraw::Serial();
+    f.Write(ViewportScaleX + 1, f.Reg(ViewportScaleX + 1) ^ 1);
+    f.Write(MAXWELL3D_REG_INDEX(scissor_test), f.Reg(MAXWELL3D_REG_INDEX(scissor_test)) ^ 1);
+    CHECK(FastDraw::Serial() == serial);
+    FastDraw::SetDynamicVertexInputForTest(true);
+    f.Write(attribute, f.Reg(attribute) ^ (1U << offset_bit));
+    CHECK(FastDraw::Serial() == serial);
+    f.Write(attribute, f.Reg(attribute) ^ (1U << offset_bit));
+    CHECK(FastDraw::Serial() == serial);
+    f.Write(attribute, f.Reg(attribute) ^ (1U << 27));
+    CHECK(FastDraw::Serial() != serial);
+}
+
+TEST_CASE("Fast draw keeps the serial across query state writes", "[fast_draw]") {
+    FastDrawFixture f;
+    const u64 serial = FastDraw::Serial();
+    f.Write(MAXWELL3D_REG_INDEX(clear_report_value), 1);
+    f.Write(MAXWELL3D_REG_INDEX(render_enable.mode), 1);
+    CHECK(FastDraw::Serial() == serial);
+}
+
+TEST_CASE("Fast draw keeps the serial across dynamic vertex stream layout writes",
+          "[fast_draw]") {
+    FastDrawFixture f;
+    constexpr u32 stride = MAXWELL3D_REG_INDEX(vertex_streams);
+    constexpr u32 frequency = MAXWELL3D_REG_INDEX(vertex_streams) + 3;
+    const u64 serial = FastDraw::Serial();
+    f.Write(stride, f.Reg(stride) ^ 1);
+    f.Write(frequency, f.Reg(frequency) ^ 1);
+    CHECK(FastDraw::Serial() != serial);
+    FastDraw::SetDynamicVertexInputForTest(true);
+    const u64 dynamic_serial = FastDraw::Serial();
+    f.Write(stride, f.Reg(stride) ^ 1);
+    f.Write(frequency, f.Reg(frequency) ^ 1);
+    CHECK(FastDraw::Serial() == dynamic_serial);
+    f.Write(MAXWELL3D_REG_INDEX(blend.enable[0]),
+            f.Reg(MAXWELL3D_REG_INDEX(blend.enable[0])) ^ 1);
+    CHECK(FastDraw::Serial() != dynamic_serial);
+}
+
+
+TEST_CASE("Fast draw keeps the serial across dynamic pipeline state writes", "[fast_draw]") {
+    FastDrawFixture f;
+    constexpr auto bit = [](FastDraw::DynamicStateFeature feature) {
+        return u32{1} << static_cast<u32>(feature);
+    };
+    const auto breaks = [&](auto&& change) {
+        const u64 serial = FastDraw::Serial();
+        change();
+        return FastDraw::Serial() != serial;
+    };
+    constexpr u32 cull = MAXWELL3D_REG_INDEX(gl_cull_face);
+    constexpr u32 depth_func = MAXWELL3D_REG_INDEX(depth_test_func);
+    constexpr u32 stencil_op = MAXWELL3D_REG_INDEX(stencil_front_op.fail);
+    CHECK(breaks([&] { f.Write(cull, f.Reg(cull) ^ 1); }));
+    CHECK(breaks([&] { f.Write(depth_func, f.Reg(depth_func) ^ 1); }));
+    CHECK(breaks([&] { f.Write(stencil_op, f.Reg(stencil_op) ^ 1); }));
+    FastDraw::SetDynamicStateFeaturesForTest(bit(FastDraw::DynamicStateFeature::Extended));
+    CHECK_FALSE(breaks([&] { f.Write(cull, f.Reg(cull) ^ 1); }));
+    CHECK_FALSE(breaks([&] { f.Write(depth_func, f.Reg(depth_func) ^ 1); }));
+    CHECK_FALSE(breaks([&] { f.Write(stencil_op, f.Reg(stencil_op) ^ 1); }));
+    constexpr u32 restart = MAXWELL3D_REG_INDEX(primitive_restart.enabled);
+    CHECK(breaks([&] { f.Write(restart, f.Reg(restart) ^ 1); }));
+    FastDraw::SetDynamicStateFeaturesForTest(
+        bit(FastDraw::DynamicStateFeature::Extended) |
+        bit(FastDraw::DynamicStateFeature::Extended2));
+    CHECK_FALSE(breaks([&] { f.Write(restart, f.Reg(restart) ^ 1); }));
+}
+
+TEST_CASE("Fast draw keeps the serial across dynamic blend state with compatible dual-source",
+          "[fast_draw]") {
+    FastDrawFixture f;
+    constexpr auto bit = [](FastDraw::DynamicStateFeature feature) {
+        return u32{1} << static_cast<u32>(feature);
+    };
+    FastDraw::SetDynamicStateFeaturesForTest(
+        bit(FastDraw::DynamicStateFeature::Extended3Blend) |
+        bit(FastDraw::DynamicStateFeature::DynamicVertexInput));
+    FastDraw::SetDynamicVertexInputForTest(true);
+    const u64 serial = FastDraw::Serial();
+    constexpr u32 enable = MAXWELL3D_REG_INDEX(blend.enable[0]);
+    f.Write(enable, f.Reg(enable) ^ 1);
+    CHECK(FastDraw::Serial() == serial);
+    constexpr u32 source = MAXWELL3D_REG_INDEX(blend.color_source);
+    f.Write(source, static_cast<u32>(Maxwell3D::Regs::Blend::Factor::Source1Color_D3D));
+    CHECK(FastDraw::Serial() != serial);
+    const u64 after_dual = FastDraw::Serial();
+    f.Write(MAXWELL3D_REG_INDEX(color_mask), f.Reg(MAXWELL3D_REG_INDEX(color_mask)) ^ 1);
+    CHECK(FastDraw::Serial() == after_dual);
+    FastDraw::SetDynamicStateFeaturesForTest(bit(FastDraw::DynamicStateFeature::DynamicVertexInput));
+    const u64 no_blend_dynamic = FastDraw::Serial();
+    f.Write(MAXWELL3D_REG_INDEX(color_mask), f.Reg(MAXWELL3D_REG_INDEX(color_mask)) ^ 1);
+    CHECK(FastDraw::Serial() != no_blend_dynamic);
 }
 
 TEST_CASE("Fast draw serial never moves while disabled", "[fast_draw]") {

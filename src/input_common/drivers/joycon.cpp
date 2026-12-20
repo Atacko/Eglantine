@@ -82,7 +82,16 @@ void Joycons::ScanThread(std::stop_token stop_token) {
     constexpr u16 nintendo_vendor_id = 0x057e;
     Common::SetCurrentThreadName("JoyconScanThread");
 
+    u32 previous_change{};
+    auto next_scan = std::chrono::steady_clock::now();
     do {
+        const u32 change = SDL_hid_device_change_count();
+        const auto now = std::chrono::steady_clock::now();
+        if (change == previous_change && now < next_scan) {
+            continue;
+        }
+        previous_change = change;
+        next_scan = now + std::chrono::seconds{5};
         SDL_hid_device_info* devs = SDL_hid_enumerate(nintendo_vendor_id, 0x0);
         SDL_hid_device_info* cur_dev = devs;
 
@@ -96,34 +105,23 @@ void Joycons::ScanThread(std::stop_token stop_token) {
         }
 
         SDL_hid_free_enumeration(devs);
-    } while (Common::StoppableTimedWait(stop_token, std::chrono::seconds{5}));
+    } while (Common::StoppableTimedWait(stop_token, std::chrono::milliseconds{250}));
 }
 
 bool Joycons::IsDeviceNew(SDL_hid_device_info* device_info) const {
     Joycon::ControllerType type{};
-    Joycon::SerialNumber serial_number{};
 
     const auto result = Joycon::JoyconDriver::GetDeviceType(device_info, type);
     if (result != Common::Input::DriverResult::Success) {
         return false;
     }
 
-    const auto result2 = Joycon::JoyconDriver::GetSerialNumber(device_info, serial_number);
-    if (result2 != Common::Input::DriverResult::Success) {
+    if (!device_info->path) {
         return false;
     }
 
-    auto is_handle_identical = [serial_number](std::shared_ptr<Joycon::JoyconDriver> device) {
-        if (!device) {
-            return false;
-        }
-        if (!device->IsConnected()) {
-            return false;
-        }
-        if (device->GetHandleSerialNumber() != serial_number) {
-            return false;
-        }
-        return true;
+    const auto is_handle_identical = [device_info](const auto& device) {
+        return device && device->IsConnectedAt(device_info->path);
     };
 
     switch (type) {
@@ -205,8 +203,7 @@ void Joycons::RegisterNewDevice(SDL_hid_device_info* device_info) {
             }},
         };
 
-        handle->InitializeDevice();
-        handle->SetCallbacks(callbacks);
+        handle->InitializeDevice(callbacks);
     }
 }
 

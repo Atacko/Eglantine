@@ -792,6 +792,10 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
         }
     }
 
+    if (impl.debug_capture && !probe_skip) [[unlikely]] {
+        CaptureBeforeDispatch(*compute, hash_it->second[STAGE_COMPUTE], p, *control,
+                              indirect ? &arguments : nullptr);
+    }
     vk::CommandBuffer cmd = host->HostCmd();
     GpuProf::Flight* const prof = ProfFlight();
     const GpuProf::Scope prof_scope{
@@ -823,6 +827,9 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
     }
     cost_split.recorded = true;
     host->HostMarkDispatchWritten();
+    if (impl.debug_capture && !probe_skip) [[unlikely]] {
+        CaptureOnDispatch(hash_it->second[STAGE_COMPUTE]);
+    }
     if (!probe_prefix.empty()) [[unlikely]] {
         ProbeNoteImages(probe_prefix, u64{2048} * 2048);
         ProbeFlushImages();

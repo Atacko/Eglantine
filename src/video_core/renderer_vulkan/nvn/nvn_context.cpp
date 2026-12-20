@@ -235,6 +235,29 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     tex_hash_tracked = mirror_hash_tracked && !Debug::Get().tex_hash_always;
     tex_page_hash = tex_hash_tracked && Debug::Get().tex_page_hash;
     tex_flush_trusted = tex_hash_tracked && Debug::Get().tex_flush_trusted;
+    {
+        using VideoCommon::NvnDrawProbe::Switch;
+        const auto at = [&](Switch which) -> bool& {
+            return live_switch_startup[static_cast<size_t>(which)];
+        };
+        at(Switch::VtxMirror) = vtx_mirror;
+        at(Switch::VtxCov) = vtxcov != 0;
+        at(Switch::VertexStage) = Debug::Get().vertex_stage;
+        at(Switch::IndexStage) = Debug::Get().index_stage;
+        at(Switch::MirrorHashAlways) = !mirror_hash_tracked;
+        at(Switch::TexHashAlways) = !tex_hash_tracked;
+        at(Switch::ConditionPrefetch) = Debug::Get().condition_prefetch;
+        at(Switch::RelaxDepthEqual) = Debug::Get().equal_lequal;
+        at(Switch::UboMirror) = ubo_mirror;
+        at(Switch::MkwLazyRaw) = true;
+        at(Switch::StorageSnapshot) = false;
+        at(Switch::SubmitHashes) = false;
+        at(Switch::SyncReplay) = false;
+        at(Switch::StorageMirror) = true;
+        at(Switch::StateCache) = true;
+        at(Switch::SyncGpu) = false;
+        live_vtxcov_startup = vtxcov != 0 ? vtxcov : VTXCOV_ALL;
+    }
     invalidate_wait_ms = options.invalidate_wait_ms.value_or(Debug::Get().try_invalidate_writeback);
     raw_keep_entries = options.raw_keep_entries.value_or(Debug::Get().try_raw_keep_entries);
     refused_shadow = options.refused_shadow.value_or(Debug::Get().try_refused_shadow);
@@ -625,6 +648,7 @@ Context::Impl::~Impl() {
     if (replay_thread.joinable()) {
         replay_thread.join();
     }
+    DropDebugCapture();
     try {
         streams.Clear();
     } catch (const std::exception& exception) {
@@ -709,10 +733,24 @@ Context::Impl::~Impl() {
     textures.clear();
     target_aliases.clear();
     pools_by_address.clear();
+    for (const auto& [serial, pool] : pools) {
+        static_cast<void>(serial);
+        if (pool) {
+            UnpinImportedHost(pool->pin_memory, pool->pin_host, pool->pin_size);
+            for (Pool::SplitRun& run : pool->split_runs) {
+                UnpinImportedHost(run.pin_memory, run.pin_host, run.pin_size);
+            }
+        }
+    }
     pools.clear();
     if (sparse_pages) {
         ASSERT_MSG(sparse_pages.use_count() == 1, "a sparse backing outlives the context");
         sparse_pages.reset();
+    }
+    for (const auto& chunk : import_chunks) {
+        if (chunk) {
+            UnpinImportedHost(chunk->pin_memory, chunk->pin_host, chunk->pin_size);
+        }
     }
     import_chunks.clear();
     {
@@ -753,6 +791,76 @@ Context::Impl::~Impl() {
     if (vma) {
         vmaDestroyAllocator(vma);
     }
+}
+
+void Context::Impl::ApplyLiveSwitches() {
+    namespace Probe = VideoCommon::NvnDrawProbe;
+    using Probe::Switch;
+    const u64 generation = Probe::SwitchGeneration();
+    if (generation == live_switch_generation && live_switch_published) {
+        return;
+    }
+    live_switch_generation = generation;
+    const Probe::SwitchValues overrides = Probe::GetSwitches();
+    std::array<bool, Probe::SwitchCount> want{};
+    for (size_t i = 0; i < Probe::SwitchCount; ++i) {
+        want[i] = overrides[i].value_or(live_switch_startup[i]);
+    }
+    const auto get = [&](Switch which) { return want[static_cast<size_t>(which)]; };
+    Debug::Config& debug = Debug::g_config;
+
+    vtx_mirror = get(Switch::VtxMirror) && pool_mirror_mode != 0;
+    want[static_cast<size_t>(Switch::VtxMirror)] = vtx_mirror;
+    vtxcov = vtx_mirror && get(Switch::VtxCov) ? live_vtxcov_startup : 0u;
+    want[static_cast<size_t>(Switch::VtxCov)] = vtxcov != 0;
+    debug.vertex_stage = get(Switch::VertexStage);
+    debug.index_stage = get(Switch::IndexStage);
+    debug.condition_prefetch = get(Switch::ConditionPrefetch);
+    debug.equal_lequal = get(Switch::RelaxDepthEqual);
+    ubo_mirror = get(Switch::UboMirror) && pool_mirror_mode != 0;
+    want[static_cast<size_t>(Switch::UboMirror)] = ubo_mirror;
+    const bool lazy_raw = get(Switch::MkwLazyRaw);
+    if (mkw_lazy_raw && !lazy_raw) {
+        for (const auto& [serial, pool] : pools) {
+            static_cast<void>(serial);
+            if (pool && !pool->pending.load(std::memory_order_acquire)) {
+                pool->ClearAllMirrorTrusted();
+            }
+        }
+    }
+    mkw_lazy_raw = lazy_raw;
+    storage_snapshot = get(Switch::StorageSnapshot);
+    sync_replay.store(get(Switch::SyncReplay), std::memory_order_release);
+    storage_mirror = get(Switch::StorageMirror);
+    state_cache = get(Switch::StateCache);
+    debug.no_state_elide = !state_cache;
+    sync_gpu.store(get(Switch::SyncGpu), std::memory_order_release);
+
+    const bool hash_always = get(Switch::MirrorHashAlways);
+    if (hash_always && mirror_hash_tracked) {
+        for (const auto& [serial, pool] : pools) {
+            static_cast<void>(serial);
+            if (pool && !pool->pending.load(std::memory_order_acquire)) {
+                pool->ClearAllMirrorTrusted();
+            }
+        }
+    }
+    mirror_hash_tracked = !hash_always;
+    tex_hash_tracked = mirror_hash_tracked && !get(Switch::TexHashAlways);
+    want[static_cast<size_t>(Switch::TexHashAlways)] = !tex_hash_tracked;
+    tex_page_hash = tex_hash_tracked && debug.tex_page_hash;
+    tex_flush_trusted = tex_hash_tracked && debug.tex_flush_trusted;
+
+    std::string text;
+    for (size_t i = 0; i < Probe::SwitchCount; ++i) {
+        text += fmt::format("{}{}={}", i == 0 ? "" : " ", Probe::SwitchName(static_cast<Switch>(i)),
+                            want[i] ? "on" : "off");
+    }
+    if (live_switch_published || generation != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] live switches (debug server nvn_switches): {}", text);
+    }
+    live_switch_published = true;
+    Probe::PublishAppliedSwitches({.known = true, .generation = generation, .values = want});
 }
 
 void Context::Impl::Enqueue(Command&& command, std::shared_ptr<InFlight> flight) {
@@ -895,6 +1003,8 @@ void Context::Impl::Dispatch(Command& command) {
                     std::getenv("EDEN_NX2_TRY_UBO_MIRROR") == nullptr &&
                     impl.pool_mirror_mode != 0) {
                     impl.ubo_mirror = true;
+                    impl.live_switch_startup[static_cast<size_t>(
+                        VideoCommon::NvnDrawProbe::Switch::UboMirror)] = true;
                 }
             }
             if (!impl.options.dispatch_order_by_barriers.has_value() &&
@@ -1547,13 +1657,44 @@ void Context::Impl::CompleteMain() {
         if (flight->bc_times) {
             CompleteBcTimes(*flight->bc_times);
         }
+        for (InFlight::DebugImage& image : flight->debug_images) {
+            if (gpu_complete && !device_lost.load(std::memory_order_acquire)) {
+                image.buffer.Invalidate();
+                image.frame->Fill(image.index, image.buffer.Mapped().first(
+                                                   (std::min)(image.bytes,
+                                                              image.buffer.Mapped().size())));
+            } else {
+                image.frame->FailReadback(image.index);
+            }
+        }
+        flight->debug_images.clear();
+        for (InFlight::DebugBuffer& buffers : flight->debug_buffers) {
+            const bool readable = gpu_complete && !device_lost.load(std::memory_order_acquire);
+            if (readable) {
+                buffers.buffer.Invalidate();
+            }
+            const std::span<const u8> mapped =
+                readable ? buffers.buffer.Mapped() : std::span<const u8>{};
+            for (const auto& [index, offset, size] : buffers.slices) {
+                if (offset + size <= mapped.size()) {
+                    buffers.frame->Fill(index, mapped.subspan(offset, size));
+                } else {
+                    buffers.frame->FailReadback(index);
+                }
+            }
+        }
+        flight->debug_buffers.clear();
         if (flight->capture) {
             flight->capture->buffer.Invalidate();
-            WriteCapture(*flight->capture);
+            if (flight->capture->debug_raw_buffer) {
+                flight->capture->debug_raw_buffer.Invalidate();
+            }
+            WriteCapture(*flight->capture, gpu_complete);
             flight->capture.reset();
         }
         if (flight->screenshot) {
-            DeliverScreenshot(*flight);
+            DeliverScreenshot(*flight,
+                              gpu_complete && !device_lost.load(std::memory_order_acquire));
         }
         for (InFlight::Dump& dump : flight->dumps) {
             dump.buffer.Invalidate();
@@ -1766,7 +1907,19 @@ void Context::Submit(VC::Submission&& submission) {
     flight->seq = submission.seq;
     flight->queue_finish_marker = submission.lists.size() == 1 &&
                                   VC::IsEndOnlyList(submission.lists.front());
+    const u64 seq = submission.seq;
+    impl->last_submit_seq.store(seq, std::memory_order_release);
     impl->Enqueue(CmdSubmit{std::move(submission), flight}, flight);
+    if (impl->sync_replay.load(std::memory_order_acquire) &&
+        std::this_thread::get_id() != impl->replay_thread.get_id()) {
+        std::unique_lock lock{impl->wait_mutex};
+        if (!impl->wait_cv.wait_for(lock, std::chrono::milliseconds{5000}, [&] {
+                return flight->replay_processed.load(std::memory_order_acquire);
+            })) {
+            LOG_WARNING(Render_Vulkan,
+                        "[nvn] sync_replay: submission {} not recorded after 5 s; continuing", seq);
+        }
+    }
 }
 
 void Context::Present(const VC::PresentRequest& request) {
@@ -1776,7 +1929,21 @@ void Context::Present(const VC::PresentRequest& request) {
     auto flight = std::make_shared<InFlight>();
     flight->seq = request.seq;
     flight->is_present = true;
+    const u64 target = impl->last_submit_seq.load(std::memory_order_acquire);
     impl->Enqueue(CmdPresent{request, flight}, flight);
+    if (impl->sync_gpu.load(std::memory_order_acquire) && target != 0 &&
+        std::this_thread::get_id() != impl->replay_thread.get_id()) {
+        std::unique_lock lock{impl->wait_mutex};
+        if (!impl->wait_cv.wait_for(lock, std::chrono::milliseconds{100}, [this, target] {
+                return impl->completed_seq.load(std::memory_order_acquire) >= target;
+            })) {
+            if (impl->sync_gpu_timeouts.fetch_add(1, std::memory_order_relaxed) % 60 == 0) {
+                LOG_WARNING(Render_Vulkan,
+                            "[nvn] sync_gpu: GPU not complete through submission {} within 100 ms",
+                            target);
+            }
+        }
+    }
 }
 
 void Context::MapVirtual(u64 pool_serial, std::vector<VC::VirtualMapping>&& mappings) {
@@ -2142,16 +2309,29 @@ void Context::Impl::VtxCovOnPresent() {
     vtxcov_logged_presents = presents;
 }
 
-void Context::Impl::WriteCapture(const InFlight::Capture& capture) const {
+void Context::Impl::WriteCapture(const InFlight::Capture& capture, bool gpu_complete) const {
+    if (!gpu_complete) {
+        LOG_WARNING(Render_Vulkan,
+                    "[nvn] capture of present {} dropped: the present did not complete on the GPU",
+                    capture.index);
+        if (capture.debug_id != 0) {
+            VideoCore::Nx2Debug::FinishCapture(
+                capture.debug_id, {.error = "the VTX-HLE present that carried the capture failed"});
+        }
+        return;
+    }
+    if (capture.debug_id != 0) {
+        QueueDebugCapture(capture);
+    }
+    const bool writes_files = capture.to_environment_directory || !capture.request_directory.empty();
+    if (!writes_files) {
+        return;
+    }
     const Picture& picture = capture.picture;
     std::vector<u8> pixels(static_cast<size_t>(picture.width) * picture.height * 4);
     if (!ConvertPicture(capture.buffer.Mapped(), picture, false, pixels)) {
         LOG_ERROR(Render_Vulkan, "[nvn] capture: the read-back picture {}x{} does not fit",
                   picture.width, picture.height);
-        return;
-    }
-    const bool writes_files = capture.to_environment_directory || !capture.request_directory.empty();
-    if (!writes_files) {
         return;
     }
     std::array<u8, 18> header{};
@@ -2185,11 +2365,16 @@ void Context::Impl::WriteCapture(const InFlight::Capture& capture) const {
     }
 }
 
-void Context::Impl::DeliverScreenshot(InFlight& flight) {
+void Context::Impl::DeliverScreenshot(InFlight& flight, bool gpu_complete) {
     InFlight::Screenshot shot = std::move(*flight.screenshot);
     flight.screenshot.reset();
     if (flight.semaphore == VK_NULL_HANDLE) {
         shot.settings->ReleaseScreenshotClaim();
+        return;
+    }
+    if (!gpu_complete) {
+        shot.settings->FailScreenshot(
+            "the GPU did not complete the VTX-HLE present the screenshot was read from");
         return;
     }
     shot.buffer.Invalidate();
@@ -2209,6 +2394,10 @@ void Context::Impl::DeliverScreenshot(InFlight& flight) {
         if (!ConvertPicture(pixels, shot.picture, true, {shot.destination, output_bytes})) {
             LOG_ERROR(Render_Vulkan, "[nvn] screenshot: the read-back picture {}x{} does not fit",
                       shot.picture.width, shot.picture.height);
+            shot.settings->FailScreenshot(fmt::format(
+                "the VTX-HLE present picture ({}x{}, {} bytes read back) could not be converted",
+                shot.picture.width, shot.picture.height, pixels.size()));
+            return;
         }
         shot.complete(false);
         shot.settings->FinishScreenshot();

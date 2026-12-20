@@ -228,12 +228,12 @@ public:
     void DeferFunction(std::function<void()>&& func);
 
     template <typename Func>
-    void Run(const Func& func, DrainSite site = DrainSite::Other) {
+    void Run(const Func& func, DrainSite site = DrainSite::Other, u64 flags = 0) {
         if (on_back_thread || !active) {
             func();
             return;
         }
-        Defer(func);
+        Defer(func, Effect::Unknown, flags);
         WaitForPending(site);
     }
 

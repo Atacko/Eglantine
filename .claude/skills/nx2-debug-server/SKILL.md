@@ -8,7 +8,7 @@ license: MIT
 
 # NX2 debug server, MCP adapter and shader catalogue
 
-Full reference: `docs/nx2/debug-mcp.md`, `tools/nx2/catalog/README.md`.
+Full reference: `docs/nx2/debug-mcp.mdx`, `tools/nx2/catalog/README.md`.
 
 ## Rules
 
@@ -53,7 +53,7 @@ Hashes and keys must be all 16 hex digits.
 | `input`, `input_sequence` | buttons/sticks for exact numbers of presented frames |
 | `sample` | profiler (Windows only) |
 
-Limits: `capture_frame`, `reject_shaders`, `read_gpu_memory` are Vulkan only; fps and input follow Switch 2 presents; one request at a time; no pause or frame step.
+Limits: `reject_shaders` does nothing on VTX-HLE (use `nvn_draw_skip`). On VTX-HLE `capture_frame` gives `present.png` (window picture, tone-mapped), a `present` entry with the raw guest image (`.raw.zst`, PNG, min/max/mean), `pass` colour/depth/stencil targets per render-target group, compute storage images (named `dispatch` entries), `sampled` textures when asked (`tic` and `sampled_tics` are NVN texture IDs; BC stand-ins keep host blocks plus a decoded PNG) and the frame's draw census (`pipeline` rows with `hashes`, unnamed `dispatch` rows); per-pipeline `pipeline` entries with a `draw` carry NVN stage hashes plus native `keys` (catalogue keys); `buffers` adds `draw_args`, `launch` and `buffer` entries copied from the buffer the GPU reads (`source`, `timing: pass_end` for draws, so pass-written storage shows post-pass bytes); `index` works, and `read_gpu_memory` reads the guest memory behind the NVN pools (virtual pools resolved and split at mapping ends), so un-written-back GPU writes are not visible; on the emulated GPU it writes GPU-modified data back first. `screenshot` works with the window hidden; a timed-out one is withdrawn. The adapter only resends read-only requests after a dropped connection. Wait at least 1 s after `nvn_draw_skip` / `nvn_switches` changes before sampling: the replay can sit ~30 submissions behind event waits, and a `screenshot` spans several presented frames. fps and input follow Switch 2 presents; one request at a time; no pause or frame step.
 
 ## Bisecting a visual bug
 

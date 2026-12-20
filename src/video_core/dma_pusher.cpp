@@ -79,7 +79,7 @@ void DmaPusher::DispatchCalls() {
                 gpu->FlushCommands();
                 gpu->OnCommandListEnd();
             },
-            VideoCommon::GpuSplit::Effect::None);
+            VideoCommon::GpuSplit::Effect::None, VideoCommon::GpuSplit::FastDrawNeutral);
         split.Publish();
         return;
     }
@@ -374,7 +374,7 @@ bool DmaPusher::Step() {
                 synced = true;
                 sync_cv.notify_all();
             });
-        }, VideoCommon::DrainSite::GpSyncFence);
+        }, VideoCommon::DrainSite::GpSyncFence, VideoCommon::GpuSplit::FastDrawNeutral);
     }
 
     return true;
@@ -805,6 +805,16 @@ void DmaPusher::CallMethod(u32 argument) {
             ReportUnboundSubchannel();
             return;
         }
+        if (auto& split = VideoCommon::GpuSplit::Get();
+            split.Active() && split.FrontMacros() &&
+            subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Maxwell3D) {
+            auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
+            if (maxwell3d->GetNativeMacroEngine().native_turing) {
+                maxwell3d->FrontCallMethod(system, split, dma_state.method, argument,
+                                           dma_state.is_last_call);
+                return;
+            }
+        }
         const auto engine_type = subchannel_type[dma_state.subchannel];
         const bool writer = IsMemoryWriter(*subchannel, engine_type, dma_state.method);
         const auto effect = engine_type == Engines::EngineTypes::MaxwellDMA ||
@@ -866,6 +876,16 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
         if (subchannel == nullptr) {
             ReportUnboundSubchannel();
             return;
+        }
+        if (auto& split = VideoCommon::GpuSplit::Get();
+            split.Active() && split.FrontMacros() &&
+            subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Maxwell3D) {
+            auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
+            if (maxwell3d->GetNativeMacroEngine().native_turing) {
+                maxwell3d->FrontCallMultiMethod(system, split, dma_state.method, base_start,
+                                                num_methods, dma_state.method_count);
+                return;
+            }
         }
         const auto engine_type = subchannel_type[dma_state.subchannel];
         const bool writer = IsMemoryWriter(*subchannel, engine_type, dma_state.method);
@@ -1041,7 +1061,7 @@ void DmaPusher::FlushGpuWrittenCommands(GPUVAddr address, size_t size) {
             [memory = &memory_manager, first_page, size = end_page - first_page] {
                 memory->FlushRegion(first_page, size, VideoCommon::CacheType::BufferCache);
             },
-            VideoCommon::DrainSite::ListFlush);
+            VideoCommon::DrainSite::ListFlush, VideoCommon::GpuSplit::FastDrawNeutral);
     }
     if (rasterizer == nullptr) {
         return;
