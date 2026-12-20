@@ -1305,7 +1305,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     return ConfigureDraw(rescaling, render_area, is_indexed);
 }
 
-bool GraphicsPipeline::ValidateDeltaHandles(Tegra::Engines::Maxwell3D& maxwell3d,
+bool GraphicsPipeline::ValidateDeltaHandles(Tegra::Engines::Maxwell3D& engine,
                                              Tegra::MemoryManager& memory) {
     if (memory.GetNativeSyncpointShim() != delta_handle_shim) {
         return false;
@@ -1321,7 +1321,7 @@ bool GraphicsPipeline::ValidateDeltaHandles(Tegra::Engines::Maxwell3D& maxwell3d
         if (delta_handle_programs[stage].empty()) {
             continue;
         }
-        const auto& cbufs = maxwell3d.state.shader_stages[stage].const_buffers;
+        const auto& cbufs = engine.state.shader_stages[stage].const_buffers;
         const auto cbuf_address = [&](u32 cbuf) -> GPUVAddr {
             return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address
                                                               : GPUVAddr{};

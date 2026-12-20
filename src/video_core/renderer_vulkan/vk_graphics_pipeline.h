@@ -293,7 +293,7 @@ public:
         return handle_constant_buffers;
     }
 
-    bool ValidateDeltaHandles(Tegra::Engines::Maxwell3D& maxwell3d, Tegra::MemoryManager& memory);
+    bool ValidateDeltaHandles(Tegra::Engines::Maxwell3D& engine, Tegra::MemoryManager& memory);
     [[nodiscard]] bool DeltaHandleWordsValidated() const noexcept {
         return delta_handle_words_ready;
     }

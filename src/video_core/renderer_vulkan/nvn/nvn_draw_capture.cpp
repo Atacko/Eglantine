@@ -735,10 +735,10 @@ void DrawContext::CaptureOnDispatch(u64 hash) {
 }
 
 void DrawContext::CaptureImage(const std::shared_ptr<DebugCaptureFrame>& frame, Storage& s,
-                               const Storage* game, u32 level, u32 layer, bool stencil,
+                               const Storage* game, u32 level, u32 layer, bool stencil_plane,
                                bool sampled, std::string base, std::string tags) {
     const HostFormat& format = s.host;
-    if (stencil && !format.stencil) {
+    if (stencil_plane && !format.stencil) {
         return;
     }
     DebugCaptureImage image;
@@ -761,7 +761,7 @@ void DrawContext::CaptureImage(const std::shared_ptr<DebugCaptureFrame>& frame, 
         image.skipped = "no_image";
     } else if (!s.contents_valid) {
         image.skipped = "empty";
-    } else if (stencil) {
+    } else if (stencil_plane) {
         aspect = VK_IMAGE_ASPECT_STENCIL_BIT;
         image.depth_encoding = DebugDepthEncoding::Stencil8;
         image.bytes = texels;

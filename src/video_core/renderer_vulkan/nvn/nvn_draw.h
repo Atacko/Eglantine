@@ -1238,7 +1238,7 @@ private:
     void CaptureFlushSampled();
     void CaptureOnDispatch(u64 hash);
     void CaptureImage(const std::shared_ptr<DebugCaptureFrame>& frame, Storage& storage,
-                      const Storage* game, u32 level, u32 layer, bool stencil, bool sampled,
+                      const Storage* game, u32 level, u32 layer, bool stencil_plane, bool sampled,
                       std::string base, std::string tags);
     struct DiagPending {
         std::shared_ptr<Storage> storage;

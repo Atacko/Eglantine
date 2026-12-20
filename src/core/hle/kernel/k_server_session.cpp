@@ -1168,19 +1168,19 @@ Result KServerSession::SendReply(KernelCore& kernel, uintptr_t server_message, u
                 std::shared_ptr<KThread> client_ref{
                     client_thread, [&kernel](KThread* thread) { thread->Close(kernel); }};
                 handed_off = request->DetHandOffReply([&kernel, client_ref, client_result] {
-                    KThread* const client_thread = client_ref.get();
+                    KThread* const wait_thread = client_ref.get();
                     {
                         KScopedSchedulerLock sl{kernel};
-                        if (client_thread->GetState() == ThreadState::Waiting &&
-                            !client_thread->IsTerminationRequested()) {
-                            client_thread->EndWait(kernel, client_result);
-                        } else if (!client_thread->IsTerminationRequested()) {
+                        if (wait_thread->GetState() == ThreadState::Waiting &&
+                            !wait_thread->IsTerminationRequested()) {
+                            wait_thread->EndWait(kernel, client_result);
+                        } else if (!wait_thread->IsTerminationRequested()) {
                             LOG_ERROR(Kernel,
                                       "Deterministic mode: reply for thread {} dropped, the "
                                       "thread is not in its IPC wait (state {}, wait reason {})",
-                                      client_thread->GetThreadId(),
-                                      static_cast<u32>(client_thread->GetState()),
-                                      static_cast<u32>(client_thread->GetWaitReasonForDebugging()));
+                                      wait_thread->GetThreadId(),
+                                      static_cast<u32>(wait_thread->GetState()),
+                                      static_cast<u32>(wait_thread->GetWaitReasonForDebugging()));
                         }
                     }
                 });

@@ -335,10 +335,10 @@ DebugCaptureOutcome WriteDebugCapture(const DebugCaptureJob& job, const DebugCap
             manifest << Summary(job, outcome) << '\n';
             return outcome;
         }
-        std::string error;
-        const std::string line = WriteImage(job, image, outcome, written, error);
-        if (!error.empty()) {
-            outcome.error = std::move(error);
+        std::string write_error;
+        const std::string line = WriteImage(job, image, outcome, written, write_error);
+        if (!write_error.empty()) {
+            outcome.error = std::move(write_error);
             return outcome;
         }
         manifest << line << '\n';
