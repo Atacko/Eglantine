@@ -532,7 +532,7 @@ bool CoreTiming::RestoreState(const TimingStateSnapshot& snapshot,
 
     {
         std::scoped_lock lock{advance_lock, basic_lock};
-        event_queue.swap(new_queue);
+        std::swap(event_queue, new_queue);
         cpu_ticks = snapshot.cpu_ticks;
         downcount = snapshot.downcount;
         global_timer = snapshot.global_timer;

@@ -2342,8 +2342,8 @@ Result Save(Core::System& system, Archive& ar) {
     return result;
 }
 
-Result SyncSameBootEvents(Core::System& system, const ServiceInventorySnapshot& snapshot,
-                          bool apply) {
+static Result SyncSameBootEvents(Core::System& system, const ServiceInventorySnapshot& snapshot,
+                                 bool apply) {
     auto* process = system.ApplicationProcess();
     if (process == nullptr) {
         return Result::NoApplication;

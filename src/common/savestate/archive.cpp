@@ -229,11 +229,11 @@ std::vector<u8> PackFile(FileHeader header, std::span<const u8> body, bool compr
         compressed = Compression::CompressDataZSTD(body.data(), body.size(), FileCompressionLevel);
         payload = compressed;
     }
-    std::vector<u8> out(sizeof(FileHeader) + payload.size());
-    std::memcpy(out.data(), &header, sizeof(FileHeader));
-    if (!payload.empty()) {
-        std::memcpy(out.data() + sizeof(FileHeader), payload.data(), payload.size());
-    }
+    std::vector<u8> out;
+    out.reserve(sizeof(FileHeader) + payload.size());
+    const auto* header_bytes = reinterpret_cast<const u8*>(&header);
+    out.insert(out.end(), header_bytes, header_bytes + sizeof(FileHeader));
+    out.insert(out.end(), payload.begin(), payload.end());
     return out;
 }
 
