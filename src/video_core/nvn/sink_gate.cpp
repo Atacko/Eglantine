@@ -190,6 +190,15 @@ bool SinkGate::FlushTextureToGuest(u64 texture_serial) {
     return target != nullptr && target->FlushTextureToGuest(texture_serial);
 }
 
+bool SinkGate::WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string& reason) {
+    std::shared_lock lock{mutex};
+    if (target == nullptr) {
+        reason = "the replay is detached (the renderer is shutting down)";
+        return false;
+    }
+    return target->WaitIdleForSaveState(timeout, reason);
+}
+
 std::string SinkGate::DescribeState() const {
     std::shared_lock lock{mutex};
     return target != nullptr ? target->DescribeState() : std::string{};
@@ -204,6 +213,25 @@ void SinkGate::NoteTextureHolders(TextureHolderReport&& report) {
     std::shared_lock lock{mutex};
     if (target != nullptr) {
         target->NoteTextureHolders(std::move(report));
+    }
+}
+
+bool SinkGate::SupportsTextureFormat(s32 format) const {
+    std::shared_lock lock{mutex};
+    return target == nullptr || target->SupportsTextureFormat(format);
+}
+
+void SinkGate::RestoreCompletedSync(u64 serial) {
+    std::shared_lock lock{mutex};
+    if (target != nullptr) {
+        target->RestoreCompletedSync(serial);
+    }
+}
+
+void SinkGate::ClearSync(u64 serial) {
+    std::shared_lock lock{mutex};
+    if (target != nullptr) {
+        target->ClearSync(serial);
     }
 }
 

@@ -73,6 +73,13 @@ public:
         return failed.load(std::memory_order_acquire);
     }
 
+    [[nodiscard]] u32 CallsInProgress() const {
+        return calls_in_progress.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] u32 WaiterCount() const {
+        return waiter_count.load(std::memory_order_acquire);
+    }
+
     void WakeWaiters(u64 completed = ~u64{0});
     void WakeQueueFinish(u64 seq);
     bool WaitUntil(Core::System* system, const std::function<bool()>& ready,
@@ -126,6 +133,11 @@ public:
     [[nodiscard]] VideoCommon::Nvn::Recorder* GetRecorder() {
         return recorder.get();
     }
+    bool EnsureRecorderForSaveState(Core::System& system) {
+        return EnsureRecorder(system);
+    }
+    void RunWithCallForSaveState(Core::System& system, const std::function<void(Call&)>& fn);
+    [[nodiscard]] std::unique_lock<std::mutex> PauseHeartbeatForSaveState();
 
     void NotifyHostWrite(u64 address, u64 size) {
         if (!created.load(std::memory_order_acquire) || stopped.load(std::memory_order_acquire)) {
@@ -150,6 +162,7 @@ private:
     std::unique_ptr<VideoCommon::Nvn::Recorder> recorder;
     Kernel::KernelCore* kernel{};
     WaitHook wait_hook;
+    std::mutex heartbeat_mutex;
     std::jthread heartbeat;
     void HeartbeatLoop(std::stop_token token);
     std::atomic<u64> synth_list_cap_mib{0};
@@ -161,9 +174,38 @@ private:
     };
     std::vector<Waiter> waiters;
     std::atomic<u32> waiter_count{};
+    std::atomic<u32> calls_in_progress{};
 };
 
 void ClearPoolTable();
 void ClearTextureBindings();
+
+struct PoolTableEntry {
+    u64 serial;
+    u64 va;
+    u64 address;
+    u64 size;
+    u32 flags;
+    u32 pad;
+};
+struct TextureBindingEntry {
+    u64 serial;
+    u64 pool_va;
+    u64 address;
+};
+struct EventStorageEntry {
+    u64 serial;
+    u64 pool;
+    s64 offset;
+};
+[[nodiscard]] std::vector<PoolTableEntry> SnapshotPoolTable();
+[[nodiscard]] std::vector<TextureBindingEntry> SnapshotTextureBindings();
+[[nodiscard]] std::vector<EventStorageEntry> SnapshotEventStorage();
+void RestoreTextureBindings(const std::vector<TextureBindingEntry>& entries);
+void RestoreEventStorage(const std::vector<EventStorageEntry>& entries);
+void RestorePoolTable(const std::vector<PoolTableEntry>& entries);
+void RestoreWindowHdrRequest(Call& c, u64 window, u32 color_space);
+[[nodiscard]] u32 NextDlssNetworkHandle();
+void RaiseNextDlssNetworkHandle(u32 at_least);
 
 }

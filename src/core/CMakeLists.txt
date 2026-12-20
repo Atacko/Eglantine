@@ -42,6 +42,8 @@ add_library(core STATIC
     savestate/enabled.h
     savestate/kernel_state.cpp
     savestate/kernel_state.h
+    savestate/nvn_state.cpp
+    savestate/nvn_state.h
     savestate/page_table_state.cpp
     savestate/page_table_state.h
     savestate/exception_boundary.cpp

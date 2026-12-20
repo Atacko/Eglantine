@@ -37,6 +37,7 @@
 #include "core/hle/nvn/bridge.h"
 #include "core/hle/nvn/function_table.h"
 #include "core/hle/nvn/hle_runtime.h"
+#include "core/savestate/enabled.h"
 #include "core/memory.h"
 #include "core/memory/page_tracker.h"
 #include "video_core/gpu.h"
@@ -442,13 +443,33 @@ void Runtime::Dispatch(Core::System& system, Kernel::Svc::ThreadContext& ctx, Ha
         return;
     }
     Call call{*this, &system, ctx, *memory, *recorder};
+    const bool count_call = Core::SaveState::Enabled();
+    if (count_call) {
+        calls_in_progress.fetch_add(1, std::memory_order_acq_rel);
+    }
     handler(call);
+    if (count_call) {
+        calls_in_progress.fetch_sub(1, std::memory_order_acq_rel);
+    }
 }
 
 void Runtime::Run(Kernel::Svc::ThreadContext& ctx, VideoCommon::Nvn::GuestMemory& memory_,
                   VideoCommon::Nvn::Recorder& recorder_, Handler handler) {
     Call call{*this, nullptr, ctx, memory_, recorder_};
     handler(call);
+}
+
+void Runtime::RunWithCallForSaveState(Core::System& system, const std::function<void(Call&)>& fn) {
+    if (recorder == nullptr || memory == nullptr) {
+        return;
+    }
+    Kernel::Svc::ThreadContext ctx{};
+    Call call{*this, &system, ctx, *memory, *recorder};
+    fn(call);
+}
+
+std::unique_lock<std::mutex> Runtime::PauseHeartbeatForSaveState() {
+    return std::unique_lock<std::mutex>{heartbeat_mutex};
 }
 
 void Runtime::Shutdown() {
@@ -505,6 +526,10 @@ void Runtime::HeartbeatLoop(std::stop_token token) {
         }
         if (token.stop_requested() || recorder == nullptr) {
             break;
+        }
+        std::unique_lock heartbeat_lock{heartbeat_mutex, std::try_to_lock};
+        if (!heartbeat_lock.owns_lock()) {
+            continue;
         }
         const VideoCommon::Nvn::RecorderStats s = recorder->Stats();
         u64 replay_ops_unsupported = 0;
@@ -639,6 +664,7 @@ void Runtime::ResetForNewProcess() {
     }
     waiter_count = 0;
     waiters.clear();
+    calls_in_progress = 0;
     stopped.store(false, std::memory_order_release);
 }
 

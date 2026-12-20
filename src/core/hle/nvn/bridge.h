@@ -190,6 +190,35 @@ public:
         return sdk_table_size;
     }
 
+    struct SaveSlot {
+        u32 index{};
+        u8 kind{};
+        u32 function_id{~0u};
+        u32 span{1};
+        std::string name;
+    };
+    struct SaveStateView {
+        u64 region_base{};
+        u64 title_id{};
+        std::string build_id;
+        u32 next_slot{};
+        u8 hle_state{};
+        bool binding_queues{};
+        u32 sdk_table_size{};
+        u64 open_wrapped_calls{};
+        std::vector<SaveSlot> slots;
+    };
+    [[nodiscard]] SaveStateView CaptureSaveState();
+    [[nodiscard]] std::string CheckFreshSaveState(u32 saved_next_slot,
+                                                  std::span<const SaveSlot> saved,
+                                                  bool saved_binding_queues);
+    bool RestoreSaveState(Core::System* system, u32 saved_next_slot,
+                          std::span<const SaveSlot> saved);
+    [[nodiscard]] size_t OpenWrappedCalls() {
+        std::scoped_lock lock{frame_mutex};
+        return shadow_frames.size();
+    }
+
 private:
     struct Slot {
         std::atomic<u64> calls{0};

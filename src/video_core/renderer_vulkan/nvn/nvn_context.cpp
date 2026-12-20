@@ -1082,6 +1082,13 @@ void Context::Impl::Dispatch(Command& command) {
         void operator()(CmdTextureHolders& c) const {
             impl.NoteTextureHoldersNow(c.report);
         }
+        void operator()(CmdRestoreCompletedSync& c) const {
+            if (c.clear) {
+                impl.syncs.erase(c.serial);
+            } else {
+                impl.syncs[c.serial] = SyncPoint{VK_NULL_HANDLE, 0, ~u32{0}};
+            }
+        }
     };
     const auto begin = std::chrono::steady_clock::now();
     std::visit(Visitor{*this}, command);
@@ -2005,6 +2012,62 @@ bool Context::FlushTextureToGuest(u64 texture_serial) {
     return result.get();
 }
 
+bool Context::WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string& reason) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    for (;;) {
+        if (impl->device_lost.load(std::memory_order_acquire)) {
+            reason = "the Vulkan device was lost";
+            return false;
+        }
+        size_t queued = 0;
+        size_t flights = 0;
+        size_t finish_requests = 0;
+        bool stopping = false;
+        u64 enqueued = 0;
+        {
+            std::scoped_lock lock{impl->state_mutex};
+            queued = impl->commands.size();
+            flights = impl->inflight.size();
+            finish_requests = impl->queue_finish_requests.size();
+            stopping = impl->stopping;
+            enqueued = impl->commands_enqueued.load(std::memory_order_acquire);
+        }
+        const u64 dispatched = impl->commands_dispatched.load(std::memory_order_acquire);
+        size_t backing = 0;
+        size_t backing_active = 0;
+        {
+            std::scoped_lock lock{impl->backing_queue_mutex};
+            backing = impl->backing_queue.size();
+            backing_active = impl->backing_active;
+        }
+        if (stopping) {
+            reason = "the replay is stopping";
+            return false;
+        }
+        if (queued == 0 && flights == 0 && backing == 0 && backing_active == 0 &&
+            dispatched >= enqueued) {
+            if (impl->device_lost.load(std::memory_order_acquire)) {
+                reason = "the Vulkan device was lost";
+                return false;
+            }
+            return true;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            reason = fmt::format(
+                "the replay did not get idle: {} commands queued, {} enqueued but not dispatched, "
+                "{} submissions/presents in flight (a stream may wait for an event the paused "
+                "guest would signal), {} queue-finish requests, {} pools waiting for backing, "
+                "{} backing active (replay stage {}, seq {}, completed {})",
+                queued, enqueued - (std::min)(enqueued, dispatched), flights, finish_requests,
+                backing, backing_active, impl->replay_stage.load(std::memory_order_relaxed),
+                impl->replay_seq.load(std::memory_order_relaxed),
+                impl->completed_seq.load(std::memory_order_acquire));
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
 bool Context::Wait(u64 seq, std::chrono::nanoseconds timeout) {
     if (Debug::Timeline()) {
         Debug::TimelineEvent("wait_begin", seq);
@@ -2349,6 +2412,18 @@ void Context::NoteTextureHolders(VC::TextureHolderReport&& report) {
     impl->Enqueue(CmdTextureHolders{std::move(report)}, nullptr);
 }
 
+bool Context::SupportsTextureFormat(s32 format) const {
+    return ResolveHostFormat(impl->device, format).has_value();
+}
+
+void Context::RestoreCompletedSync(u64 serial) {
+    impl->Enqueue(CmdRestoreCompletedSync{serial, false}, nullptr);
+}
+
+void Context::ClearSync(u64 serial) {
+    impl->Enqueue(CmdRestoreCompletedSync{serial, true}, nullptr);
+}
+
 std::string Context::DescribeMemory() const {
     const auto mib = [](u64 bytes) { return bytes >> 20; };
     std::string text;
@@ -2492,7 +2567,7 @@ std::string Context::DescribeState() const {
     static constexpr const char* names[] = {"pool",    "texture", "sampler",  "program",
                                             "destroy", "submit",  "present",  "title",
                                             "mapvirt", "cpuwrite", "texwrit", "flushtex",
-                                            "eventcpu", "holders"};
+                                            "eventcpu", "holders", "sync"};
     text += fmt::format(" pool_ms(pointer/import/buffer)={}/{}/{} pool_MB={}",
                         impl->pool_ns_pointer.load() / 1'000'000,
                         impl->pool_ns_import.load() / 1'000'000,

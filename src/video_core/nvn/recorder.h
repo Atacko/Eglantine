@@ -9,6 +9,9 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
+#include <unordered_set>
+#include <vector>
 
 #include "common/common_types.h"
 #include "video_core/nvn/guest_memory.h"
@@ -131,6 +134,161 @@ struct SyncState {
 
 enum class SyncWaitResult { AlreadySignaled, ConditionSatisfied, TimeoutExpired, Failed };
 
+struct RecorderSaveState {
+    struct Object {
+        u64 serial;
+        u32 finalized;
+        u32 pad;
+    };
+    struct Pool {
+        u64 serial;
+        u64 address;
+        u64 size;
+        u32 flags;
+        u32 pad;
+    };
+    struct DescriptorPool {
+        u64 serial;
+        u32 base;
+        u32 count;
+    };
+    struct Sync {
+        u64 serial;
+        u64 fence_seq;
+    };
+    struct Queue {
+        u64 serial;
+        u64 last_seq;
+        u32 index;
+        u32 pad;
+    };
+    struct Event {
+        u64 serial;
+        u64 address;
+    };
+    struct Window {
+        u64 serial;
+        u32 count;
+        u32 interval;
+        PresentCrop crop;
+        u64 slot_seq[4];
+    };
+    struct Action {
+        u32 word;
+        u32 kind;
+        u64 a;
+        u32 c;
+        u32 d;
+    };
+    struct CommandBuffer {
+        u64 serial{};
+        u64 bindings_va{};
+        u64 callback{};
+        u64 callback_data{};
+        u64 cur{};
+        u64 end{};
+        u64 piece_start{};
+        u64 used{};
+        u64 begin{};
+        u64 last_record{};
+        u64 control_size{};
+        s64 copy_row_stride{};
+        s64 copy_image_stride{};
+        u32 tex_base{};
+        u32 samp_base{};
+        u8 recording{};
+        u8 has_calls{};
+        u64 index_end{};
+        std::vector<u64> pieces;
+        std::vector<u64> words;
+        std::vector<u64> index_expand;
+        std::vector<u64> index_uniforms;
+        std::vector<u64> refs;
+        std::vector<Action> actions;
+    };
+
+    struct Sampler {
+        SamplerDesc desc;
+        u32 anonymous;
+        u32 pad;
+    };
+    struct Buffer {
+        u64 serial;
+        u64 pool_serial;
+        u64 gpu_begin;
+        u64 gpu_end;
+    };
+    struct Program {
+        u64 serial;
+        u64 control_address[PROGRAM_STAGES];
+        u64 code_address[PROGRAM_STAGES];
+        u32 code_size[PROGRAM_STAGES];
+        u32 stage_mask;
+        u32 created;
+    };
+
+    std::vector<Object> objects;
+    std::vector<TextureDesc> textures;
+    std::vector<Sampler> samplers;
+    std::vector<Buffer> buffers;
+    std::vector<Program> programs;
+    std::vector<Pool> memory_pools;
+    std::vector<DescriptorPool> texture_pools;
+    std::vector<DescriptorPool> sampler_pools;
+    std::vector<Sync> syncs;
+    std::vector<Queue> queues;
+    std::vector<Event> events;
+    std::vector<Window> windows;
+    std::vector<CommandBuffer> command_buffers;
+    std::vector<u64> texture_table;
+    std::vector<u64> sampler_table;
+    u64 next_seq{};
+    u64 completed_seq{};
+    u64 synthetic_cursor{};
+    u64 virtual_pool_cursor{};
+    u32 next_queue_index{};
+    u64 lists{};
+    u64 synthetic_lists{};
+    u64 list_fingerprint{};
+
+    struct DescriptorPoolMemory {
+        u64 serial;
+        u64 pool_serial;
+        u64 offset;
+    };
+    struct WindowTextures {
+        u64 serial;
+        u64 textures[4];
+    };
+    struct ProgramControl {
+        u64 serial;
+        u32 stage;
+        u32 size;
+        u64 offset;
+    };
+    std::vector<DescriptorPoolMemory> descriptor_pool_memory;
+    std::vector<WindowTextures> window_textures;
+    std::vector<ProgramControl> program_controls;
+    std::vector<u8> program_control_bytes;
+    std::vector<u32> slab_generations;
+    u64 lru_clock{};
+    u64 presents_stat{};
+};
+
+struct RecorderListStats {
+    u64 lists{};
+    u64 synthetic{};
+    u64 words{};
+    u64 refs{};
+    u64 raw_bytes{};
+    u64 chunks{};
+};
+
+[[nodiscard]] std::string CheckFreshRecorderSaveState(const RecorderSaveState& saved,
+                                                      u64 binding_queues = 0);
+[[nodiscard]] bool CheckFreshListChunk(std::span<const u8> raw,
+                                       std::unordered_set<u64>& seen_handles, std::string& error);
+
 struct ShaderStageInput {
     u64 data_address;
     u64 control_address;
@@ -174,6 +332,19 @@ public:
     void SetCompletionObserver(std::function<void(u64 seq)> observer);
     void SetQueueFinishObserver(std::function<void(u64)> observer);
     void FlushDestroys();
+
+    bool WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string& reason);
+    [[nodiscard]] RecorderSaveState CaptureSaveState();
+    [[nodiscard]] std::string CheckSaveState(const RecorderSaveState& saved);
+    std::string ApplySaveState(const RecorderSaveState& saved, std::string& error);
+    std::string ApplySaveState(
+        const RecorderSaveState& saved, size_t list_chunks,
+        const std::function<bool(size_t, std::vector<u8>&)>& read_chunk, std::string& error);
+    RecorderListStats CaptureListsForSaveState(
+        u64 chunk_bytes, const std::function<bool(std::span<const u8>)>& emit);
+    std::string ApplyFreshSaveState(
+        const RecorderSaveState& saved, size_t list_chunks,
+        const std::function<bool(size_t, std::vector<u8>&)>& read_chunk, std::string& error);
 
     bool MemoryPoolInitialize(u64 pool_va, u64 storage_va, u64 size, u32 flags);
     void MemoryPoolFinalize(u64 pool_va);
