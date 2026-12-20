@@ -18,7 +18,7 @@
         {"wait_s": 4},
         {"steps": [{"frames": 12, "buttons": ["A"]}]},
         {"max_luma": 0.12, "timeout_s": 20},
-        {"min_luma": 0.3, "timeout_s": 90}
+        {"min_luma": 0.2, "timeout_s": 90}
       ],
       "measure": [
         {"frames": 120, "right_stick": [0.65, 0]},
@@ -57,7 +57,8 @@
         {"steps": [{"frames": 18, "buttons": ["A"]}]},
         {"max_luma": 0.12, "timeout_s": 30},
         {"min_luma": 0.25, "timeout_s": 60},
-        {"steps": [{"frames": 240}]}
+        {"wait_screen": "mkw-race-hud.png", "crop": [10, 320, 150, 358], "match": 0.6, "timeout_s": 90},
+        {"wait_s": 1}
       ],
       "measure": [
         {"frames": 180, "buttons": ["A"]},
@@ -72,25 +73,16 @@
       "title": "Splatoon Raiders",
       "program_id": "0400380020056000",
       "game": "SplatoonRaiders/SR.nup",
-      "expected_scene": "Opening island at the English line-up-the-reticle prompt",
+      "expected_scene": "Gameplay after loading the saved game through the title's ZL + ZR prompt; verify start.png",
       "boot": [
-        {"wait_s": 10},
+        {"wait_s": 45},
         {"steps": [
-          {"frames": 12, "buttons": ["Plus"]},
-          {"frames": 12},
-          {"frames": 12, "buttons": ["A"]},
-          {"frames": 30},
-          {"frames": 12, "buttons": ["A"]},
-          {"frames": 30},
-          {"frames": 12, "buttons": ["A"]}
-        ]},
-        {"wait_text": "line up", "timeout_s": 110, "steps": [
-          {"frames": 10, "buttons": ["A"]},
-          {"frames": 20},
-          {"frames": 10, "buttons": ["A"]},
-          {"frames": 20},
-          {"frames": 10, "buttons": ["A"]}
-        ]}
+          {"frames": 10, "buttons": ["ZL", "ZR"]},
+          {"frames": 120}
+        ], "timeout_s": 120},
+        {"wait_s": 30},
+        {"min_luma": 0.3, "timeout_s": 60},
+        {"wait_s": 1}
       ],
       "measure": [
         {"frames": 600}
@@ -104,17 +96,13 @@
       "expected_scene": "Opening beach after the motion-aim tutorial, with the Reset Camera prompt in English",
       "enabled": false,
       "boot": [
-        {"wait_s": 10},
+        {"wait_s": 45},
         {"steps": [
-          {"frames": 12, "buttons": ["Plus"]},
-          {"frames": 12},
-          {"frames": 12, "buttons": ["A"]},
-          {"frames": 30},
-          {"frames": 12, "buttons": ["A"]},
-          {"frames": 30},
-          {"frames": 12, "buttons": ["A"]}
-        ]},
-        {"wait_text": "camera", "timeout_s": 100}
+          {"frames": 10, "buttons": ["ZL", "ZR"]},
+          {"frames": 120}
+        ], "timeout_s": 120},
+        {"wait_s": 30},
+        {"wait_text": "camera", "timeout_s": 120}
       ],
       "measure": [
         {"frames": 180, "left_stick": [0, 1]},

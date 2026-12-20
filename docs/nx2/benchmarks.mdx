@@ -252,11 +252,12 @@ The starter cases are based on existing lab routes. Ocarina of Time expands
 into six load-menu entries, matching the number of local save directories.
 The existing lab route used the first entry; check the expanded entries'
 screenshots before comparing them. Mario Kart World checks for the English Mushroom
-Cup start prompt with OCR, waits through the load transition and then runs a short steering
+Cup start prompt with OCR, waits for the race HUD, and then runs a short steering
 sequence. Check that `start.png` shows Mario Bros. Circuit before comparing
 results; menu timing can vary with the installed game version and shader cache.
-Splatoon Raiders defaults to a stationary benchmark at the motion-aim tutorial,
-which needs no gyro setup. The separate `raiders-opening-island` walk, pan and
+Splatoon Raiders defaults to a stationary benchmark after loading the saved
+game through the title's `ZL + ZR` prompt, which needs no gyro setup. The
+separate `raiders-opening-island` walk, pan and
 shoot route requires a save that can reach the beach after that tutorial. It is
 disabled by default; select it explicitly with `--case raiders-opening-island`
 or enable it in your manifest once you have a matching save. Inspect the start
