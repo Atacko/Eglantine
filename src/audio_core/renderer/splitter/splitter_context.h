@@ -7,10 +7,15 @@
 #pragma once
 
 #include <span>
+#include <string>
 
 #include "audio_core/renderer/splitter/splitter_destinations_data.h"
 #include "audio_core/renderer/splitter/splitter_info.h"
 #include "common/common_types.h"
+
+namespace Common::SaveState {
+class Archive;
+}
 
 namespace AudioCore {
 struct AudioRendererParameterInternal;
@@ -41,6 +46,10 @@ public:
     SplitterDestinationData& GetData(u32 index);
 
     bool UsingSplitter() const;
+
+    void CaptureForSaveState(Common::SaveState::Archive& ar) const;
+    bool RestoreForSaveState(Common::SaveState::Archive& ar, s32 mix_count, std::string& error,
+                             bool apply = true);
 
     void ClearAllNewConnectionFlag();
 

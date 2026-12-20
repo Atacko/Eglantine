@@ -61,6 +61,8 @@ public:
 
     u64 GetPlayedSampleCount() const;
 
+    u64 GetStreamPlayedSampleCountForSaveState() const;
+    void SetPlayedSampleCountForSaveState(u64 count);
     void SkipUnregisteredFrames(u64 frames);
 
     std::optional<std::chrono::nanoseconds> ThreadFunc();

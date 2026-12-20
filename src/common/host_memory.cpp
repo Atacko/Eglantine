@@ -63,6 +63,7 @@
 #include <thread>
 #include <string_view>
 #include <string>
+#include <cerrno>
 #include <cstring>
 #include <cstdio>
 #include <chrono>
@@ -549,6 +550,17 @@ public:
         return fd >= 0 &&
                fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, static_cast<off_t>(offset),
                          static_cast<off_t>(length)) == 0;
+    }
+
+    bool IsHole(size_t offset, size_t length) const {
+        if (fd < 0 || length == 0) {
+            return false;
+        }
+        const off_t data = lseek(fd, static_cast<off_t>(offset), SEEK_DATA);
+        if (data < 0) {
+            return errno == ENXIO;
+        }
+        return static_cast<size_t>(data) >= offset + length;
     }
 #endif
 
@@ -1151,6 +1163,14 @@ void HostMemory::ForgetContents() {
             granules[index].fetch_or(GranuleDirty, std::memory_order_release);
         }
     }
+}
+
+bool HostMemory::IsBackingHole(size_t physical_offset, size_t length) const {
+#ifdef __linux__
+    return impl && physical_offset + length <= backing_size && impl->IsHole(physical_offset, length);
+#else
+    return false;
+#endif
 }
 
 void HostMemory::EnableDirectMappedAddress() {

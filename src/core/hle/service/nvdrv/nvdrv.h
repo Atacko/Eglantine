@@ -13,6 +13,8 @@
 #include <functional>
 #include <list>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include "common/container/unordered_map.h"
@@ -20,6 +22,7 @@
 #include "common/common_types.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/nvdrv/core/container.h"
+#include "core/hle/service/nvdrv/ioctl_journal.h"
 #include "core/hle/service/nvdrv/nvdata.h"
 #include "core/hle/service/service.h"
 
@@ -93,11 +96,34 @@ public:
         return container;
     }
 
+    IoctlJournal& GetIoctlJournal() {
+        return journal;
+    }
+
+    [[nodiscard]] std::optional<JournalDevice> GetJournalDevice(DeviceFD fd) const;
+    [[nodiscard]] bool HasOpenJournalDevice(JournalDevice device) const;
+
+    [[nodiscard]] bool ReplayIoctlJournal(std::span<const IoctlJournal::Entry> entries,
+                                          std::string& error);
+
+    template <typename Func>
+    void ForEachOpenFile(Func&& func) {
+        for (auto& [fd, device] : open_files) {
+            func(fd, *device);
+        }
+    }
+
 private:
     friend class EventInterface;
 
     std::function<std::shared_ptr<Devices::nvdevice>(DeviceFD, const std::string&)> nx2_stub_builder;
     NvCore::Container container;
+
+    IoctlJournal journal;
+    ::Common::unordered_map<DeviceFD, JournalDevice> journal_devices;
+    mutable std::mutex journal_devices_mutex;
+
+    JournalDevice JournalKind(DeviceFD fd) const;
 
     DeviceFD next_fd = 1;
 

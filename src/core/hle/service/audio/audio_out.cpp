@@ -8,6 +8,7 @@
 #include "audio_core/out/audio_out_system.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/service/audio/audio_out.h"
+#include "core/savestate/service_state_blobs.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/service.h"
@@ -144,6 +145,68 @@ Result IAudioOut::GetAudioOutVolume(Out<f32> out_volume) {
     *out_volume = impl->GetVolume();
     LOG_DEBUG(Service_Audio, "called. Volume={}", *out_volume);
     R_SUCCEED();
+}
+
+bool IAudioOut::CaptureSaveState(SaveStateBlob& out) {
+    auto ar = Common::SaveState::Archive::ForWrite();
+    u32 version = Core::SaveState::ServiceBlobs::AudioOutVersion;
+    ar.Do(version);
+    impl->GetSystem().CaptureSaveState(ar);
+    if (!ar.Ok()) {
+        out.refusal = ar.Error();
+        return false;
+    }
+    out.kind = Core::SaveState::ServiceBlobs::KindAudioOut;
+    out.data = ar.TakeBuffer();
+    return true;
+}
+
+namespace {
+
+bool ValidateAudioOutBlob(const Service::SessionRequestHandler::SaveStateBlob& blob,
+                          const AudioCore::AudioOut::System& system, std::string& error) {
+    if (blob.kind != Core::SaveState::ServiceBlobs::KindAudioOut) {
+        error = "wrong save state blob kind";
+        return false;
+    }
+    auto ar = Common::SaveState::Archive::ForRead(blob.data);
+    u32 version = 0;
+    ar.Do(version);
+    if (!ar.Ok() || version < 2 || version > Core::SaveState::ServiceBlobs::AudioOutVersion) {
+        error = "unsupported audio out save state version";
+        return false;
+    }
+    return system.ValidateSaveState(ar, version, error);
+}
+
+}
+
+bool IAudioOut::RestoreSaveState(const SaveStateBlob& blob) {
+    std::string error;
+    if (!ValidateAudioOutBlob(blob, impl->GetSystem(), error)) {
+        LOG_ERROR(Service_Audio, "IAudioOut save state: {}", error);
+        return false;
+    }
+    auto ar = Common::SaveState::Archive::ForRead(blob.data);
+    u32 version = 0;
+    ar.Do(version);
+    if (!impl->GetSystem().RestoreSaveState(ar, version, error)) {
+        LOG_ERROR(Service_Audio, "IAudioOut save state: {}", error);
+        return false;
+    }
+    LOG_INFO(Service_Audio, "IAudioOut save state restored (state {})",
+             static_cast<u32>(impl->GetSystem().GetState()));
+    return true;
+}
+
+bool IAudioOut::RestoreSaveStateSameBoot(const SaveStateBlob& blob) {
+    std::string error;
+    if (!ValidateAudioOutBlob(blob, impl->GetSystem(), error)) {
+        LOG_ERROR(Service_Audio, "IAudioOut save state: {}", error);
+        return false;
+    }
+    impl->GetSystem().ResetForSaveState();
+    return RestoreSaveState(blob);
 }
 
 }

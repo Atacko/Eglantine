@@ -111,6 +111,7 @@ public:
     void ShowGameDetails(const QModelIndex& index);
     void HideGameDetails();
     void ShowGameDetailsForPath(const QString& path);
+    QString FindGamePathByProgramId(u64 program_id) const;
 
 public slots:
     void SetNupConversionRunning(bool running);

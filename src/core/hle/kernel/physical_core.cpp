@@ -25,6 +25,7 @@
 #include "core/hle/kernel/svc.h"
 #include "core/hle/nvn/bridge.h"
 #include "core/hle/nvn/hle_running.h"
+#include "core/savestate/enabled.h"
 
 namespace Kernel {
 
@@ -57,8 +58,9 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
         return true;
     };
 
-    const auto ExitContext = [&]() {
-        if (system.DebuggerEnabled()) {
+    const auto ExitContext = [&](Core::HaltReason hr) {
+        if (system.DebuggerEnabled() ||
+            (Core::SaveState::Enabled() && True(hr & Core::HaltReason::BreakLoop))) {
             interface->GetContext(thread->GetContext());
         }
 
@@ -110,7 +112,7 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
                 }
             }
 
-            ExitContext();
+            ExitContext(hr);
         }
 
         const bool step_completed = True(hr & Core::HaltReason::StepThread)

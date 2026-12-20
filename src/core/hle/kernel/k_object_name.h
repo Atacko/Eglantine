@@ -8,6 +8,8 @@
 
 #include <array>
 #include <memory>
+#include <optional>
+#include <string>
 
 #include "common/intrusive_list.h"
 
@@ -32,6 +34,7 @@ public:
     static Result Delete(KernelCore& kernel, KAutoObject* obj, const char* name);
 
     static KScopedAutoObject<KAutoObject> Find(KernelCore& kernel, const char* name);
+    static std::optional<std::string> FindName(KernelCore& kernel, const KAutoObject* obj);
 
     template <typename Derived>
     static Result Delete(KernelCore& kernel, const char* name) {

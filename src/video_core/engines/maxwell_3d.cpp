@@ -2000,6 +2000,29 @@ Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system, VideoCommon::GpuSp
     return *front;
 }
 
+bool Maxwell3D::SaveStateShadow(Regs& out) const {
+    if (executing_macro != 0 || !macro_params.empty()) {
+        return false;
+    }
+    out = shadow_state;
+    if (front) {
+        if (front->executing_macro != 0 || !front->parameters.empty() || front->in_macro) {
+            return false;
+        }
+        if (front->unknown_count == 0) {
+            std::memcpy(out.reg_array.data(), front->shadow.data(), sizeof(front->shadow));
+        } else {
+            for (size_t i = 0; i < Regs::NUM_REGS; ++i) {
+                if (!front->unknown_regs[i]) {
+                    out.reg_array[i] = front->shadow[i];
+                }
+            }
+        }
+        out.shadow_ram_control = front->control;
+    }
+    return true;
+}
+
 void Maxwell3D::ReleaseFront() {
     executing_macro = front->executing_macro;
     macro_params = std::move(front->parameters);

@@ -53,6 +53,17 @@ public:
 
     NvFence GetSyncpointFence(u32 id);
 
+    struct SavedSyncpoint {
+        u32 counter_min;
+        u32 counter_max;
+        u8 interface_managed;
+        u8 reserved;
+        u8 pad[2];
+    };
+    static constexpr std::size_t NumSyncpoints = 192;
+    std::array<SavedSyncpoint, NumSyncpoints> CaptureTable();
+    void RestoreTable(const std::array<SavedSyncpoint, NumSyncpoints>& table);
+
     static constexpr std::array<u32, static_cast<u32>(ChannelType::Max)> channel_syncpoints{
         0x0,
         0xC,
@@ -75,7 +86,7 @@ private:
         bool reserved;
     };
 
-    static constexpr std::size_t SyncpointCount{192};
+    static constexpr std::size_t SyncpointCount{NumSyncpoints};
     std::array<SyncpointInfo, SyncpointCount> syncpoints{};
     std::mutex reservation_lock;
 

@@ -15,8 +15,10 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
+#include <filesystem>
 #include <vector>
 
 #include "common/common_types.h"
@@ -46,6 +48,10 @@ class KScheduler;
 namespace Loader {
 class AppLoader;
 enum class ResultStatus : u16;
+}
+
+namespace Core::SaveState {
+enum class Result : u32;
 }
 
 namespace Core::Memory {
@@ -182,6 +188,9 @@ public:
 
     std::unique_lock<std::mutex> StallApplication();
     void UnstallApplication();
+
+    [[nodiscard]] SaveState::Result WriteSaveState(const std::filesystem::path& path);
+    [[nodiscard]] SaveState::Result ReadSaveState(const std::filesystem::path& path);
 
     void SetNVDECActive(bool is_nvdec_active);
     [[nodiscard]] bool GetNVDECActive();
@@ -364,6 +373,14 @@ public:
     using ApplicationChangedCallback = std::function<void(u64 program_id)>;
     void RegisterApplicationChangedCallback(ApplicationChangedCallback&& callback);
     void NotifyApplicationChanged(u64 program_id);
+
+    enum class FreshProcessHookResult { NotApplied, Applied, Failed };
+    using FreshProcessHook = std::function<FreshProcessHookResult(System&)>;
+    void RegisterFreshProcessHook(FreshProcessHook&& callback);
+    void SetFreshBootCodeAslrOffset(std::optional<u64> offset, u64 program_id = 0);
+    [[nodiscard]] std::optional<u64> TakeFreshBootCodeAslrOffset(u64 program_id);
+    [[nodiscard]] bool HasFreshProcessHook() const;
+    [[nodiscard]] FreshProcessHookResult RunFreshProcessHook();
 
     void ApplySettings();
 

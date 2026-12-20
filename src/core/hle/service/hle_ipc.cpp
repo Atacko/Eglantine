@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <sstream>
 
 #include <boost/range/algorithm_ext/erase.hpp>
@@ -34,6 +35,26 @@
 #include "core/memory.h"
 
 namespace Service {
+
+namespace {
+std::atomic<u64> g_next_creation_node_id{1};
+}
+
+std::shared_ptr<const CreationNode> MakeCreationNode(
+    CreationKind kind, std::string name, std::shared_ptr<const CreationNode> parent,
+    CapturedIpcRequest request, IpcResultKind result_kind, u16 result_index,
+    u32 parent_setup_count) {
+    auto node = std::make_shared<CreationNode>();
+    node->id = g_next_creation_node_id.fetch_add(1, std::memory_order_relaxed);
+    node->kind = kind;
+    node->name = std::move(name);
+    node->parent = std::move(parent);
+    node->request = std::move(request);
+    node->result_kind = result_kind;
+    node->result_index = result_index;
+    node->parent_setup_count = parent_setup_count;
+    return node;
+}
 
 SessionRequestHandler::SessionRequestHandler(Kernel::KernelCore& kernel_, const char* service_name_)
     : kernel{kernel_}, handler_name{service_name_ ? service_name_ : "?"} {}
@@ -198,14 +219,15 @@ void HLERequestContext::ParseCommandBuffer(u32_le* src_cmdbuf, bool incoming) {
     if (!command_header->IsTipc()) {
         rp.AlignWithPadding();
 
-        if (GetManager()->IsDomain() &&
+        const bool expect_domain_header = is_replay ? replay_is_domain_request : GetManager()->IsDomain();
+        if (expect_domain_header &&
             ((command_header->type == IPC::CommandType::Request ||
               command_header->type == IPC::CommandType::RequestWithContext) ||
              !incoming)) {
             if (incoming || domain_message_header) {
                 domain_message_header = rp.PopRaw<IPC::DomainMessageHeader>();
             } else {
-                if (GetManager()->IsDomain()) {
+                if (expect_domain_header) {
                     LOG_WARNING(IPC, "Domain request has no DomainMessageHeader!");
                 }
             }
@@ -268,6 +290,10 @@ Result HLERequestContext::PopulateFromIncomingCommandBuffer(u32_le* src_cmdbuf) 
 }
 
 Result HLERequestContext::WriteToOutgoingCommandBuffer() {
+    if (is_replay) {
+        return ResultSuccess;
+    }
+
     auto current_offset = handles_offset;
     auto& owner_process = *thread->GetOwnerProcess();
     auto& handle_table = owner_process.GetHandleTable();
@@ -310,6 +336,10 @@ Result HLERequestContext::WriteToOutgoingCommandBuffer() {
 std::vector<u8> HLERequestContext::ReadBufferCopy(std::size_t buffer_index) const {
     const bool is_buffer_a{BufferDescriptorA().size() > buffer_index &&
                            BufferDescriptorA()[buffer_index].Size()};
+    if (is_replay) {
+        const auto span = is_buffer_a ? ReadBufferA(buffer_index) : ReadBufferX(buffer_index);
+        return std::vector<u8>(span.begin(), span.end());
+    }
     if (is_buffer_a) {
         ASSERT_OR_EXECUTE_MSG(
             BufferDescriptorA().size() > buffer_index, { return {}; },
@@ -328,6 +358,12 @@ std::vector<u8> HLERequestContext::ReadBufferCopy(std::size_t buffer_index) cons
 }
 
 std::span<const u8> HLERequestContext::ReadBufferA(std::size_t buffer_index) const {
+    if (is_replay) {
+        if (buffer_index < replay_buffer_a.size()) {
+            return replay_buffer_a[buffer_index];
+        }
+        return {};
+    }
     Core::Memory::CpuGuestMemory<u8, Core::Memory::GuestMemoryFlags::UnsafeRead> gm(memory, 0, 0);
 
     ASSERT_OR_EXECUTE_MSG(
@@ -338,6 +374,12 @@ std::span<const u8> HLERequestContext::ReadBufferA(std::size_t buffer_index) con
 }
 
 std::span<const u8> HLERequestContext::ReadBufferX(std::size_t buffer_index) const {
+    if (is_replay) {
+        if (buffer_index < replay_buffer_x.size()) {
+            return replay_buffer_x[buffer_index];
+        }
+        return {};
+    }
     Core::Memory::CpuGuestMemory<u8, Core::Memory::GuestMemoryFlags::UnsafeRead> gm(memory, 0, 0);
 
     ASSERT_OR_EXECUTE_MSG(
@@ -348,12 +390,16 @@ std::span<const u8> HLERequestContext::ReadBufferX(std::size_t buffer_index) con
 }
 
 std::span<const u8> HLERequestContext::ReadBuffer(std::size_t buffer_index) const {
-    Core::Memory::CpuGuestMemory<u8, Core::Memory::GuestMemoryFlags::UnsafeRead> gm(memory, 0, 0);
-
     const bool is_buffer_a{BufferDescriptorA().size() > buffer_index &&
                            BufferDescriptorA()[buffer_index].Size()};
     const bool is_buffer_x{BufferDescriptorX().size() > buffer_index &&
                            BufferDescriptorX()[buffer_index].Size()};
+
+    if (is_replay) {
+        return is_buffer_a ? ReadBufferA(buffer_index) : ReadBufferX(buffer_index);
+    }
+
+    Core::Memory::CpuGuestMemory<u8, Core::Memory::GuestMemoryFlags::UnsafeRead> gm(memory, 0, 0);
 
     if (is_buffer_a && is_buffer_x) {
         LOG_WARNING(Input, "Both buffer descriptors are available a.size={}, x.size={}",
@@ -440,6 +486,10 @@ std::size_t HLERequestContext::WriteBufferB(const void* buffer, std::size_t size
         size = buffer_size;
     }
 
+    if (is_replay) {
+        return size;
+    }
+
     WriteGuestBuffer(BufferDescriptorB()[buffer_index].Address(), buffer, size);
     return size;
 }
@@ -455,6 +505,10 @@ std::size_t HLERequestContext::WriteBufferC(const void* buffer, std::size_t size
         LOG_CRITICAL(Core, "size ({:016X}) is greater than buffer_size ({:016X})", size,
                      buffer_size);
         size = buffer_size;
+    }
+
+    if (is_replay) {
+        return size;
     }
 
     WriteGuestBuffer(BufferDescriptorC()[buffer_index].Address(), buffer, size);

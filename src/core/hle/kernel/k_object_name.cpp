@@ -4,6 +4,8 @@
 // SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstring>
+
 #include "core/hle/kernel/k_object_name.h"
 
 namespace Kernel {
@@ -79,6 +81,24 @@ KScopedAutoObject<KAutoObject> KObjectName::FindImpl(KernelCore& kernel, const c
             return {kernel, name.GetObject()};
 
     return {kernel, nullptr};
+}
+
+std::optional<std::string> KObjectName::FindName(KernelCore& kernel, const KAutoObject* obj) {
+    if (obj == nullptr) {
+        return std::nullopt;
+    }
+    KObjectNameGlobalData& gd{kernel.ObjectNameGlobalData()};
+    KScopedLightLock lk{gd.GetObjectListLock()};
+    for (const auto& entry : gd.GetObjectList()) {
+        if (entry.GetObject() == obj) {
+            const auto* nul =
+                static_cast<const char*>(std::memchr(entry.m_name.data(), '\0', entry.m_name.size()));
+            const size_t len = nul != nullptr ? static_cast<size_t>(nul - entry.m_name.data())
+                                              : entry.m_name.size();
+            return std::string{entry.m_name.data(), len};
+        }
+    }
+    return std::nullopt;
 }
 
 }

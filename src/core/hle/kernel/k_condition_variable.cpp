@@ -4,9 +4,14 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <optional>
+
+#include "common/alignment.h"
 #include "core/arm/exclusive_monitor.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_condition_variable.h"
+#include "core/hle/kernel/k_light_lock.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_scheduler.h"
 #include "core/hle/kernel/k_scoped_scheduler_lock_and_sleep.h"
@@ -209,21 +214,65 @@ void KConditionVariable::SignalImpl(KernelCore& kernel, KThread* thread) {
 void KConditionVariable::Signal(u64 cv_key, s32 count) {
     s32 num_waiters{};
     {
+        std::optional<KScopedLightLock> list_lock;
+        if (m_has_restore_waiters.load(std::memory_order_acquire)) {
+            list_lock.emplace(GetCurrentProcess(m_system.Kernel()).GetListLock());
+        }
         KScopedSchedulerLock sl(m_system.Kernel());
 
         auto it = m_tree.nfind_key({cv_key, -1});
-        while ((it != m_tree.end()) && (count <= 0 || num_waiters < count) && (it->GetConditionVariableKey() == cv_key)) {
-            KThread* target_thread = std::addressof(*it);
+        const auto rw = m_restore_waiters.empty() ? m_restore_waiters.end()
+                                                  : m_restore_waiters.find(cv_key);
+        if (rw != m_restore_waiters.end() && list_lock) {
+            for (auto& thread : GetCurrentProcess(m_system.Kernel()).GetThreadList()) {
+                const u64 tid = thread.GetThreadId();
+                for (auto& waiter : rw->second) {
+                    if (waiter.thread_id == tid) {
+                        waiter.priority = thread.GetPriority();
+                    }
+                }
+            }
+        }
+        auto next_unsignaled = [&]() -> RestoreWaiter* {
+            if (rw == m_restore_waiters.end()) {
+                return nullptr;
+            }
+            RestoreWaiter* best = nullptr;
+            for (auto& waiter : rw->second) {
+                if (!waiter.signaled && (best == nullptr || waiter.priority < best->priority)) {
+                    best = std::addressof(waiter);
+                }
+            }
+            return best;
+        };
+        while (count <= 0 || num_waiters < count) {
+            const bool has_tree = (it != m_tree.end()) && (it->GetConditionVariableKey() == cv_key);
+            RestoreWaiter* pending = next_unsignaled();
+            if (!has_tree && pending == nullptr) {
+                break;
+            }
+            if (pending != nullptr && (!has_tree || pending->priority < it->GetPriority())) {
+                pending->signaled = true;
+                LOG_INFO(Kernel,
+                         "Save state: cv {:#x} signalled before restored waiter {:#x} "
+                         "(prio {}) re-entered; kept for it",
+                         cv_key, pending->thread_id, pending->priority);
+            } else {
+                KThread* target_thread = std::addressof(*it);
 
-            it = m_tree.erase(it);
-            target_thread->ClearConditionVariable();
+                it = m_tree.erase(it);
+                target_thread->ClearConditionVariable();
 
-            this->SignalImpl(m_system.Kernel(), target_thread);
+                this->SignalImpl(m_system.Kernel(), target_thread);
+            }
 
             ++num_waiters;
         }
 
-        if (it == m_tree.end() || it->GetConditionVariableKey() != cv_key) {
+        const bool restore_waiters_left = next_unsignaled() != nullptr;
+
+        if ((it == m_tree.end() || it->GetConditionVariableKey() != cv_key) &&
+            !restore_waiters_left) {
             constexpr u32 HasNoWaiterFlag = 0;
             WriteToUser(m_system.Kernel(), cv_key, HasNoWaiterFlag);
         }
@@ -244,7 +293,63 @@ Result KConditionVariable::Wait(KProcessAddress addr, u64 key, u32 value, s64 ti
             R_THROW(ResultTerminationRequested);
         }
 
-        {
+        bool handed_off = false;
+        if (cur_thread->TakeCvWaitRestorePending()) {
+            bool was_signaled = false;
+            if (const auto rw = m_restore_waiters.find(key); rw != m_restore_waiters.end()) {
+                const u64 tid = cur_thread->GetThreadId();
+                const auto entry = std::find_if(
+                    rw->second.begin(), rw->second.end(),
+                    [tid](const RestoreWaiter& waiter) { return waiter.thread_id == tid; });
+                if (entry != rw->second.end()) {
+                    was_signaled = entry->signaled;
+                    rw->second.erase(entry);
+                    if (rw->second.empty()) {
+                        m_restore_waiters.erase(rw);
+                        m_has_restore_waiters.store(!m_restore_waiters.empty(),
+                                                    std::memory_order_release);
+                    }
+                }
+            }
+            if (was_signaled) {
+                LOG_INFO(Kernel,
+                         "Save state: thread {:#x} re-entered cv {:#x} and takes the signal kept "
+                         "for it",
+                         cur_thread->GetThreadId(), key);
+                cur_thread->SetUserAddressKey(addr, value);
+                u32 prev_tag{};
+                if (!UpdateLockAtomic(m_system.Kernel(), std::addressof(prev_tag), addr, value,
+                                      Svc::HandleWaitMask)) {
+                    slp.CancelSleep();
+                    R_THROW(ResultInvalidCurrentMemory);
+                }
+                if (prev_tag == Svc::InvalidHandle) {
+                    slp.CancelSleep();
+                    R_SUCCEED();
+                }
+                KThread* owner_thread =
+                    GetCurrentProcess(m_system.Kernel())
+                        .GetHandleTable()
+                        .GetObjectWithoutPseudoHandle<KThread>(
+                            m_system.Kernel(), Handle(prev_tag & ~Svc::HandleWaitMask))
+                        .ReleasePointerUnsafe();
+                if (owner_thread == nullptr) {
+                    slp.CancelSleep();
+                    R_THROW(ResultInvalidState);
+                }
+                owner_thread->AddWaiter(m_system.Kernel(), cur_thread);
+                owner_thread->Close(m_system.Kernel());
+                wait_queue.SetHardwareTimer(timer);
+                cur_thread->BeginWait(m_system.Kernel(), std::addressof(wait_queue));
+                cur_thread->SetWaitReasonForDebugging(ThreadWaitReasonForDebugging::ConditionVar);
+                handed_off = true;
+            }
+            if (!handed_off) {
+                constexpr u32 HasWaiterFlag = 1;
+                WriteToUser(m_system.Kernel(), key, HasWaiterFlag);
+                std::atomic_thread_fence(std::memory_order_seq_cst);
+            }
+        } else {
             bool has_waiters{};
             KThread* next_owner_thread =
                 cur_thread->RemoveUserWaiterByKey(m_system.Kernel(), std::addressof(has_waiters), addr);
@@ -271,6 +376,7 @@ Result KConditionVariable::Wait(KProcessAddress addr, u64 key, u32 value, s64 ti
             }
         }
 
+        if (!handed_off) {
         R_UNLESS(timeout != 0, ResultTimedOut);
 
         cur_thread->SetConditionVariable(std::addressof(m_tree), addr, key, value);
@@ -279,9 +385,28 @@ Result KConditionVariable::Wait(KProcessAddress addr, u64 key, u32 value, s64 ti
         wait_queue.SetHardwareTimer(timer);
         cur_thread->BeginWait(m_system.Kernel(), std::addressof(wait_queue));
         cur_thread->SetWaitReasonForDebugging(ThreadWaitReasonForDebugging::ConditionVar);
+        }
     }
 
     R_RETURN(cur_thread->GetWaitResult());
+}
+
+void KConditionVariable::BeginSaveStateRestore() {
+    m_restore_waiters.clear();
+    m_has_restore_waiters.store(false, std::memory_order_release);
+}
+
+void KConditionVariable::AddSaveStateRestoreWaiter(u64 cv_key, u64 thread_id, s32 priority) {
+    auto& waiters = m_restore_waiters[Common::AlignDown(cv_key, sizeof(u32))];
+    const auto pos = std::lower_bound(
+        waiters.begin(), waiters.end(), priority,
+        [](const RestoreWaiter& waiter, s32 prio) { return waiter.priority < prio; });
+    waiters.insert(pos, RestoreWaiter{
+                            .thread_id = thread_id,
+                            .priority = priority,
+                            .signaled = false,
+                        });
+    m_has_restore_waiters.store(true, std::memory_order_release);
 }
 
 }

@@ -63,6 +63,19 @@ public:
 
     Kernel::KEvent* QueryEvent(u32 event_id) override;
 
+    std::optional<u32> GetChannelSyncpoint() const override {
+        return channel_syncpoint;
+    }
+    bool SetChannelSyncpoint(u32 id) override {
+        channel_syncpoint = id;
+        return true;
+    }
+
+    [[nodiscard]] Tegra::Control::ChannelState& GetChannelStateForSaveState() {
+        return *channel_state;
+    }
+    bool InitChannelForSaveState();
+
 private:
     friend class nvhost_as_gpu;
     enum class CtxClasses : u32_le {

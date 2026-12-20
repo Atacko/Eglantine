@@ -195,6 +195,8 @@ add_library(
     unique_function.h
     random.cpp
     random.h
+    savestate/archive.cpp
+    savestate/archive.h
     uuid.cpp
     uuid.h
     vector_math.h

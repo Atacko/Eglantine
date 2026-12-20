@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "common/savestate/archive.h"
+
 #include <atomic>
 #include <memory>
 #include <span>
@@ -107,6 +109,11 @@ public:
     u32 GetBufferCount() const;
 
     u64 GetPlayedSampleCount() const;
+
+    void CaptureSaveState(Common::SaveState::Archive& ar);
+    bool ValidateSaveState(Common::SaveState::Archive& ar, u32 version, std::string& error) const;
+    bool RestoreSaveState(Common::SaveState::Archive& ar, u32 version, std::string& error);
+    void ResetForSaveState();
 
 private:
     Core::System& system;

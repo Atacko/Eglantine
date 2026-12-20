@@ -36,6 +36,7 @@
 #include "video_core/nx2_knobs.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_profile.h"
+#include "video_core/savestate_channel.h"
 #include "video_core/texture_cache/util.h"
 
 namespace VideoCommon {
@@ -292,7 +293,8 @@ std::optional<VideoCore::RasterizerDownloadArea> BufferCache<P>::GetFlushArea(DA
         area->preemtive = true;
         read_trapped_ranges.Subtract(device_addr_start_aligned,
                                      device_addr_end_aligned - device_addr_start_aligned);
-        if (Nx2Perf::On(Nx2Perf::Opt::PreflushAging)) {
+        if (Nx2Perf::On(Nx2Perf::Opt::PreflushAging) &&
+            !Tegra::SaveState::g_snapshot_reads.load(std::memory_order_relaxed)) {
             Nx2StampPreflushBlocks(device_addr_start_aligned, device_addr_end_aligned, false);
         }
         return area;
@@ -308,8 +310,12 @@ std::optional<VideoCore::RasterizerDownloadArea> BufferCache<P>::GetFlushArea(DA
     }();
     const bool preflush =
         forced_preflush.value_or(true);
+    const bool snapshot = Tegra::SaveState::g_snapshot_reads.load(std::memory_order_relaxed);
     if (!area->preemtive) {
-        if (preflush) {
+        if (snapshot) {
+            read_trapped_ranges.Subtract(
+                device_addr_start_aligned, device_addr_end_aligned - device_addr_start_aligned);
+        } else if (preflush) {
             memory_tracker.MarkRegionAsPreflushable(
                 device_addr_start_aligned, device_addr_end_aligned - device_addr_start_aligned);
             Nx2StampPreflushBlocks(device_addr_start_aligned, device_addr_end_aligned, true);

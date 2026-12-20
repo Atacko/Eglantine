@@ -110,6 +110,9 @@ public:
 
     u64 GetExpectedPlayedSampleCount();
 
+    u64 GetPlayedSampleCountForSaveState();
+    void SetPlayedSampleCountForSaveState(u64 count);
+
     void WaitFreeSpace(std::stop_token stop_token);
 
 protected:
@@ -138,6 +141,7 @@ private:
     std::atomic<bool> reset_output_history{};
     std::atomic<bool> output_muted{};
     s32 level_peak{};
+    std::atomic<s32> level_guest_peak{};
     u64 level_frames{};
     std::atomic<u32> queued_buffers{};
     u32 max_queue_size{};

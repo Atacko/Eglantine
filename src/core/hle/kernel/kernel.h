@@ -32,7 +32,9 @@ struct EventType;
 }
 
 namespace Service {
+struct CreationNode;
 class ServerManager;
+class SessionRequestManager;
 }
 
 namespace Service::SM {
@@ -156,6 +158,20 @@ public:
     void UnregisterInUseObject(KAutoObject* object);
 
     void RunServer(std::unique_ptr<Service::ServerManager>&& server_manager);
+    void RegisterServerManager(Service::ServerManager* server_manager);
+    void UnregisterServerManager(Service::ServerManager* server_manager);
+    [[nodiscard]] Service::ServerManager* FindServerManagerForPort(
+        const KServerPort* server_port) const;
+
+    [[nodiscard]] std::shared_ptr<Service::SessionRequestManager> FindSessionRequestManager(
+        const KServerSession* server_session) const;
+
+    void SetObjectCreationNode(const KAutoObject* object,
+                               std::shared_ptr<const Service::CreationNode> node,
+                               bool overwrite = false);
+    [[nodiscard]] std::shared_ptr<const Service::CreationNode> FindObjectCreationNode(
+        const KAutoObject* object) const;
+    void EraseObjectCreationNode(const KAutoObject* object);
 
     KThread* GetCurrentEmuThread() const;
 
@@ -172,6 +188,8 @@ public:
     std::jthread RunOnHostCoreProcess(std::string&& process_name, std::function<void()> func);
 
     std::jthread RunOnHostCoreThread(std::string&& thread_name, std::function<void()> func);
+    std::jthread RunOnHostCoreThread(std::string&& thread_name, std::function<void()> func,
+                                     KProcess* process);
 
     void RunOnGuestCoreThread(std::function<void()> func);
 
@@ -245,6 +263,8 @@ private:
     u64 CreateNewUserProcessID();
 
     u64 CreateNewThreadID();
+
+    void AdvanceThreadIDPast(u64 thread_id);
 
     KHandleTable& GlobalHandleTable();
 

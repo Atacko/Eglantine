@@ -115,7 +115,7 @@ public:
               FileType type = FileType::BinaryFile,
               FileShareFlag flag = FileShareFlag::ShareReadOnly, bool log_failure = true);
 
-    void Close();
+    bool Close();
 
     [[nodiscard]] bool IsOpen() const;
 

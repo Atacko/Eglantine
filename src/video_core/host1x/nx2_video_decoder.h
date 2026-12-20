@@ -41,6 +41,26 @@ enum class Nx2PictureFormat : u32 {
 
 bool IsH264Stream(std::span<const u8> data);
 
+enum class VideoRecoveryPacket : u8 {
+    Drop,
+    ParameterSet,
+    Keyframe,
+};
+
+[[nodiscard]] bool CanDetectVideoKeyframe(std::string_view mime);
+
+[[nodiscard]] VideoRecoveryPacket ClassifyVideoRecoveryPacket(std::string_view mime,
+                                                               std::span<const u8> data);
+
+inline constexpr size_t MaxVideoParameterSets = 16;
+inline constexpr size_t MaxVideoParameterSetSize = 1024;
+
+void CollectVideoParameterSets(std::string_view mime, std::span<const u8> data,
+                               std::vector<std::vector<u8>>& sets);
+
+void PrependVideoParameterSets(std::string_view mime, const std::vector<std::vector<u8>>& sets,
+                               std::vector<u8>& packet);
+
 class Nx2VideoDecoder {
 public:
     explicit Nx2VideoDecoder(std::string_view mime);

@@ -29,6 +29,15 @@ public:
                           u32 device_num);
     ~IAudioDevice() override;
 
+    bool CaptureSaveState(SaveStateBlob& out) override;
+    bool RestoreSaveState(const SaveStateBlob& blob) override;
+    SameBootPolicy SaveStateSameBootPolicy() const override {
+        return SameBootPolicy::Restore;
+    }
+    bool RestoreSaveStateSameBoot(const SaveStateBlob& blob) override {
+        return RestoreSaveState(blob);
+    }
+
 private:
     Result ListAudioDeviceName(
         OutArray<AudioDevice::AudioDeviceName, BufferAttr_HipcMapAlias> out_names,

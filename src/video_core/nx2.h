@@ -302,6 +302,31 @@ inline void Nx2AddSemaphoreRegion(u64 start) {
     }
 }
 
+inline void Nx2SnapshotSemaphores(std::vector<u64>& starts, std::vector<u64>& direct) {
+    starts.clear();
+    direct.clear();
+    for (size_t i = 0; i < g_nx2_semaphore_regions.size(); ++i) {
+        starts.push_back(g_nx2_semaphore_regions[i].load());
+        for (const auto& bits : g_nx2_semaphore_direct[i]) {
+            direct.push_back(bits.load(std::memory_order_relaxed));
+        }
+    }
+}
+
+inline bool Nx2RestoreSemaphores(const std::vector<u64>& starts, const std::vector<u64>& direct) {
+    constexpr size_t words = std::tuple_size_v<decltype(g_nx2_semaphore_direct)::value_type>;
+    if (starts.size() != g_nx2_semaphore_regions.size() || direct.size() != starts.size() * words) {
+        return false;
+    }
+    for (size_t i = 0; i < starts.size(); ++i) {
+        for (size_t w = 0; w < words; ++w) {
+            g_nx2_semaphore_direct[i][w].store(direct[i * words + w], std::memory_order_relaxed);
+        }
+        g_nx2_semaphore_regions[i].store(starts[i]);
+    }
+    return true;
+}
+
 inline void Nx2RemoveSemaphoreRegion(u64 start) {
     for (auto& region : g_nx2_semaphore_regions) {
         u64 expected = start;
@@ -402,6 +427,22 @@ inline void Nx2SparseRegionTiled(u64 gpu_address, u64 size, u64 block_size) {
 inline void Nx2SparseRegionDestroyed(u64 gpu_address) {
     std::scoped_lock lk{g_nx2_sparse_state_mutex};
     g_nx2_sparse_state.erase(gpu_address);
+}
+
+struct Nx2SparseSnapshot {
+    u64 low;
+    u64 high;
+    std::map<u64, Nx2SparseRegionState> regions;
+};
+inline Nx2SparseSnapshot Nx2SnapshotSparse() {
+    std::scoped_lock lk{g_nx2_sparse_state_mutex};
+    return {g_nx2_sparse_low.load(), g_nx2_sparse_high.load(), g_nx2_sparse_state};
+}
+inline void Nx2RestoreSparse(Nx2SparseSnapshot snapshot) {
+    std::scoped_lock lk{g_nx2_sparse_state_mutex};
+    g_nx2_sparse_low.store(snapshot.low);
+    g_nx2_sparse_high.store(snapshot.high);
+    g_nx2_sparse_state = std::move(snapshot.regions);
 }
 
 inline void Nx2ClearSparseRegions() {

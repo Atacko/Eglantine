@@ -48,8 +48,13 @@
 #ifdef EGLANTINE_NX_TOOLS
 #include "yuzu/nx_tools.h"
 #endif
+#include "core/file_sys/card_image.h"
+#include "core/file_sys/common_funcs.h"
+#include "core/file_sys/content_archive.h"
 #include "core/file_sys/patch_manager.h"
 #include "core/file_sys/registered_cache.h"
+#include "core/file_sys/submission_package.h"
+#include "core/hle/service/am/am_types.h"
 #include "core/loader/loader.h"
 #include "core/loader/nx.h"
 #include "qt_common/config/uisettings.h"
@@ -1145,6 +1150,154 @@ QModelIndex GameList::FindGame(const QString& path) const {
     };
     const QModelIndex found = visit(item_model->invisibleRootItem(), false);
     return found.isValid() ? found : favorite_match;
+}
+
+namespace {
+
+bool HasBootableApplicationProgram(const FileSys::VirtualFile& file, Loader::FileType file_type,
+                                   u64 launch_program_id, std::size_t launch_program_index,
+                                   u64 target_program_id) {
+    const auto has_nsp_program = [&](const FileSys::NSP& nsp) {
+        if (nsp.GetStatus() != Loader::ResultStatus::Success) {
+            return false;
+        }
+        if (nsp.IsExtractedType()) {
+            return nsp.GetExtractedTitleID() == target_program_id &&
+                   Loader::IsBootableGameContainer(file, file_type, launch_program_id,
+                                                   launch_program_index);
+        }
+        return nsp.GetProgramTitleID() == target_program_id &&
+               nsp.GetProgramStatus() == Loader::ResultStatus::Success &&
+               nsp.GetNCA(target_program_id, FileSys::ContentRecordType::Program,
+                          FileSys::TitleType::Application) != nullptr;
+    };
+    if (file_type == Loader::FileType::NSP || file_type == Loader::FileType::NSZ) {
+        const FileSys::NSP nsp{file, launch_program_id, launch_program_index};
+        return has_nsp_program(nsp);
+    }
+    if (file_type == Loader::FileType::XCI || file_type == Loader::FileType::XCZ) {
+        const FileSys::XCI xci{file, launch_program_id, launch_program_index};
+        if (xci.GetStatus() == Loader::ResultStatus::Success) {
+            const auto secure_nsp = xci.GetSecurePartitionNSP();
+            if (secure_nsp != nullptr && secure_nsp->GetStatus() == Loader::ResultStatus::Success) {
+                return has_nsp_program(*secure_nsp);
+            }
+        }
+        if (file_type == Loader::FileType::XCZ) {
+            const FileSys::NSP nsp{file, launch_program_id, launch_program_index};
+            return has_nsp_program(nsp);
+        }
+        return false;
+    }
+    return Loader::IsBootableGameContainer(file, file_type, launch_program_id,
+                                           launch_program_index);
+}
+
+bool IsBootableCandidate(Core::System& system, const FileSys::VirtualFilesystem& vfs,
+                         const QString& candidate_path, u64 program_id) {
+    const auto file = Core::GetGameFileFromPath(vfs, candidate_path.toUtf8().constData());
+    if (!file) {
+        return false;
+    }
+    u64 launch_program_id = program_id;
+    std::size_t launch_program_index = 0;
+    if (program_id > static_cast<u64>(Service::AM::AppletProgramId::MaxProgramId)) {
+        launch_program_id = FileSys::GetBaseTitleID(program_id);
+        launch_program_index = static_cast<std::size_t>(program_id - launch_program_id);
+    }
+    const auto loader = Loader::GetLoader(system, file, launch_program_id, launch_program_index);
+    if (!loader) {
+        return false;
+    }
+    const auto file_type = loader->GetFileType();
+    if (file_type == Loader::FileType::Error || file_type == Loader::FileType::Unknown) {
+        return false;
+    }
+    u64 selected_program_id = 0;
+    if (loader->ReadProgramId(selected_program_id) != Loader::ResultStatus::Success ||
+        selected_program_id != program_id) {
+        return false;
+    }
+    if (file_type == Loader::FileType::NCA) {
+        const auto candidate_type = Loader::IdentifyFile(file);
+        if (candidate_type != Loader::FileType::NCA) {
+            if (!Loader::IsContainerType(candidate_type)) {
+                return true;
+            }
+            return HasBootableApplicationProgram(file, candidate_type, launch_program_id,
+                                                 launch_program_index, program_id);
+        }
+        const FileSys::NCA nca{file};
+        if (nca.GetStatus() != Loader::ResultStatus::Success ||
+            nca.GetType() != FileSys::NCAContentType::Program) {
+            return false;
+        }
+        auto exefs = nca.GetExeFS();
+        if (exefs == nullptr) {
+            const auto update_nca = system.GetContentProvider().GetEntry(
+                FileSys::GetUpdateTitleID(nca.GetTitleId()), FileSys::ContentRecordType::Program);
+            if (update_nca != nullptr) {
+                exefs = update_nca->GetExeFS();
+            }
+        }
+        return exefs != nullptr;
+    }
+    if (Loader::IsContainerType(file_type)) {
+        return HasBootableApplicationProgram(file, file_type, launch_program_id,
+                                             launch_program_index, program_id);
+    }
+    return true;
+}
+
+}
+
+QString GameList::FindGamePathByProgramId(u64 program_id) const {
+    if (program_id == 0) {
+        return {};
+    }
+    const u64 base_program_id = FileSys::GetBaseTitleID(program_id);
+    u64 wanted_row_id = program_id;
+    const std::function<QString(QStandardItem*)> visit = [&](QStandardItem* parent) -> QString {
+        for (int row = 0; row < parent->rowCount(); ++row) {
+            QStandardItem* child = parent->child(row, 0);
+            if (!child) {
+                continue;
+            }
+            const auto type = child->data(GameListItem::TypeRole).value<GameListItemType>();
+            const u64 item_program_id = child->data(GameListItemPath::ProgramIdRole).toULongLong();
+            if (type == GameListItemType::Game && item_program_id == wanted_row_id) {
+                const QString file_path = child->data(GameListItemPath::FullPathRole).toString();
+                const QFileInfo file_info(file_path);
+                if (file_info.exists()) {
+                    QString candidate_path;
+                    if (file_info.isDir()) {
+                        const QDir dir{file_path};
+                        const QStringList matching_main =
+                            dir.entryList({QStringLiteral("main")}, QDir::Files);
+                        if (matching_main.size() == 1) {
+                            candidate_path = dir.path() + QDir::separator() + matching_main[0];
+                        }
+                    } else {
+                        candidate_path = file_path;
+                    }
+                    if (!candidate_path.isEmpty() &&
+                        IsBootableCandidate(system, vfs, candidate_path, program_id)) {
+                        return candidate_path;
+                    }
+                }
+            }
+            if (const QString found = visit(child); !found.isEmpty()) {
+                return found;
+            }
+        }
+        return {};
+    };
+    if (QString exact = visit(item_model->invisibleRootItem()); !exact.isEmpty() ||
+                                                                base_program_id == program_id) {
+        return exact;
+    }
+    wanted_row_id = base_program_id;
+    return visit(item_model->invisibleRootItem());
 }
 
 bool GameList::RevealPendingGame() {

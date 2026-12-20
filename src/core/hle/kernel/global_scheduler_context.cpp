@@ -35,6 +35,13 @@ void GlobalSchedulerContext::RemoveThread(KThread* thread) noexcept {
     m_thread_list.erase(std::ranges::find(m_thread_list, thread));
 }
 
+void GlobalSchedulerContext::RemoveThreadIfPresent(KThread* thread) noexcept {
+    std::scoped_lock lock{m_global_list_guard};
+    if (auto it = std::ranges::find(m_thread_list, thread); it != m_thread_list.end()) {
+        m_thread_list.erase(it);
+    }
+}
+
 void GlobalSchedulerContext::PreemptThreads(KernelCore& kernel) noexcept {
     static constexpr std::array<u32, Core::Hardware::NUM_CPU_CORES> per_core{
         59,

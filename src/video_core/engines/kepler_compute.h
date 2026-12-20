@@ -44,6 +44,10 @@ namespace VideoCore {
 class RasterizerInterface;
 }
 
+namespace Tegra {
+struct SaveStateAccess;
+}
+
 namespace Tegra::Engines {
 
 extern std::atomic<u32> g_nx2_trace_draws_after_upscale;
@@ -59,6 +63,7 @@ extern std::atomic<u64> g_nx2_scene_target_size;
     (offsetof(Tegra::Engines::KeplerCompute::LaunchParams, field_name) / sizeof(u32))
 
 class KeplerCompute final : public EngineInterface {
+    friend struct ::Tegra::SaveStateAccess;
 public:
     explicit KeplerCompute(MemoryManager& memory_manager);
     ~KeplerCompute();
@@ -276,6 +281,11 @@ public:
     void FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit& split, u32 method,
                               const u32* base_start, u32 amount, u32 methods_pending,
                               const GPUVAddr* segment);
+
+private:
+public:
+    bool SaveStateNative(std::array<u32, 0x1000>& registers, u32& bind_pointer,
+                         bool& compute_uploaded) const;
 
 private:
     struct FrontState;

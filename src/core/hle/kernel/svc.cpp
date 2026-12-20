@@ -19,6 +19,7 @@
 #include "core/hle/kernel/svc.h"
 #include "core/hle/kernel/k_readable_event.h"
 #include "core/hle/service/kernel_helpers.h"
+#include "core/savestate/enabled.h"
 #include "video_core/nx2_spikes.h"
 
 namespace Kernel::Svc {
@@ -2507,7 +2508,12 @@ void Call(Core::System& system, u32 imm) {
     auto& process = GetCurrentProcess(kernel);
     std::array<uint64_t, 8> args;
     kernel.CurrentPhysicalCore().SaveSvcArguments(process, args);
-    GetCurrentThread(kernel).SetEnteredKernel();
+    auto& current_thread = GetCurrentThread(kernel);
+    current_thread.SetEnteredKernel();
+    const bool save_states = Core::SaveState::Enabled();
+    if (save_states) {
+        current_thread.SetSvcEntrySnapshot(imm, args);
+    }
     const auto svc_hook = Core::Trace::g_svc_hook.load(std::memory_order_relaxed);
     std::array<u64, 4> svc_in{};
     if (svc_hook != nullptr) {
@@ -2611,6 +2617,14 @@ void Call(Core::System& system, u32 imm) {
             default:
                 break;
             }
+        }
+    }
+    if (save_states) {
+        auto& returning_thread = GetCurrentThread(kernel);
+        returning_thread.ClearSvcEntrySnapshot();
+        std::array<uint64_t, 8> override_args;
+        if (returning_thread.TakeSvcReturnOverride(override_args)) {
+            args = override_args;
         }
     }
     if (svc_trace) {

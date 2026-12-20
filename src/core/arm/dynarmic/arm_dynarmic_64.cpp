@@ -26,6 +26,7 @@
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/nvn/bridge.h"
+#include "core/savestate/enabled.h"
 #include "dynarmic/interface/A64/config.h"
 #include "dynarmic/interface/jit_creation.h"
 #include "dynarmic/interface/jit_stats.h"
@@ -333,6 +334,12 @@ bool ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
         }();
         if (allow_inline) {
             config.inline_cntpct_tsc_base = Common::g_wall_clock.base_rdtsc;
+            static_assert(sizeof(std::atomic<u64>) == sizeof(u64) &&
+                          std::atomic<u64>::is_always_lock_free);
+            if (Core::SaveState::Enabled()) {
+                config.inline_cntpct_tsc_base_ptr =
+                    reinterpret_cast<const u64*>(&Common::g_wall_clock.base_rdtsc);
+            }
             config.inline_cntpct_tsc_factor =
                 Common::g_wall_clock.cntpct_rdtsc_factor.load(std::memory_order_relaxed);
         }

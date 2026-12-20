@@ -548,6 +548,8 @@ public:
 
     Result MapPages(KProcessAddress address, size_t num_pages, KMemoryState state,
                     KMemoryPermission perm);
+    Result MapPages(KProcessAddress address, size_t num_pages, KPhysicalAddress phys_addr,
+                    KMemoryState state, KMemoryPermission perm);
     Result UnmapPages(KProcessAddress address, size_t num_pages, KMemoryState state);
 
     Result MapPageGroup(KProcessAddress* out_addr, const KPageGroup& pg,
@@ -698,6 +700,18 @@ public:
         KScopedLightLock lk(m_general_lock);
 
         return (m_current_heap_end - m_heap_region_start) + m_mapped_physical_memory_size;
+    }
+
+    size_t GetCurrentHeapSize() const {
+        KScopedLightLock lk(m_general_lock);
+
+        return m_current_heap_end - m_heap_region_start;
+    }
+
+    size_t GetMaxHeapSize() const {
+        KScopedLightLock lk(m_general_lock);
+
+        return m_max_heap_size;
     }
 
     size_t GetCodeSize() const;

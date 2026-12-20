@@ -2000,6 +2000,25 @@ KeplerCompute::FrontState& KeplerCompute::Front(VideoCommon::GpuSplit& split) {
     return *front;
 }
 
+bool KeplerCompute::SaveStateNative(std::array<u32, 0x1000>& registers, u32& bind_pointer,
+                                    bool& compute_uploaded) const {
+    if (native_executing_macro || !native_parameters.empty()) {
+        return false;
+    }
+    registers = native_registers;
+    bind_pointer = native_bind_pointer;
+    compute_uploaded = native_compute_uploaded;
+    if (front) {
+        if (front->executing_macro || !front->parameters.empty()) {
+            return false;
+        }
+        registers = front->registers;
+        bind_pointer = front->bind_pointer;
+        compute_uploaded = front->compute_uploaded;
+    }
+    return true;
+}
+
 void KeplerCompute::ReleaseFront() {
     native_executing_macro = front->executing_macro;
     native_parameters = std::move(front->parameters);

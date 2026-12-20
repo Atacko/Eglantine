@@ -106,6 +106,7 @@ public:
     std::span<const BiquadFilterParameter2> GetBiquadFilters() const;
 
 private:
+    friend class SplitterContext;
     const s32 id;
     s32 destination_id{UnusedMixId};
     std::array<f32, MaxMixBuffers> mix_volumes{0.0f};
